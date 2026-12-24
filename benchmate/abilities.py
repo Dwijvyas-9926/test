@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import re
+import shutil
+import tempfile
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import clips, sites, system, windows
@@ -361,16 +364,34 @@ def build(brain: Brain) -> list[Tool]:
         name = brain.project(project).folder.name if brain.projects else "Lab"
         return brain.journal.read(name, brain.toolbox.read_chars) or "The journal is empty."
 
-    def plan_document(title, text):
-        from . import wordfile
+    def plan_edit(path, action, find="", text=""):
+        file = policy.check_change(policy.check(path))
+        if not file.is_file():
+            raise ToolError(f"{file} does not exist.")
+        words = {"replace": f"\"{find}\" becomes \"{text}\"", "remove": f"Without \"{find}\"",
+                 "add": text + (f"\n\nunder \"{find}\"" if find else "")}[action]
+        return Plan(_guard(lambda: brain.edit_file(file, action, find, text)), Approval(
+            f"Change {file.name}? A backup is kept.", f"{file}\n\n{words}", named=file.stem))
+
+    def plan_pdf(action, paths, pages="", name=""):
+        files = [policy.check_change(policy.check(p)) for p in paths]
+        return Plan(_guard(lambda: brain.edit_pdf(action, files, pages, name)))
+
+    def plan_document(title, text, format="word"):
+        from . import office, wordfile
         folder = brain.config.output_dir / "Documents"
         name = re.sub(r"[^\w -]+", "", title).strip()[:80] or "Document"
-        path, n = folder / f"{name}.docx", 2
-        while path.exists():
-            path, n = folder / f"{name} {n}.docx", n + 1
+        path = office.free(folder / f"{name}.docx")
 
         def run():
             folder.mkdir(parents=True, exist_ok=True)
+            if format == "pdf":
+                with tempfile.TemporaryDirectory() as aside:
+                    draft = Path(aside) / f"{name}.docx"
+                    wordfile.write(draft, title, text)
+                    target = office.free(folder / f"{name}.pdf")
+                    shutil.move(office.pdf(draft), target)
+                return made(target)
             wordfile.write(path, title, text)
             return f"Saved {path}"
         return Plan(_guard(run))
@@ -704,8 +725,28 @@ def build(brain: Brain) -> list[Tool]:
         ),
         Tool(
             "write_document",
-            "Create a Word document. Text may use '## ' headings, '- ' lists and | tables |.",
-            {"title": TEXT, "text": TEXT}, ["title", "text"], plan_document, "brain",
+            "Create a Word document or a PDF. Text may use '## ' headings, '- ' lists and "
+            "| tables |.",
+            {"title": TEXT, "text": TEXT, "format": {"type": "string", "enum": ["word", "pdf"]}},
+            ["title", "text"], plan_document, "brain",
+        ),
+        Tool(
+            "edit_file",
+            "Change a Word, Excel, PowerPoint or text file that exists. replace: `find` becomes "
+            "`text` (in Excel, find may be a cell like B3). add: puts `text` at the end, or under "
+            "the heading in `find`; in Excel one row, cells split by |; in PowerPoint a slide, "
+            "title first. remove: the paragraph, section, row or slide with `find`.",
+            {"path": path, "action": {"type": "string", "enum": ["replace", "add", "remove"]},
+             "find": TEXT, "text": TEXT}, ["path", "action"], plan_edit, "brain",
+        ),
+        Tool(
+            "edit_pdf",
+            "Make a new PDF out of others: merge them, or keep, remove or rotate `pages` "
+            "(\"2-5\", \"1, 3\"), split into single pages, or take the text into Word.",
+            {"action": {"type": "string",
+                        "enum": ["merge", "keep", "remove", "rotate", "split", "word"]},
+             "paths": {"type": "array", "items": TEXT}, "pages": TEXT, "name": TEXT},
+            ["action", "paths"], plan_pdf, "brain",
         ),
         simple(
             "write_spreadsheet", "Create an Excel file and open it. Each row is a list with one "

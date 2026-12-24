@@ -27,34 +27,41 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 **5. Files** (make a folder called Test in Documents and put a copy of a PDF in Downloads)
 - "move all PDFs from Downloads to Test", then "undo the move"
 - Select two files in File Explorer: "move these to Test"
-- "put my rent of 5000 and food of 3000 into an Excel sheet", "convert plan to PDF" (this one needs Microsoft Office)
+- "put my rent of 5000 and food of 3000 into an Excel sheet", "convert plan to PDF"
 - "make a folder called Prints in Documents", "rename Test to Old test"
 
-**6. Clipboard**
+- Close Word first: "add a line saying fly on Sunday to the plan", "replace Sunday with Monday in the plan", then "undo that"
+
+**6. What belongs together**
+- Open a file in a program and leave it in front for a minute. Close the program and say "open" and its name. It offers that file. Say "yes".
+- Do that once more. The third time, both open at once. "only the program" turns it off again.
+- "show my connections", "what goes with NAME OF A FILE"
+
+**7. Clipboard**
 - Copy three different things. "what did I copy earlier", then click into Notepad and say "paste the second one".
 - Copy a screenshot with text in it: "what did I copy"
 
-**7. Programs and the web**
+**8. Programs and the web**
 - "open Chrome and search for drone motors", "search BMI270 on Google", "play lo-fi on YouTube"
 - "what is the difference between a BMI270 and an MPU-6050?" It looks it up and answers with its sources.
 - "open Bambu Studio and import test.stl". Finish Bambu Studio's own first-time setup before this.
 - "click slice plate", then "tell me when it's done"
 - With a design open in Fusion: "export the step file of the Avion design in Fusion". The first time, Fusion asks you to allow the add-in.
 
-**8. Messages** (use your own chat, "Message yourself")
+**9. Messages** (use your own chat, "Message yourself")
 - "message NAME on WhatsApp saying hello". Say no the first time, and check that nothing was sent. Then say yes.
 - If two of your contacts share a first name, use only that name. It should ask which one. Answer "the second one", the surname, or a click.
 - "copy the last message from NAME on WhatsApp and paste it in my open Claude chat, in the background". Keep typing elsewhere while it works.
 - Email, after adding it in Settings: "anything new in my mail", "email myself saying test"
 
-**9. All in one**
+**10. All in one**
 - "export the step file of the Avion design in Fusion, take a screenshot, and send both to NAME on WhatsApp"
 
-**10. Projects**
+**11. Projects**
 - "log that the new prop gave 620 grams of thrust", "write my report"
 - "watch me", do something in one program, "done, call it my routine", then "my routine"
 
-**11. After closing and restarting**
+**12. After closing and restarting**
 - Close the window, wait, and say "Hey Jarvis". Then quit it from the tray, start it again from the Start menu, and say it again.
 - Restart the laptop, wait a minute, and say "Hey Jarvis" without opening anything.
 

@@ -90,7 +90,7 @@ def test_only_what_means_the_same_every_time_is_repeated(tmp_path):
     for request, way, whole in (("start browsing", one, True), ("open this", one, True),
                                 ("message Ravi", one, False)):
         memory.worked(request, way, whole)
-        assert memory.known_way(request) == []  # once can be luck
+        assert memory.known_way(request) == []  # asked again at once: maybe it went wrong
         memory.worked(request, way, whole)
     assert memory.known_way("Start browsing, please") == one
     assert memory.known_way("open this") == memory.known_way("message Ravi") == []
@@ -493,3 +493,39 @@ def test_undo_means_the_move_that_was_just_made(make_brain, monkeypatch, home):
 def test_a_second_task_is_not_searched_for(make_brain, said, does):
     from benchmate import commands
     assert (commands.find(make_brain(), said) is not None) is does
+
+
+def test_what_worked_once_is_repeated_later(tmp_path):
+    memory = Memory(Store(tmp_path / "x.db"))
+    way = [("start_app", {"name": "Fusion"}), ("open_url", {"url": "https://a.example"})]
+    memory.worked("get my workbench ready", way, True)
+    assert memory.known_way("get my workbench ready") == []
+    memory.store.run("UPDATE ways SET time=time-601")
+    assert memory.known_way("Get my workbench ready, please.") == way
+
+
+def look_up(name):
+    return [("open_url", {"url": f"https://parts.example/{name}", "browser": "default"}),
+            ("save_page", {"name": f"{name} datasheet"})]
+
+
+def test_a_request_like_two_others_needs_no_ai(tmp_path):
+    memory = Memory(Store(tmp_path / "x.db"))
+    memory.worked("get the datasheet of the BMI270", look_up("BMI270"), True)
+    assert memory.known_way("get the datasheet of the ESP32") == []  # one example is not enough
+    memory.worked("get the datasheet of the MPU6050", look_up("MPU6050"), True)
+    assert memory.known_way("Get the datasheet of the TB6612.") == look_up("TB6612")
+    assert memory.known_way("get the datasheet of the TB6612 and mail to Ravi") == []
+    assert memory.known_way("get the price of the TB6612") == []
+    assert memory.known_way("get the datasheet of this") == []
+    memory.forget_way("get the datasheet of the TB6612")  # "that's wrong"
+    assert memory.known_way("get the datasheet of the TB6612") == []
+
+
+def test_wrong_makes_it_forget_how(make_brain):
+    brain = make_brain()
+    brain.memory.worked("get my plan ready", [("start_app", {"name": "Chrome"})], True)
+    brain.memory.worked("get my plan ready", [("start_app", {"name": "Chrome"})], True)
+    brain.last_request = "get my plan ready"
+    assert "What did you want?" in brain.run("No, that's wrong.")[1]
+    assert brain.memory.known_way("get my plan ready") == []

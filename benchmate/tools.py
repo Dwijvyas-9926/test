@@ -207,6 +207,7 @@ class Toolbox:
         self._apps: list[dict] | None = None
         self._programs: list[dict] | None = None
         self.met: Callable | None = None  # told about people the user wrote to
+        self.done: Callable | None = None  # told about every tool that worked
         self.choose: Callable | None = None  # asks the user which one is meant
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
@@ -314,6 +315,8 @@ class Toolbox:
                 outcome, text = "declined", "The user declined this."
             else:
                 text, ok, outcome = plan.run(), True, "done"
+                if self.done:
+                    self.done(name, arguments, text)
                 if name == "send_whatsapp" and self.met:
                     self.met(str(arguments.get("person", "")))
         except ToolError as error:
@@ -575,16 +578,18 @@ class Toolbox:
             if file.exists():
                 if not replacing:
                     raise ToolError(f"{file} appeared after approval, so it was left alone.")
-                self.backups.mkdir(parents=True, exist_ok=True)
-                stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-                backup = self.backups / f"{stamp}-{file.name}"
-                shutil.copy2(file, backup)
-                note = f" The old version is saved at {backup}."
+                note = f" The old version is saved at {self.keep(file)}."
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(content, encoding="utf-8")
             return f"Wrote {file}.{note}"
         title = "Replace this file? A backup is kept." if replacing else "Create this file?"
         return Plan(run, Approval(title, f"{file}\n\n{content}"))
+
+    def keep(self, file: Path) -> Path:
+        """Put a copy aside before a file is changed."""
+        self.backups.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        return Path(shutil.copy2(file, self.backups / f"{stamp}-{file.name}"))
 
     def _recycle(self, paths: list[str]) -> Plan:
         if not paths:

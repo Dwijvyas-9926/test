@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import zipfile
+from html import escape
 from pathlib import Path
 
-from . import windows
+from . import windows, wordfile
 from .tools import ToolError
 
 PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
@@ -70,16 +72,50 @@ def pdf(source: Path) -> Path:
     program = next((p for p, kinds in EXPORT.items() if kind in kinds), "")
     if not program:
         raise ToolError(f"I can't turn {kind or 'that'} files into a PDF.")
-    if not windows.IS_WINDOWS:
-        raise ToolError("This only works on Windows.")
+    if not windows.has_office(program):
+        return _printed(source, target, program)
     done = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "$ErrorActionPreference='Stop';" + SCRIPTS[program]],
         env=os.environ | {"BM_IN": str(source), "BM_OUT": str(target)},
-        capture_output=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+        capture_output=True, timeout=120, creationflags=windows.NO_WINDOW)
     if done.returncode or not target.exists():
-        raise ToolError(f"That needs Microsoft {program} on this laptop, and it did not answer.")
+        return _printed(source, target, program)
     return target
+
+
+def _printed(source: Path, target: Path, program: str) -> Path:
+    """Without Office: Word documents and text are printed by the browser that is there anyway."""
+    from docx.opc.exceptions import PackageNotFoundError
+
+    kind = source.suffix.lower()
+    if kind not in (".docx", ".txt"):
+        raise ToolError(f"To turn {kind} files into a PDF I need Microsoft {program} on this "
+                        "laptop, and it did not answer.")
+    if kind == ".docx":
+        try:
+            page = wordfile.as_page(source)
+        except (KeyError, ValueError, PackageNotFoundError, zipfile.BadZipFile) as error:
+            raise ToolError(f"{source.name} could not be read as a Word document.") from error
+    else:
+        text = escape(source.read_text(encoding="utf-8", errors="replace"))
+        page = (f'<!DOCTYPE html><meta charset="utf-8"><title>{escape(source.stem)}</title>'
+                f'<style>{wordfile.STYLE}</style><p>{text}</p>')
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        file = Path(folder) / "page.html"
+        file.write_text(page, encoding="utf-8")
+        for browser in windows.printers():
+            try:
+                subprocess.run(
+                    [browser, "--headless", "--disable-gpu", "--no-first-run",
+                     "--disable-extensions", f"--user-data-dir={Path(folder) / 'profile'}",
+                     "--no-pdf-header-footer", f"--print-to-pdf={target}", file.as_uri()],
+                    capture_output=True, timeout=90, creationflags=windows.NO_WINDOW)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if target.exists() and target.stat().st_size:
+                return target
+    raise ToolError("The PDF could not be made. It needs Microsoft Edge, Chrome or Word.")
 
 
 def archive(paths: list[Path], target: Path) -> Path:

@@ -165,6 +165,12 @@ class Names:
         if re.fullmatch(r"[^\W\d_][\w .'-]{1,40}", person):
             self.store.run("INSERT OR IGNORE INTO people VALUES (?)", person)
 
+    def whole(self, person: str) -> str:
+        """"Ravi" is Ravi Kumar, if only one Ravi is known."""
+        fits = [p for p in self.people() if p.lower().split()[:1] == person.lower().split()
+                or p.lower() == person.lower()]
+        return fits[0] if len(fits) == 1 else person
+
     def people(self) -> list[str]:
         return [name for (name,) in self.store.rows("SELECT name FROM people")]
 

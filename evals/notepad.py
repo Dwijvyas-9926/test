@@ -100,5 +100,32 @@ check("the next step waits for the window", brain.clipboard_text() == "fly on Su
 check("and leaves no question of Windows on the screen", "notepad" in state.summary().lower())
 say("zip the project report")
 check("it zips", (folder / "project report.zip").exists())
+
+# Opening a program brings up the file that goes with it
+clear()
+brain.index.refresh()
+say("open plan")
+time.sleep(1)
+brain.saw(system.windows_open()[0][2], system.windows_open()[0][1])
+print(brain.links.overview(), flush=True)
+for go in ("offers", "offers again"):
+    clear()
+    say("open notepad")
+    check(f"it {go} the file that belongs to it", "plan.txt" in events[-2][1], events[-2][1])
+    say("yes")
+    check("and opens it after a yes", any("plan" in w[1] for w in notepads()), notepads())
+clear()
+say("open notepad")
+check("the third time it opens both at once", any("plan" in w[1] for w in notepads()), notepads())
+check("in one window", len(notepads()) == 1, notepads())
+say("In plan.txt replace Sunday with Monday")
+check("it edits a file", holds("plan.txt", "fly on Monday"))
+say("add a line saying charge the batteries to project report")
+say("convert project report to PDF")
+check("it makes a PDF without Office", (folder / "project report.pdf").exists())
+if (folder / "project report.pdf").exists():
+    from pypdf import PdfReader
+    text = PdfReader(folder / "project report.pdf").pages[0].extract_text()
+    check("with the words in it", "batteries" in text, text)
 clear()
 sys.exit(1 if failed else 0)

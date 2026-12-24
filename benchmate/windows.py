@@ -17,6 +17,7 @@ BROWSERS = {
     "chrome": "chrome.exe", "edge": "msedge.exe", "firefox": "firefox.exe",
     "brave": "brave.exe", "opera": "opera.exe",
 }
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODIFIERS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
 KEYS = {"space": 0x20, "enter": 0x0D, "tab": 0x09}
 
@@ -118,6 +119,28 @@ def _browser_path(browser: str) -> str:
         except OSError:
             continue
     raise OSError(f"{browser} is not installed.")
+
+
+def has_office(program: str) -> bool:
+    """program: Word, Excel or PowerPoint."""
+    if not IS_WINDOWS:
+        return False
+    import winreg
+
+    try:
+        winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, f"{program}.Application").Close()
+    except OSError:
+        return False
+    return True
+
+
+def printers() -> list[str]:
+    """Browsers that can print a page to a PDF without showing a window. Edge is always there."""
+    found = []
+    for browser in ("edge", "chrome"):
+        with contextlib.suppress(OSError, ImportError):
+            found.append(_browser_path(browser))
+    return found
 
 
 def parse_hotkey(text: str) -> tuple[int, int]:

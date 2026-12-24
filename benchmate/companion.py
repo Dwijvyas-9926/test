@@ -302,6 +302,7 @@ class Companion:
 
     def forget_activity(self) -> None:
         self.store.run("DELETE FROM activity")
+        self.store.run("DELETE FROM links")
 
     def day(self, date: datetime | None = None) -> str:
         """How one day went: time in each program, and what got finished."""

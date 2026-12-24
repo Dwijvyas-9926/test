@@ -11,6 +11,7 @@ import contextlib
 import itertools
 import json
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -25,7 +26,9 @@ from . import (
     abilities,
     clips,
     commands,
+    editing,
     local_ai,
+    office,
     schedule,
     seeing,
     sites,
@@ -40,13 +43,14 @@ from .browser import Browser
 from .chat import ChatAgent, ChatClient, tool_list
 from .chats import Message
 from .choosing import LEFT, MOST, Choice, Option, named
-from .companion import Companion, said
+from .companion import HIDDEN, Companion, said
 from .config import Config, data_dir
 from .desktop import Desktop
 from .filing import Filing
 from .fusion import Fusion
 from .index import Index
 from .journal import Journal, SpeechNotes
+from .links import Links, app_name, in_title, linked_name, plain
 from .mail import Mail, MailError
 from .memory import Memory
 from .names import Names
@@ -82,6 +86,9 @@ note X, find notes about X\tnotes
 where was I, what did I do today\tpick up again
 copy your answer / what did I copy earlier / paste the second one\tthe clipboard, now and before
 move all PDFs from Downloads to Lab / move these to D drive / undo the move\tfiles
+replace X with Y in FILE / add a line saying X to FILE / undo that\tchange a file
+merge A and B / delete page 3 from FILE\twork on PDFs
+what goes with NAME / get back to NAME\twhat belongs together, and opening it
 test yourself\tcheck every part of me on this laptop
 focus 25\thold all notices while you work
 tell me when it's done\twatch a print, compile or download and speak up
@@ -106,6 +113,13 @@ ASKS = re.compile(r"(?:what|who|when|where|how|which|why|calculate|convert|read|
 # Documents without macros, and designs
 DOCUMENTS = {".docx", ".xlsx", ".pptx", ".odt", ".rtf", ".stl", ".step", ".stp", ".3mf", ".f3d",
              ".zip", ".ino", ".c", ".h", ".cpp"}
+HIM = re.compile(r"\b(to|from|message|text|tell|email|mail|ask) (?:him\b|her\b(?=[ ,.!?]*$|"
+                 r",? (?:on|in|via|by|saying|that|to|and|i|i'm|we|the)\b))", re.I)
+EVERYDAY_FILES = {".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".txt", ".csv", ".md",
+                  ".odt", ".rtf", ".png", ".jpg", ".jpeg"}  # what opens them is not in question
+ALL_SORTS = {"chrome", "msedge", "firefox", "brave", "opera", "explorer", "whatsapp",
+             "applicationframehost", "searchhost", "windowsterminal", "cmd", "powershell",
+             "python", "pythonw"}  # what these show says little about what belongs together
 BACKGROUND = re.compile(
     r"[ ,]*(?:(?:and|but) )?(?:please )?(?:(?:do|run) (?:it|that|this|all of (?:it|that|this)) )?"
     r"in (?:the )?(?:bg|background)[ .!]*$|^in (?:the )?(?:bg|background)[ ,]+", re.I)
@@ -152,6 +166,7 @@ class Brain:
         self.clips = clips.History()
         self.filing = Filing(self)
         self.last_reply = self.last_request = ""
+        self.changed: tuple[Path, Path] | None = None  # the file last edited, and its old version
         self.last_answer = ""  # what "it" is in "write it in Notepad". "Done." is not an answer.
         self._warned = 100  # the battery level last warned about
         self._made: tuple[float, Path | None] = (0.0, None)  # the file made last
@@ -176,6 +191,12 @@ class Brain:
         self.toolbox.add(abilities.build(self))
         self.toolbox.choose = self.choose
         self.toolbox.met = self.names.met
+        self.toolbox.done = self._used
+        self.links = Links(self.store, self._project_of)
+        self.offer: tuple[float, Callable[[], str]] | None = None  # what a plain "yes" starts
+        self.several = False  # one of several commands in a sentence is running
+        self._lately: list[tuple[float, str]] = []  # the last few things worked on
+        self._shown: tuple[str, str, str] = ("", "", "")  # program, title, and what it is
         if not config.web:
             for name in [n for n, t in self.toolbox.tools.items() if t.group in ("web", "browser")]:
                 del self.toolbox.tools[name]
@@ -227,8 +248,16 @@ class Brain:
                     self.memory.forget_way(self.last_request)
                     if answer:
                         self.step(answer)
+                before = self.last_request
                 if commands.tidy(text).lower() not in commands.AGAIN | commands.SAY_AGAIN:
                     self.last_request = text
+                if commands.tidy(text).lower() in commands.WRONG:
+                    self.memory.forget_way(before)
+                    self.last_request = before
+                    self.last_reply = "Sorry. I won't do it that way again. What did you want?"
+                    self.emit("reply", task.id, self.last_reply)
+                    return
+                text = self.who(text)
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))
                 reply = self.quick(BACKGROUND.sub("", text).strip() or text)
@@ -291,9 +320,9 @@ class Brain:
     def just_made(self, path: Path) -> None:
         self._made = (time.time(), path)
 
-    def made_lately(self) -> list[Path]:
+    def made_lately(self, seconds: float = 600) -> list[Path]:
         at, path = self._made
-        return [path] if path and time.time() - at < 600 and path.exists() else []
+        return [path] if path and time.time() - at < seconds and path.exists() else []
 
     def save_as(self, name: str, where: str = "") -> str:
         window = next(iter(system.windows_open()), None)
@@ -404,7 +433,10 @@ class Brain:
     def _facts_for(self, text: str) -> list[str]:
         name = [f"Their name is {self.config.name}"] if self.config.name else []
         way = self.memory.similar_way(text)
-        return name + [state.summary()] + self.memory.facts_for(text) + ([way] if way else [])
+        titles = self.config.provider == "local"  # another service is not told what windows show
+        return (name + [state.summary()] + self.memory.facts_for(text)
+                + self.links.facts(text, titles)
+                + ([way] if way else []))
 
     def warm_up(self) -> None:
         """Get the local AI ready before the first request, and again after other work."""
@@ -512,7 +544,8 @@ class Brain:
         paths = list(dict.fromkeys(map(Path, found)))
         if len(paths) == 1:
             return paths[0]
-        paths = paths[:MOST]
+        paths = sorted(paths, key=lambda p: -sum(  # what is used most comes first
+            s for _, s in self.links.near(Links.thing("file", p))))[:MOST]
         name = paths[0].name if len({p.name.lower() for p in paths}) == 1 else "one"
         options = []
         for path in paths:
@@ -628,6 +661,173 @@ class Brain:
         safe = Path(path).is_dir() or Path(path).suffix.lower() in DOCUMENTS
         return self._tool("open_path", {"path": str(path)}, trusted=safe)
 
+    # What belongs together
+
+    def _project_of(self, path: Path) -> str:
+        return next((p.folder.name for p in self.projects if p.folder in path.parents), "")
+
+    def saw(self, program: str, title: str) -> None:
+        """The window in front, every few seconds. Links the document in it to the program and to
+        what else is being worked on."""
+        if HIDDEN.search(title) or program.lower().removesuffix(".exe") in ALL_SORTS:
+            return
+        app = app_name(program, title)
+        if self._shown[:2] == (program, title):
+            if self._shown[2]:
+                self.links.together(Links.thing("app", app), self._shown[2], by=0.02)
+            return
+        shown = in_title(title, app)
+        thing = ""
+        if shown:
+            same = [p for p in self.index.closest(shown) if plain(shown) in (
+                plain(Path(p).name), plain(Path(p).stem))]
+            thing = Links.thing("file", same[0]) if same else Links.thing("work", shown)
+            self.links.together(Links.thing("app", app), thing)
+            self._along(thing)
+        self._shown = (program, title, thing)
+
+    def _along(self, *things: str) -> None:
+        """Things worked on within a quarter of an hour of each other have to do with each
+        other, a little. That adds up."""
+        now = time.time()
+        self._lately = [(at, t) for at, t in self._lately if now - at < 900 and t not in things]
+        for thing in things:
+            for _, other in self._lately[-4:]:
+                self.links.together(thing, other, by=0.3)
+        self._lately += [(now, t) for t in things]
+
+    def who(self, text: str) -> str:
+        """"Send it to him": the person last written to, if that was a moment ago."""
+        lately = [t[7:] for at, t in self._lately if t.startswith("person:")
+                  and time.time() - at < 900]
+        return HIM.sub(lambda m: f"{m[1]} {lately[-1]}", text) if lately else text
+
+    def _used(self, tool: str, given: dict, answer: str) -> None:
+        """After every tool that worked: what it was used on goes together."""
+        if tool == "move_files":
+            for old, new in self.toolbox.moved:
+                self.links.moved(old, new)
+            return
+        paths = [given.get("path"), *given.get("paths", []), *given.get("files", []),
+                 *re.findall(r"^(?:Saved|Made) (.+?)\.?$", answer, re.M)]
+        things = []
+        for path in filter(None, paths):
+            with contextlib.suppress(OSError, ValueError, Denied):
+                if (file := self.policy.check(path)).is_file():
+                    things.append(Links.thing("file", file))
+        person = str(given.get("person") or given.get("to") or "").strip()
+        if person and "@" not in person:
+            things.append(Links.thing("person", self.names.whole(person)))
+        if tool == "open_file_in_app":
+            things.append(Links.thing("app", given.get("app", "")))
+        if tool == "fusion" and given.get("design"):
+            things += [Links.thing("app", "Fusion"), Links.thing("work", given["design"])]
+        things = list(dict.fromkeys(things))[:6]
+        self.links.together(*things)
+        self._along(*[t for t in things if not t.startswith("app:")])
+
+    def open_app(self, name: str, new: str = "") -> str:
+        """Opening a program brings up what belongs to it: offered first, and opened with it once
+        the user has said yes to that twice. Nothing extra if it is open already."""
+        if new or self.several or system.windows_of(name):
+            return self.tool("start_app", {"name": new + name})
+        app = self.links.known(name, ("app",))
+        near = [t for t, s in self.links.near(app, limit=8) if s >= 0.8 and t.startswith(
+            ("file:", "work:"))] if app else []
+        thing = near[0] if near else ""
+        file = Path(thing[5:]) if thing.startswith("file:") else None
+        if file and self.memory.is_allowed(f"with:{app}"):
+            done = self.open_with(file, name)
+            return f"{done} It goes with {name}. Say \"only the program\" to stop that."
+        done = self.tool("start_app", {"name": new + name})
+        if not thing:
+            return done
+        if not file:
+            return f"{done} You last worked on {linked_name(thing)} in it."
+
+        def yes() -> str:
+            self.links.together(app, "says:yes")
+            often = self.links.near(app, "says", 1)
+            opened = self.open_with(file, name)
+            if often and often[0][1] >= 1.8:
+                self.memory.allow(f"with:{app}")
+                opened += f" From now on I'll open what goes with {name} right away."
+            return opened
+        self.offer = (time.time(), yes)
+        return f"{done} Last time you had {file.name} open in it. Shall I open it?"
+
+    def take_offer(self, yes: bool) -> Callable[[], str] | None:
+        """What to do with a plain "yes" or "no" after "Shall I open it?"."""
+        if not self.offer or time.time() - self.offer[0] > 90:
+            return None
+        self.offer, job = None, self.offer[1]
+        return job if yes else lambda: "All right."
+
+    def only_the_program(self) -> str:
+        for (key,) in self.store.rows("SELECT key FROM allowed WHERE key LIKE 'with:%'"):
+            self.memory.disallow(key)
+        self.store.run("DELETE FROM links WHERE a='says:yes' OR b='says:yes'")
+        self.offer = None
+        return "All right. I'll open programs on their own, and ask."
+
+    def open_with(self, file: Path, app: str) -> str:
+        if file.suffix.lower() in EVERYDAY_FILES:
+            self.open_there(file)
+            return f"Opened {file.name}."
+        return self.tool("open_file_in_app", {"path": str(file), "app": app})
+
+    def set_up(self, words: str) -> Callable[[], str] | None:
+        """"get back to Avion": opens what goes with it. None if nothing is known."""
+        thing = self.links.known(words, ("project", "work", "file", "person"))
+        near = [t for t, s in self.links.near(thing, "file", 4) if s >= 0.5] if thing else []
+        files = list(dict.fromkeys(([thing] if thing.startswith("file:") else []) + near))[:3]
+        if not files:
+            return None
+
+        def run() -> str:
+            opened = []
+            for file in files:
+                app = next(iter(self.links.near(file, "app", 1)), None)
+                path = Path(file[5:])
+                if app and path.suffix.lower() not in EVERYDAY_FILES:
+                    self.open_with(path, linked_name(app[0]))
+                else:
+                    self.open_there(path)
+                opened.append(path.name)
+            return f"Opened {', '.join(opened)}. They go with {linked_name(thing)}."
+        return run
+
+    def edit_file(self, file: Path, action: str, find: str = "", text: str = "") -> str:
+        kept = self.toolbox.keep(file)
+        done = editing.edit(file, action, find, text)
+        self.changed = (file, kept)
+        self.just_made(file)
+        return f"{done} Say \"undo that\" to put it back."
+
+    def undo_edit(self) -> str:
+        file, kept = self.changed
+        try:
+            shutil.copyfile(kept, file)
+        except PermissionError as error:
+            raise ToolError(f"{file.name} is open in another program. Close it first.") from error
+        return f"{file.name} is as it was before."
+
+    def edit_pdf(self, action: str, files: list[Path], pages: str = "", name: str = "") -> str:
+        if not files:
+            raise ToolError("Which PDF?")
+        name = re.sub(r"[^\w -]+", "", re.sub(r"\.(?:pdf|docx)$", "", name)).strip()
+        first, ending = files[0], ".docx" if action == "word" else ".pdf"
+        if not name:
+            name = first.stem + {"merge": " merged", "keep": " pages " + re.sub(
+                r"\b(?:the|pages?) ?", "", pages), "word": "",
+                                 "remove": " shorter", "rotate": " turned", "split": ""}[action]
+            name = re.sub(r"[^\w -]+", "", name).strip()
+        target = first.with_name(f"{name}{ending}")
+        if action != "split":
+            target = office.free(target)
+        done = editing.edit_pdf(action, files, target, pages)
+        return done + (self.show_made(target) if target.exists() and action != "split" else "")
+
     def show_made(self, path: Path) -> str:
         """Open a file that was just made. Returns what to add to the answer if that cannot be."""
         self.just_made(path)
@@ -657,7 +857,7 @@ class Brain:
                 with self.only_looking():
                     plan = self.toolbox.plan("start_app", {"name": plain})
                 new = "new " if ANOTHER.match(plain) else ""
-                return lambda: self.tool("start_app", {"name": new + plan.approval.named})
+                return lambda: self.open_app(plan.approval.named, new)
             except Unclear:
                 several = True
             except (ToolError, OSError):
@@ -1348,6 +1548,7 @@ class Brain:
         everything = system.windows_open()
         if everything:
             self.companion.saw(everything[0][2], everything[0][1], 20)
+            self.saw(everything[0][2], everything[0][1])
         self.companion.forget_old()
 
     def _watch_projects(self) -> None:

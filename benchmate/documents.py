@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import logging
+import re
+import unicodedata
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -32,12 +34,17 @@ def pdf_pages(source: Path | bytes, limit: int | None = None) -> list[str]:
         reader = PdfReader(io.BytesIO(source) if isinstance(source, bytes) else source)
         if reader.is_encrypted and not reader.decrypt(""):
             raise Unreadable("This PDF is locked with a password.")
-        return [(page.extract_text() or "").strip() for page in reader.pages[:limit]]
+        return [_letters((page.extract_text() or "").strip()) for page in reader.pages[:limit]]
     except Unreadable:
         raise
     except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError,
             RecursionError, NotImplementedError) as error:
         raise Unreadable(f"This PDF could not be read ({type(error).__name__}).") from error
+
+
+def _letters(text: str) -> str:
+    """Printed "fl" and "fi" are often one sign, and then "flew" would not be found."""
+    return re.sub("[\ufb00-\ufb04]", lambda m: unicodedata.normalize("NFKC", m[0]), text)
 
 
 def word_text(path: Path) -> str:

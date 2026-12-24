@@ -20,6 +20,8 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 |---|---|
 | Programs | "in Notepad write buy milk", "save this as shopping", "click slice plate", "put Chrome and Word side by side", "copy the text from this picture" |
 | New files | "make a Word document called report", "make slides about brushless motors", "put my rent of 5000 and food of 3000 into an Excel sheet", "convert report to PDF", "zip the lab folder" |
+| Changing files | "replace Sunday with Monday in the plan", "add a line saying thank you to the report", "delete page 3 from the manual", "merge plan.pdf and budget.pdf", "convert the manual to Word", "undo that" |
+| What belongs together | "get back to the Avion project", "what goes with Fusion", "send it to him" |
 | Files | "move all PDFs from Downloads to Lab", "move these to the pen drive", "rename part.stl to wing", "undo the move" |
 | Messages | "message Ravi on WhatsApp saying I'm late", "send my resume to Ravi", "what did Ravi last say on WhatsApp", "draft a reply saying Monday works" |
 | Clipboard | "what did I copy earlier", "paste the second one", "translate what I copied into Hindi" |
@@ -36,7 +38,9 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 
 **One job at a time.** It finishes what it is doing, then does what you asked next. Say or type "stop" and it drops all of it. You can also say "stop" or "wait" while it is talking.
 
-**It learns your words.** If it hears a name wrong, say "No, I said Avion". It does the job again and remembers. A job that worked twice is repeated without asking the AI.
+**It knows what belongs together.** Programs, files, people and projects that you use together get linked, and the link grows each time and fades when you stop. Open Bambu Studio and it says "Last time you had wing.stl open in it. Shall I open it?". Say yes twice, and from then on both open at once. "Get back to the wing" opens the files that go with it, and "send it to him" goes to the person you just wrote to.
+
+**It learns your words and your jobs.** If it hears a name wrong, say "No, I said Avion". It does the job again and remembers. A job the AI worked out is repeated without the AI the next time, and after two jobs of the same kind it does the third by itself. Say "that's wrong" and it forgets that way.
 
 **It works behind you.** End a request with "in the background" and it reads and fills windows while yours stays in front. If a program pushes itself forward, Benchmate puts yours back at once. If one only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
 
@@ -101,7 +105,8 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 ## Privacy
 
 - Sound is turned into text on the laptop and not kept. While it waits for its name, it only compares the first two seconds of a sentence with the wake phrase. "Take notes" saves the words, not the sound. Tell people when you use it.
-- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, these go to that service: your request, what it reads to answer you, and the state of the laptop, which is the battery, volume and the names of open programs, but not their titles.
+- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, these go to that service: your request, what it reads to answer you, and the state of the laptop, which is the battery, volume and the names of open programs, but not their titles. If you name a program, file or person, it also gets the names of the files, people and programs you use with it.
+- What belongs together is kept in one table on the laptop. "Show my connections" lists the strongest, "forget all connections" deletes them, and private windows and browsers are left out.
 - Instant commands, such as the WhatsApp example at the top, never reach an AI.
 - What you copied lately is kept in memory until Benchmate closes. Copies marked private by password managers are left out.
 - Messages, web pages and files can contain text written to mislead an AI. Approvals limit the damage, so read them.
@@ -113,7 +118,9 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 - Programs started as administrator can't be controlled.
 - WhatsApp, Fusion and email can change their windows at any time. If Benchmate isn't sure which chat is open, it stops and sends nothing.
 - A browser window that is completely covered stops drawing, so "tell me when it's done" may not see it change.
-- Making a PDF of a Word, Excel or PowerPoint file needs Microsoft Office.
+- Making a PDF of an Excel or PowerPoint file needs Microsoft Office. Word and text files don't.
+- It edits a file while it is closed. If it is open in Word or Excel, it asks you to close it first. Spreadsheets with charts or pictures are left alone, because saving would lose them.
+- Text can't be taken from a PDF that is only scanned pictures.
 - Voice was tested with synthetic speech. Your accent and room will differ, so try another wake phrase in Settings if it misses you.
 
 ## Development
@@ -132,6 +139,8 @@ pytest
 | `voice.py` | Wake phrase, listening, speaking |
 | `commands.py`, `filing.py`, `engineering.py` | What works without AI |
 | `brain.py`, `abilities.py`, `tools.py` | Tasks, and what the AI can do |
+| `links.py` | What belongs together: programs, files, people and projects |
+| `editing.py` | Changing Word, Excel, PowerPoint, text and PDF files |
 | `names.py` | Putting misheard names right, and learning them |
 | `state.py` | What the laptop is doing right now |
 | `choosing.py` | Asking which one you mean |

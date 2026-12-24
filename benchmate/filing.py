@@ -116,7 +116,9 @@ class Filing:
         """The files and folders that "test.stl", "all pdfs" or "these" stand for."""
         text = text.strip(" .\"'")
         if THESE.fullmatch(text) and not source:
-            chosen = [self.brain.policy.check_change(p) for p in system.selected_files()]
+            new = self.brain.made_lately(60 if text.lower() in ("it", "that") else 0)
+            chosen = [self.brain.policy.check_change(p) for p in new or system.selected_files()
+                      or self.brain.made_lately()]
             if not chosen:
                 raise ToolError("Nothing is selected in File Explorer.")
             return chosen

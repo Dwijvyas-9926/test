@@ -10,11 +10,13 @@ from .store import Store
 
 MAX_FACTS_IN_PROMPT = 30
 HABIT_AFTER = 3
+RETRY = 600  # seconds. The same request again within them may mean that it went wrong.
 
 
 class Memory:
     def __init__(self, store: Store):
         self.store = store
+        self._example_of: dict[str, list[str]] = {}
 
     def remember(self, fact: str) -> str:
         fact = " ".join(fact.split())[:500]
@@ -71,18 +73,55 @@ class Memory:
         if not steps or not key:
             return
         known = self.store.rows("SELECT steps, same FROM ways WHERE request=?", key)
-        same = known[0][1] + 1 if known and known[0][0] == way else 1
+        same = 1 if not known else known[0][1] + 1 if known[0][0] == way else 0
         self.store.run("INSERT OR REPLACE INTO ways VALUES (?,?,?,?,?)",
                        key, way, same, int(whole and not DEPENDS.search(key)), time.time())
 
     def known_way(self, request: str) -> list[tuple[str, dict]]:
-        """The steps, once the same request was done the same way twice."""
-        rows = self.store.rows("SELECT steps FROM ways WHERE request=? AND whole=1 AND same>=2",
-                               _plain(request))
-        return [tuple(step) for step in json.loads(rows[0][0])] if rows else []
+        """The steps, if the same request was done the same way twice, or once and it is not
+        being asked for again right away. Else the steps of two requests just like it."""
+        key = _plain(request)
+        rows = self.store.rows(
+            "SELECT steps FROM ways WHERE request=? AND whole=1 AND (same>=2 OR same=1 AND time<?)",
+            key, time.time() - RETRY)
+        steps = json.loads(rows[0][0]) if rows else self._like_others(request, key)
+        return [tuple(step) for step in steps]
+
+    def _like_others(self, request: str, key: str) -> list:
+        """"get the datasheet of the BMI270" and "get the datasheet of the MPU6050" were done with
+        the same steps but for the name. Then those steps, with another name, do the third."""
+        words, alike = key.split(), {}
+        if DEPENDS.search(key) or self.store.rows("SELECT 1 FROM ways WHERE request=?", key):
+            return []
+        for other, steps in self.store.rows(
+                "SELECT request, steps FROM ways WHERE whole=1 AND same>=1 "
+                "ORDER BY time DESC LIMIT 300"):
+            theirs = other.split()
+            most = min(len(words), len(theirs)) - 1
+            start = next((i for i in range(most) if words[i] != theirs[i]), most)
+            end = next((i for i in range(most - start) if words[-1 - i] != theirs[-1 - i]),
+                       most - start)
+            if sum(len(w) for w in words[:start] + words[len(words) - end:]) < 4:
+                continue
+            old = " ".join(theirs[start:len(theirs) - end])
+            shape, found = _with(json.loads(steps), old, "\0")
+            if found:
+                alike.setdefault((start, end, json.dumps(shape)), []).append((other, old))
+        for (start, end, shape), examples in alike.items():
+            new = words[start:len(words) - end]
+            longest = max(len(old.split()) for _, old in examples)
+            if len(examples) < 2 or len(new) > longest + 2 or {"and", "then"} & set(new):
+                continue
+            said = re.search(r"\W+".join(map(re.escape, new)), request, re.I)
+            self._example_of[key] = [other for other, _ in examples]
+            return _with(json.loads(shape), "\0", said[0] if said else " ".join(new))[0]
+        return []
 
     def forget_way(self, request: str) -> bool:
-        return bool(self.store.run("DELETE FROM ways WHERE request=?", _plain(request)))
+        key = _plain(request)
+        gone = [self.store.run("DELETE FROM ways WHERE request=?", one)
+                for one in (key, *self._example_of.pop(key, []))]
+        return any(gone)
 
     def similar_way(self, request: str) -> str:
         """Which tools did a similar request before, as a hint for the AI."""
@@ -130,6 +169,21 @@ def _plain(request: str) -> str:
     text = re.sub(r"[^\w\s.%-]|\.(?=\s|$)", "", request.lower())
     text = re.sub(r"\b(?:please|the|my|a|an|can you|could you|will you|hey|jarvis)\b", " ", text)
     return " ".join(text.split())
+
+
+def _with(value, old: str, new: str) -> tuple:
+    """The same steps with other words in them, and how often those were found."""
+    if isinstance(value, str):
+        whole = "\0" if old == "\0" else rf"(?<!\w){re.escape(old)}(?!\w)"
+        return re.subn(whole, lambda _: new, value, flags=re.I)
+    if isinstance(value, dict):
+        value = list(value.items())
+        made = [(k, *_with(v, old, new)) for k, v in value]
+        return {k: v for k, v, _ in made}, sum(n for *_, n in made)
+    if isinstance(value, list):
+        made = [_with(v, old, new) for v in value]
+        return [v for v, _ in made], sum(n for _, n in made)
+    return value, 0
 
 
 def _words(text: str) -> set[str]:

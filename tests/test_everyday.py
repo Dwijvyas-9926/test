@@ -19,7 +19,9 @@ PROGRAMS = ("Notepad", "Google Chrome", "Word", "Excel", "WhatsApp", "Bambu Stud
 
 def doing(home, patch):
     """Returns a function that says something to a brain with pretend windows."""
-    from benchmate import system, tools, windows
+    from pypdf import PdfWriter
+
+    from benchmate import office, system, tools, windows, wordfile
     from benchmate.brain import Brain
     from benchmate.config import Config
 
@@ -38,7 +40,13 @@ def doing(home, patch):
     downloads.mkdir()
     for path in (documents / "resume.pdf", documents / "report.docx", documents / "notes.txt",
                  downloads / "test.stl", documents / "College" / "physics.pdf"):
-        path.write_text("x")
+        path.write_text("The meeting is on Monday.\nBuy glue.\n")
+    pdf = PdfWriter()
+    for _ in range(6):
+        pdf.add_blank_page(200, 200)
+    pdf.write(documents / "resume.pdf")
+    pdf.write(documents / "College" / "physics.pdf")
+    wordfile.write(documents / "report.docx", "Report", "The meeting is on Monday.")
     patch(system, "windows_open", lambda: list(OPEN))
     patch(system, "selected_files", lambda: [])
     for name in ("set_volume", "change_volume", "mute", "media", "set_brightness", "lock", "power",
@@ -52,6 +60,7 @@ def doing(home, patch):
     patch(windows, "open_url", lambda url, browser: did.append(f"go to {url}"))
     patch(windows, "open_with_default", lambda path: did.append(f"open {Path(path).name}"))
     patch(windows, "can_open", lambda path: True)
+    patch(office, "pdf", lambda path: path.with_suffix(".pdf"))
     patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
     patch(tools, "send2trash", lambda path: did.append(f"recycle {Path(path).name}"))
 

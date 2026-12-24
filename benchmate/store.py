@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS words(wrong TEXT PRIMARY KEY, right TEXT);
 CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS ways(
     request TEXT PRIMARY KEY, steps TEXT, same INTEGER, whole INTEGER, time REAL);
+CREATE TABLE IF NOT EXISTS links(
+    a TEXT, b TEXT, weight REAL, time REAL, PRIMARY KEY(a, b));
+CREATE INDEX IF NOT EXISTS by_other_end ON links(b);
 CREATE INDEX IF NOT EXISTS by_project ON snapshots(project, id);
 """
 

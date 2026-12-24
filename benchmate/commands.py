@@ -7,18 +7,21 @@ in one sentence work too: "open Chrome, set volume to 30 and take a screenshot".
 from __future__ import annotations
 
 import ast
+import contextlib
 import operator
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import checkup, clips, schedule, state, system, windows
+from . import checkup, clips, editing, schedule, state, system, windows
 from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
+from .policy import Denied
 from .tools import Approval, ToolError, Unclear
 from .voice import VOICES
 
@@ -82,6 +85,8 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "print this document": "ctrl+p", "print the document": "ctrl+p",
     "redo": "ctrl+y", "copy": "ctrl+c",
     "copy this": "ctrl+c", "copy that": "ctrl+c", "paste": "ctrl+v", "paste it": "ctrl+v",
+    "paste here": "ctrl+v", "paste it here": "ctrl+v", "paste that": "ctrl+v",
+    "paste this": "ctrl+v",
     "select all": "ctrl+a", "select everything": "ctrl+a", "zoom in": "ctrl+=",
     "zoom out": "ctrl+-", "print this": "ctrl+p", "find on page": "ctrl+f",
 }
@@ -126,7 +131,64 @@ def tidy(text: str) -> str:
 def find(brain, text: str) -> Callable[[], str] | None:
     whole = tidy(text)
     job, short = _find(brain, whole), POLITE_END.sub("", whole)
-    return job or (_find(brain, short) if short != whole else None)
+    if not job and short != whole:
+        job = _find(brain, short)
+    return job or _misheard(brain, short)
+
+
+# Nobody orders in the past tense: "Moved the report to College" was "Move the report ..."
+PAST = {"wrote": "write", "sent": "send", "took": "take", "made": "make", "found": "find",
+        "went": "go", "ran": "run", "put": "put", "copied": "copy", "typed": "type"} | {
+    verb + ("d" if verb.endswith("e") else "ed"): verb for verb in (
+        "open", "close", "move", "paste", "save", "rename", "delete", "remove", "replace", "search",
+        "add", "play", "pause", "convert", "create", "turn", "switch", "minimise", "minimize",
+        "maximise", "maximize", "clear", "print", "scroll", "remind", "message", "lock", "mute",
+        "start", "click", "select", "merge", "change", "show", "press", "launch", "resume",
+        "increase", "decrease", "note", "export", "email", "text", "call", "combine", "rotate")}
+VERBS = ("open", "close", "move", "copy", "paste", "save", "type", "write", "search", "find",
+         "play", "pause", "change", "turn", "switch", "scroll", "click", "press", "message",
+         "mute", "delete", "rename", "remind", "start", "minimize", "maximize", "show", "take")
+SENSIBLE = set("""
+    text ring phone finish stay focus follow connect answer ignore watch
+    a about add all also an and any are ask at be book bring build buy calculate call can check
+    choose clean compare compose cook could count create describe design did do does draft draw
+    email explain export extract fill fix for from generate get give go good had has have he
+    hello help her hey hi his how i if in install into is it join just keep know last learn let
+    list listen log look make me mail mark my new next no not of off okay on one or order our
+    please prepare print put read recommend remember remove reply research run say see send set
+    she should share so solve some stop suggest summarise summarize teach tell test than thank
+    thanks that the their then there these they think this those to today translate try up
+    update upload us use wait was we were what when where which who whose why will with would
+    yes you your
+""".split())
+
+
+def _misheard(brain, text: str) -> Callable[[], str] | None:
+    """The first word of a request suffers most from being said right after the wake phrase. If
+    the request makes no sense, but does with a command that sounds like that word, ask."""
+    first, _, rest = text.partition(" ")
+    first = first.lower()
+    if verb := PAST.get(first):
+        return _find(brain, f"{verb} {rest}".strip()) if verb != first else None
+    if not rest or len(text.split()) > 7 or first in SENSIBLE or first in VERBS or (
+            not first.isalpha()):
+        return None
+    if known := brain.memory.meaning(f"verb {first}"):
+        return _find(brain, f"{known} {rest}")
+    near = sorted(((SequenceMatcher(None, first, verb).ratio() + (first[0] == verb[0]) / 5, verb)
+                   for verb in VERBS), reverse=True)
+    for score, verb in near[:3]:
+        rest = re.sub(r"^and ", "", rest)  # "Hope and Notepad" was "Open Notepad"
+        if score < 0.65 or not (job := _find(brain, f"{verb} {rest}")):
+            continue
+
+        def run(verb=verb, job=job):
+            if not brain.approve(Approval(f"Did you mean: {verb} {rest}?", "", always_ask=True)):
+                return "All right. Say it again, please."
+            brain.memory.mean(f"verb {first}", verb)
+            return job()
+        return run
+    return None
 
 
 def _find(brain, text: str) -> Callable[[], str] | None:
@@ -149,7 +211,11 @@ def _find(brain, text: str) -> Callable[[], str] | None:
         out = []
         for part, job in zip(parts, jobs, strict=True):
             before = system.in_front()
-            out.append(brain.track(job()))
+            brain.several = True
+            try:
+                out.append(brain.track(job()))
+            finally:
+                brain.several = False
             if job is not jobs[-1] and re.match(r"(?:open|start|launch) ", tidy(part), re.I) and (
                     before and "to the front" not in out[-1]):
                 system.settle(before)
@@ -158,7 +224,14 @@ def _find(brain, text: str) -> Callable[[], str] | None:
 
 
 A_LITTLE = re.compile(r" (?:just )?(?:a (?:little bit|little|bit)|slightly)(?: more$)?")
+YES = {"yes", "yes please", "yeah", "yep", "yup", "sure", "ok", "okay", "open it", "do it",
+       "go ahead", "please do", "yes open it", "yes, open it", "yes do it", "of course"}
+NO = {"no", "nope", "not now", "no need", "don't", "no don't", "no, don't"}
 AGAIN = {"again", "do it again", "do that again", "once more", "one more time", "same again"}
+WRONG = {"wrong", "that's wrong", "that is wrong", "no that's wrong", "no, that's wrong",
+         "not that", "that's not right", "that is not right", "that's not it",
+         "that's not what i wanted",
+         "that's not what i said", "that's not what i meant", "no not that", "no, not that"}
 SAY_AGAIN = {"repeat that", "repeat it", "repeat", "say that again", "say it again", "pardon",
              "what did you say", "what was that", "come again", "sorry what"}
 AND_THEN = re.compile(  # a second task inside what looks like words to search for
@@ -184,6 +257,8 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     table = _fixed(brain)
     if fixed := table.get(lower) or table.get(A_LITTLE.sub("", lower)):
         return fixed
+    if (lower in YES or lower in NO) and (job := brain.take_offer(lower in YES)):
+        return job
     if lower in AGAIN:
         before = tidy(brain.last_request)
         return find(brain, before) if before and before.lower() not in AGAIN else None
@@ -330,6 +405,8 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         brain.save_clipboard)
     add("clear my clipboard|clear the clipboard|empty the clipboard",
         lambda: (clips.clear(), "Cleared.")[1])
+    add("only the program|just the program|only the app|just the app|only open the program"
+        "|only open the app", brain.only_the_program)
     add("undo|undo that|undo it|undo this", lambda: _undo(brain))
     add("empty the recycle bin|empty my recycle bin|empty recycle bin|empty the bin"
         "|empty the trash", lambda: _empty_bin(brain))
@@ -466,6 +543,8 @@ def _undo(brain) -> str:
     """The files if I just moved them, else whatever was done in the window in front."""
     if "undo the move" in brain.last_reply:
         return brain.filing.undo()
+    if "undo that" in brain.last_reply and brain.changed:
+        return brain.undo_edit()
     return _shortcut(brain, "ctrl+z")
 
 
@@ -749,6 +828,85 @@ def _to_files(tool: str):
                 if tool == "convert_to_pdf" else brain.tool(tool, {"paths": paths})
         return run
     return action
+
+
+def _file_for(brain, said: str, kinds: tuple) -> Path | None:
+    """The one file that is meant, if it is of these kinds. Asks if several fit when it runs."""
+    said, found = re.sub(r"^(?:my|the) ", "", said), []
+    plain = re.sub(r" (?:file|document|doc|sheet|spreadsheet|presentation|slides|workbook)$", "",
+                   said, flags=re.I)
+    for name in dict.fromkeys((said, plain)):
+        with contextlib.suppress(ToolError, Denied, OSError), brain.only_looking():
+            found = found or brain.filing.things(name, None)
+    return found[0] if len(found) == 1 and found[0].suffix.lower() in kinds else None
+
+
+def _edit(action: str):
+    """replace rent with house rent in the budget file, add a line to report.docx"""
+    def act(brain, m):
+        file = _file_for(brain, m["file"], editing.EDITABLE)
+        given = m.groupdict()
+        find, text = (given.get(k) or "" for k in ("find", "text"))
+        if not file or text.lower() in ("this", "it", "that", "these", "them"):
+            return None
+        if action == "add" and file.suffix.lower() == ".docx" and re.match(
+                r"an? (?:\w+ )?(?:section|paragraph|table|chapter|page|introduction|conclusion"
+                r"|summary|list)\b", text, re.I):
+            return None  # that still has to be written
+        text = re.sub(r"^(?:a |the )?(?:new )?(?:line|row|text|words?|sentence|note)s? "
+                      r"(?:saying|that says|with|for)? ?", "", text, flags=re.I)
+        if action == "add" and file.suffix.lower() == ".xlsx":
+            text = re.sub(r" (?:of|as|is|at|for|and|=) (?=[\d.,]+$)", " | ", text)
+        if action == "add" and (not text or re.fullmatch(r"an? [\w-]+(?: [\w-]+)?", text)):
+            return None  # "a comment": what it should say is not said yet
+        if action != "replace":
+            text = text[:1].upper() + text[1:]
+        return lambda: brain.edit_file(file, action, find, text)
+    return act
+
+
+def _pdf(action: str):
+    """merge a.pdf and b.pdf, take pages 2 to 5 out of the manual"""
+    def act(brain, m):
+        given = m.groupdict()
+        said = given["file"]
+        these = re.fullmatch(r"(?:these|the selected|selected)(?: pdfs?| files?)*", said, re.I)
+        try:
+            with brain.only_looking():
+                files = brain.filing.things("these" if these else said, None)
+        except (ToolError, Denied, OSError):
+            if not these:
+                return None
+            files = []
+        if any(f.suffix.lower() != ".pdf" for f in files):
+            return None
+        return lambda: brain.edit_pdf(action, files or brain.filing.things("these", None),
+                                      given.get("pages") or "", given.get("name") or "")
+    return act
+
+
+FILE = r"(?:the |my )?(?P<file>[\w .()'-]{2,60}?)"
+CALLED = r"(?: (?:called|named|as) (?P<name>.+))?"
+PAGES = (r"(?P<pages>(?:the )?(?:(?:first|last) (?:\d+ )?pages?|pages? \d[\d, -]*"
+         r"(?:(?:to|and|until) (?:\d+|last|end)[\d, ]*)*))")
+EDITS = [
+    (rf"(?:replace|change|swap) (?:the word |the words )?(?P<find>.+?) (?:with|to|by|into)"
+     rf" (?P<text>.+) (?:in|inside|of) {FILE}(?: (?:file|document))?", _edit("replace")),
+    (rf"(?:add|append|insert|write|put) (?P<text>.+) (?:to|in|into|at the end of|under|on)"
+     rf" {FILE}", _edit("add")),
+    (rf"(?:delete|remove|take out) {PAGES} (?:from|of|in|out of) {FILE}(?: pdf)?", _pdf("remove")),
+    (rf"(?:delete|remove|take out) (?P<find>.+) (?:from|in|out of) {FILE}", _edit("remove")),
+    (rf"(?:extract|take|get|save|keep|copy|pull out|split out) (?:only )?{PAGES} (?:from|of|in"
+     rf"|out of) {FILE}(?: pdf)?{CALLED}", _pdf("keep")),
+    (rf"(?:rotate|turn) {PAGES} (?:from|of|in) {FILE}(?: pdf)?", _pdf("rotate")),
+    (rf"rotate {FILE}(?: pdf)?", _pdf("rotate")),
+    (rf"split {FILE}(?: pdf)?(?: (?:into|in) (?:single |separate )?pages)?", _pdf("split")),
+    (rf"(?:merge|combine|join)(?: together)? {FILE}(?: (?:together|(?:in)?to (?:one|a single)"
+     rf"(?: pdf)?(?: file)?))?{CALLED}", _pdf("merge")),
+    (rf"(?:convert|turn|change|export) {FILE}(?: pdf)? (?:to|into) (?:an? )?word"
+     r"(?: document| file| doc)?", _pdf("word")),
+    (r"edit (?:the |my )?(.+)", lambda b, m: _open(b, m)),
+]
 
 
 def _alarm(brain, m):
@@ -1082,6 +1240,24 @@ STATUS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"|running)(?: (?:right )?now)?", "in_front"),
 )]
 PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
+    *EDITS,
+    (r"(?:what|which files?|which people|who) (?:goes|go|belongs?|is linked|is connected"
+     r"|is related|are linked|are connected|are related)(?: together)? (?:with|to)"
+     r" (?:the |my )?(.+)",
+     lambda b, m: lambda: b.links.describe(m[1])),
+    (r"(?:show|show me|list) (?:the )?(?:links|connections) (?:of|for|to|with) (?:the |my )?(.+)",
+     lambda b, m: lambda: b.links.describe(m[1])),
+    (r"(?:what (?:do you have|have you) (?:linked|connected)|what (?:goes|belongs) together"
+     r"|(?:show|show me|list) (?:me )?(?:all )?(?:the |your |my )?(?:links|connections))",
+     lambda b, m: b.links.overview),
+    (r"forget (?:all )?(?:the |your |my )?(?:links|connections)",
+     lambda b, m: lambda: "Forgotten." if b.links.forget() else "There was nothing."),
+    (r"forget (?:what goes with|the links of|the connections of) (?:the |my )?(.+)",
+     lambda b, m: lambda: "Forgotten." if b.links.forget(m[1]) else "There was nothing."),
+    (r"(?:let's |let us )?(?:get back to|go back to|continue with|continue on|carry on with|resume"
+     r"|work on|continue working on|open everything for|open everything about|set up|get)"
+     r" (?:the |my )?(.+?)(?: project| workspace| ready| again)*",
+     lambda b, m: b.set_up(m[1])),
     (r"how much (?:free |disk )?(?:space|storage)(?: \w+){0,5}",
      lambda b, m: lambda: f"{state.free_space()} GB are free."),
     (r"what (?:do i have|have i got) to do(?: today| now)?|what's (?:left )?to do(?: today)?",
