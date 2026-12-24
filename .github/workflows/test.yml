@@ -5,7 +5,7 @@ permissions:
 env:
   PYTHONUTF8: "1"
 jobs:
-  speed:
+  loading:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -14,9 +14,29 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .
-      - run: echo skip
+      - run: python evals/probe2.py
+        timeout-minutes: 5
+      - run: python evals/speed.py
         if: always()
         timeout-minutes: 5
-      - run: python evals/probe.py
-        if: always()
-        timeout-minutes: 5
+  jobs:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Install Ollama
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          curl.exe -sSL -o OllamaSetup.exe https://ollama.com/download/OllamaSetup.exe
+          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
+          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+          foreach ($i in 1..60) { if (Test-Path $exe) { break }; Start-Sleep 5 }
+          Start-Sleep 30
+      - run: python -m benchmate.local_ai --yes
+      - run: python evals/jobs.py --url http://localhost:11434/v1 --model benchmate
+        timeout-minutes: 30

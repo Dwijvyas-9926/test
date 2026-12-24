@@ -29,7 +29,9 @@ PAGE = f"""<!doctype html><title>Parts shop</title><h1>Parts shop</h1>
 <a href="/second">Second page</a> <a href="/late">Late page</a><p id=out>Nothing yet</p>
 <ul>{ROWS}</ul><script>let n = 0;
 function add() {{ out.textContent = 'Added ' + (++n) + ' ' + q.value }}</script>"""
-SECOND = "<!doctype html><title>Second page</title><button>Go back home</button><p>You made it"
+SECOND = ("<!doctype html><title>Second page</title>"
+          "<button onclick=\"out.textContent='Home we go'\">Go back home</button>"
+          "<p id=out>You made it")
 
 
 class Shop(http.server.BaseHTTPRequestHandler):
