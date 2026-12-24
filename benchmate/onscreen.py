@@ -49,6 +49,12 @@ def results(items: list, address: str, kind: str = "result") -> list:
     return out
 
 
+def _called(items: list, names: list[str]):
+    """The link or button with the first of these names that is there."""
+    return next((i for name in names for i in items if i.label.lower() == name
+                 and i.kind in ("link", "button", "tab", "item")), None)
+
+
 def nth(brain, m) -> Callable[[], str]:
     """'open the second result', 'play the first video'"""
     number, kind = NUMBERS[m["nth"].lower()], m["kind"].lower()
@@ -57,10 +63,16 @@ def nth(brain, m) -> Callable[[], str]:
         desk = brain.desktop
         desk.use_front()
         found, end = [], time.monotonic() + 5
-        called = f"{m['nth']} {kind}".lower()
-        if by_name := [i for i in desk.items() if i.label.lower() == called]:
-            desk.do(Step("click", called), by_name[0])  # a button really called "Second page"
-            return f"Clicked {by_name[0].label}."
+        called = [f"{m['nth']} {kind}".lower()]  # there may be a button really called that
+        if kind == "page":
+            called += [f"page {number}", str(number)] if number > 0 else ["last"]
+        by_name = _called(desk.items(), called) or (
+            _called(desk.everything(), called) if kind == "page" else None)
+        if by_name:
+            desk.do(Step("click", by_name.label), by_name)
+            return f"Clicked {by_name.label}."
+        if kind == "page":
+            raise Unfinished(f"I see no way to the {m['nth']} page here.")
         while not found:  # the page may still be on its way
             items = desk.items()
             found = results(items, desk.address(), "video" if "video" in kind else "result")

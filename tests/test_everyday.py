@@ -24,6 +24,8 @@ def doing(home, patch):
     from benchmate import office, system, tools, windows, wordfile
     from benchmate.brain import Brain
     from benchmate.config import Config
+    from benchmate.reading import Found
+    from benchmate.web import WebError
 
     did, last = [], []
 
@@ -42,6 +44,8 @@ def doing(home, patch):
     for path in (documents / "resume.pdf", documents / "report.docx", documents / "notes.txt",
                  downloads / "test.stl", documents / "College" / "physics.pdf"):
         path.write_text("The meeting is on Monday.\nBuy glue.\n")
+    (documents / "battery.csv").write_text("time (s),voltage (V)\n" + "\n".join(
+        f"{i},{12 - i / 9:.2f}" for i in range(30)))
     pdf = PdfWriter()
     for _ in range(6):
         pdf.add_blank_page(200, 200)
@@ -95,7 +99,19 @@ def doing(home, patch):
         patch(brain.desktop, name, note(name, "Ravi Kumar"))
     patch(brain.desktop, "use_front", lambda look=True: None)
     patch(brain.desktop, "find_exactly", lambda window: window)
+    page = [Found("link", name, (0, 0, 9, 9), goes=f"https://{at}") for name, at in (
+        ("Drone frames", "a.com/1"), ("Build a drone", "www.youtube.com/watch?v=1"),
+        ("Frame shapes", "b.com/2"), ("Third one", "c.com/3"))]
+    patch(brain.desktop, "items", lambda: page)
+    patch(brain.desktop, "everything", lambda: page)
+    patch(brain.desktop, "address", lambda: "https://www.google.com/search?q=x")
+    patch(brain.desktop, "do", lambda step, found: did.append(f"do {step}"))
     patch(brain, "clipboard_text", lambda: "copied words")
+
+    def nothing(query, limit=6):
+        did.append(f"searches {query}")
+        raise WebError("Nothing.")
+    patch(brain.web, "search", nothing)
     patch(brain, "new_mail", note("mail"))
     patch(brain, "_think", lambda task, text: did.append("AI") or "Hm.")
     patch(brain, "research", lambda *given: did.append(
@@ -106,7 +122,8 @@ def doing(home, patch):
         did.clear()
         brain.links.forget()  # what was done for one request must not change the next
         brain.submit(brain.names.fix(text)).thread.join(20)
-        return "; ".join(did) or re.sub(r"\S*[\\/]", "", last[0])[:60]
+        return "; ".join(did) or " ".join(
+            re.sub(r"\S*[\\/]", "", last[0]).split())[:60]
     say.brain = brain
     return say
 

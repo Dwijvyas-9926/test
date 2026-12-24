@@ -17,6 +17,7 @@ from stop import PretendAI
 from benchmate import system, windows
 from benchmate.brain import Brain
 from benchmate.config import Config
+from benchmate.workshop import solids
 
 failed = 0
 REPORT = """# Shapes of drone frames
@@ -100,6 +101,19 @@ def main():
     ask("search diffrent shapes of drone frames and prepare a 100 word report in word", 25,
         r"Shapes of drone frames\.docx",
         lambda: "\n".join(p.name for p in folder.rglob("*.docx")), REPORT)
+    # The engineering part: tables, a 3D file, measurements
+    solids.write(solids.box(100, 60, 5), folder / "bracket.stl")
+    (folder / "flight log.csv").write_text("time (s),voltage (V)\n" + "\n".join(
+        f"{i},{16.8 - i / 100:.2f}" for i in range(300)))
+    brain.index.refresh()
+
+    def answer():
+        return str(next((v for k, v in events[::-1] if k in ("reply", "error")), ""))
+    ask("what is the tap drill for M5", 1, r"^4\.2 mm", answer)
+    ask("check bracket.stl for my A1 mini", 2, "fits the A1 Mini", answer)
+    ask("plot voltage over time from the flight log", 6, r"flight log.*\.png")
+    ask("make a lab report from flight log.csv", 6, r"flight log.*\.docx",
+        lambda: "\n".join(p.name for p in folder.rglob("*.docx")))
     for name in ("msedge.exe", "notepad.exe", "chrome.exe", "SystemSettings.exe",
                  "CalculatorApp.exe"):
         subprocess.run(["taskkill", "/f", "/im", name], check=False, capture_output=True)

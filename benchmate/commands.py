@@ -25,6 +25,7 @@ from .policy import Denied
 from .stopping import Stopped
 from .tools import Approval, ToolError, Unclear
 from .voice import VOICES
+from .workshop import measure, solids, spoken
 
 SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
@@ -270,6 +271,69 @@ def is_complete(text: str) -> bool:
     return bool(COMPLETE.fullmatch(numbers(text)))
 
 
+def _engineer(brain, text: str) -> Callable[[], str] | None:
+    """Threads, materials, wires, drones, sums with units: answered from tables, at once."""
+    for version in dict.fromkeys((text, numbers(text))):
+        if said := spoken.answer(version):
+            brain.looked_up = version
+            return lambda: said
+        if brain.looked_up and (said := spoken.next_one(version, brain.looked_up)):
+            return lambda: said
+    return None
+
+
+def _measured(report: bool = False):
+    """plot flight.csv, plot voltage against time from flight.csv, lab report from strain.csv"""
+    def action(brain, m):
+        short = re.sub(r" (?:csv|log|data|measurements|readings|spreadsheet|excel)$", "", m["file"],
+                       flags=re.I)
+        file = _file_for(brain, m["file"], measure.KINDS) or _file_for(brain, short, measure.KINDS)
+        if not file:
+            return None
+        given = {"path": str(file), "report": report}
+        said = m.groupdict().get("what") or ""
+        if said:
+            both = re.split(r" (?:against|versus|vs\.?|over|by|as a function of) ", said,
+                            flags=re.I)
+            if len(both) > 2:
+                return None
+            given["y"] = re.split(r", (?:and )?| and ", both[0])
+            if len(both) == 2:
+                given["x"] = both[1]
+        return lambda: brain.tool("analyse_data", given)
+    return action
+
+
+def _check_print(brain, m):
+    """check bracket.stl, will bracket.stl fit my A1 mini, how much filament does it need"""
+    file = _file_for(brain, m["file"], tuple(solids.KINDS))
+    if not file:
+        return None
+    given = {"path": str(file)}
+    if material := spoken.MATERIAL.search(spoken.normal(m["more"] or "")):
+        given["material"] = material[0]
+    if printer := solids.printer(m["more"] or ""):
+        given["printer"] = printer[0]
+    return lambda: brain.tool("check_3d_file", given)
+
+
+def _datasheet(brain, m):
+    """get the datasheet of the BME280, what does the BME280 datasheet say about its supply"""
+    part, question = m["part"].strip(), (m.groupdict().get("question") or "").strip()
+    if not re.search(r"\d", part) or len(part.split()) > 3:
+        return None  # a part has a number. "that sensor" has to be found out first
+
+    def run():
+        from .workshop import tools
+        if question:
+            return tools.ask_datasheet(brain, part, question)
+        path, source = tools.find_sheet(brain, part)
+        opened = brain.show_made(path)
+        return (f"Here is the datasheet of the {part.upper()}.{opened}\n"
+                + (f"From {source}\nSaved {path}" if source else str(path)))
+    return run
+
+
 def _single(brain, text: str) -> Callable[[], str] | None:
     lower = text.lower()
     if lower in SHORTCUTS:
@@ -290,7 +354,7 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
-    if job := _search(brain, text):
+    if job := _engineer(brain, text) or _search(brain, text):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):
@@ -1030,6 +1094,10 @@ def _pdf(action: str):
 
 
 FILE = r"(?:the |my )?(?P<file>[\w .()'-]{2,60}?)"
+PRINTED = r"(?:the |my )?(?P<file>[\w .()'-]{1,60}?\.(?:stl|3mf|obj))(?: file)?"
+MEASURED = (r"(?:the |my )?(?P<file>[\w .()'-]{1,60}?\.(?:csv|xlsx|tsv|txt|log|dat)"
+            r"|[\w .()'-]{2,40}? (?:csv|log|data|measurements|readings|spreadsheet|excel))"
+            r"(?: file)?")
 CALLED = r"(?: (?:called|named|as) (?P<name>.+))?"
 PAGES = (r"(?P<pages>(?:the )?(?:(?:first|last) (?:\d+ )?pages?|pages? \d[\d, -]*"
          r"(?:(?:to|and|until) (?:\d+|last|end)[\d, ]*)*))")
@@ -1562,6 +1630,38 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      lambda b, m: lambda: b.log(m[1])),
     (r"write (?:up |a |the |my )*(?:project )?report (?:for|on|about) (?:my |the )?(.+?)"
      r"(?: project)?", lambda b, m: _report(b, m[1])),
+    (r"(?:check|inspect|analy[sz]e|look at)(?: whether| if| the print of)? " + PRINTED +
+     r"(?P<more>(?: before (?:i print|printing)(?: it)?| for printing| is (?:ready|ok|okay|good)"
+     r" (?:to print|for printing)| in .+| (?:for|on) (?:my |the )?.+)*)", _check_print),
+    (r"(?:is|will|does|can|would) " + PRINTED + r" (?P<more>(?:ready|ok|okay|good|fit|need|be"
+     r" printed|print)\b.*)", _check_print),
+    (r"how (?:much|many|heavy|big|long)(?: (?:filament|material|plastic|grams(?: of filament)?"
+     r"|support))? (?:does|will|is|would) " + PRINTED + r"(?P<more>(?: (?:need|use|take|be|weigh|in"
+     r"|with|if|made|printed)\b.*)?)", _check_print),
+    (r"(?:plot|graph|chart|draw|visuali[sz]e|analy[sz]e|make (?:a |me a )?(?:graph|plot|chart)"
+     r" (?:of|from|for|with)|(?:draw|show)(?: me)? (?:a |the )?(?:graph|plot|chart)"
+     r" (?:of|from|for))"
+     rf" (?:the )?(?:data |measurements |values )?(?:(?:of|from|in) )?{MEASURED}", _measured()),
+    (r"(?:plot|graph|chart|draw|make (?:a |me a )?(?:graph|plot|chart) of|(?:draw|show)(?: me)?"
+     r" (?:a |the )?(?:graph|plot|chart) of) (?:the )?(?P<what>[\w ,()/%°.-]+?) (?:from|in|of|using"
+     rf"|out of) {MEASURED}", _measured()),
+    (r"(?:make|write|create|prepare)(?: me)? (?:a |the )?(?:lab |test |measurement |data )?report"
+     rf" (?:from|on|of|about|with|for) (?:the )?(?:data |measurements )?(?:(?:in|of|from) )?"
+     rf"{MEASURED}", _measured(True)),
+    (r"(?:(?:find|get|open|show|download|bring up|look up|look for|search for|pull up|fetch)"
+     r"(?: me)? )?(?:the |a )?data"
+     r" ?sheet (?:of|for|from) (?:the |an? )?(?P<part>[\w./ -]+?)(?: (?:sensor|chip|module|ic))?",
+     _datasheet),
+    (r"(?:(?:find|get|open|show|download|bring up|look up|look for|search for|search|pull up"
+     r"|fetch)(?: me)? )(?:the |an? )?"
+     r"(?P<part>[\w./-]+(?: [\w./-]+)?) data ?sheet", _datasheet),
+    (r"what does the (?:data ?sheet (?:of|for) (?:the )?(?P<part>[\w./-]+)) say (?:about|on|for) "
+     r"(?P<question>.+)", _datasheet),
+    (r"what does the (?P<part>[\w./-]+) data ?sheet say (?:about|on|for) (?P<question>.+)",
+     _datasheet),
+    (r"(?:according to|in|check|look in|from) the (?:data ?sheet (?:of|for) (?:the )?)?"
+     r"(?P<part>[\w./-]+)(?: data ?sheet)?,? (?P<question>(?:what|how|which|does|can|is)\b.+)",
+     lambda b, m: _datasheet(b, m) if re.search("data ?sheet", m[0], re.I) else None),
     (r"(.*\d.*(?:in|to|into|as|per) .+|how many .+)", lambda b, m: _known(convert(m[1]))),
     (r"(.*\d.*\b(?:divider|resistors?|current|voltage|power|how long|last|amps|volts|drop"
      r"|flight time|run ?time|resistance).*|.*\b(?:divider|current|resistor|power|how long|voltage"

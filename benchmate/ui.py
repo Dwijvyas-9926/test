@@ -238,6 +238,7 @@ class Shell:
         return (area.left + area.right - width) // 2, area.bottom - height - 16, width, height
 
     def _hide_bar_when_done(self) -> None:
+        before: list[int] = []
         while not self.quitting:
             time.sleep(0.3)
             voice, brain = self.app.voice, self.app.brain
@@ -245,6 +246,11 @@ class Shell:
             working = any(t.busy for t in list(brain.tasks.values()))
             if not self.bar.handle:
                 continue
+            # A typed task that goes on in another program, even if it has nothing to say yet
+            long = [t.id for t in self.app._working()]
+            if not self.shown and long and long == before and not self.in_front():
+                self.show_bar(small=True)
+            before = long
             if active or working or self.app.questions:
                 self.idle_since = time.time()
             # The main window shows answers itself. A pill that heard nothing goes away soon.

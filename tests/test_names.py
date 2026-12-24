@@ -311,6 +311,10 @@ def test_it_warns_before_the_battery_is_empty(make_brain, monkeypatch):
     ("moved the report from downloads to documents", "move the report from downloads to documents"),
     ("import test.sdl", "import test.stl"),
     ("the motors moved the arm", "the motors moved the arm"),
+    ("What is 10% of AD?", "What is 10% of 80?"), ("volume to fitty", "volume to 50"),
+    ("remind me in tin minutes to call", "remind me in 10 minutes to call"),
+    ("write an ad for the shop", "write an ad for the shop"),
+    ("what is 10% of a dirty engine", "what is 10% of a dirty engine"),
 ])
 def test_words_nobody_would_say_to_it(make_brain, heard, meant):
     assert make_brain().names.fix(heard) == meant

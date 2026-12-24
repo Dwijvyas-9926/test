@@ -115,6 +115,19 @@ WHEN_I_SAY = re.compile(r"when i say (?P<wrong>.+?),? (?:i mean|it means|that me
                         r" (?P<right>.+)", re.I)
 
 
+# Words that speech recognition writes for a number. They only count where a number has to be.
+FOR_NUMBERS = {"won": 1, "too": 2, "to": 2, "tree": 3, "free": 3, "for": 4, "fore": 4, "sex": 6,
+               "heaven": 7, "ate": 8, "nein": 9, "tin": 10, "tan": 10, "tenty": 20, "twendy": 20,
+               "dirty": 30, "thirsty": 30, "fourty": 40, "fitty": 50, "fifthy": 50, "fiddy": 50,
+               "stee": 60, "sixtee": 60, "sticks": 60, "seventee": 70, "ad": 80, "a.d": 80,
+               "eddy": 80, "addy": 80, "ady": 80, "eighte": 80, "ninetie": 90, "nighty": 90}
+WRONG_NUMBER = "|".join(sorted(map(re.escape, FOR_NUMBERS), key=len, reverse=True))
+NEEDS_NUMBER = re.compile(
+    rf"(?:(?<=% of )|(?<=percent of )|(?<=volume to )|(?<=brightness to )|(?<=timer for )"
+    rf"|(?<=remind me in ))(?P<a>{WRONG_NUMBER})"
+    r"(?=\W*$|\.? (?:percent|seconds?|minutes?|hours?)\b)", re.I)
+
+
 def sound(text: str) -> str:
     """Roughly how a name sounds. Names that are often mixed up come out the same."""
     text = re.sub(r"[^a-z]", "", text.lower())
@@ -184,6 +197,7 @@ class Names:
             text = re.sub(rf"(?<!\w){re.escape(wrong)}(?!\w)", lambda m, r=right: r, text,
                           flags=re.I)
         text = KNOWN_AS.sub(lambda m: SPELLINGS[m[0].lower()], text)
+        text = NEEDS_NUMBER.sub(lambda m: str(FOR_NUMBERS[m["a"].lower()]), text)
         return self._people(self._own(text))
 
     def _own(self, text: str) -> str:

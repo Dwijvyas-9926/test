@@ -262,9 +262,8 @@ time.sleep(1)
 
 def click_like_a_person(label):
     """The real mouse, so the watching sees what it would see from a person."""
-    control = desktop._items[desktop.named(label) - 1]["control"]
-    box = desktop._call(lambda ui: control.BoundingRectangle)
-    ctypes.windll.user32.SetCursorPos((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+    left, top, right, bottom = desktop._items[desktop.named(label) - 1].box
+    ctypes.windll.user32.SetCursorPos((left + right) // 2, (top + bottom) // 2)
     for flag in (2, 4):
         ctypes.windll.user32.mouse_event(flag, 0, 0, 0, 0)
         time.sleep(0.15)

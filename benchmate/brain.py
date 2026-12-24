@@ -69,6 +69,7 @@ from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
+from .workshop import tools as workshop_tools
 
 HELP = """\
 Ask for anything in your own words, by voice or typed. These also work instantly, without AI:
@@ -98,7 +99,13 @@ tell me when it's done\twatch a print, compile or download and speak up
 watch me / done, call it NAME\tshow a job once, then run it by its name
 take notes / stop taking notes\twrite down and summarise a lecture
 log TEXT, write my report\tlab journal, and a Word report made from it
-5 inches in mm, 12 volts across 220 ohms\tconversions and circuit sums
+5 inches in mm, 12 V * 2 A, 5 kg * 9.81 m/s^2 in N\tsums that know their units
+tap drill for M5, 20 mm H7/g6, what wire for 20 amps\tworkshop tables, also without internet
+formula for bolt torque, flight time of a 650 g quad with 5 inch props and a 4S 1500 mAh battery\t\
+formulas and drone sums
+check bracket.stl for my A1 mini\tsize, weight, cost and problems before you print
+plot voltage over time from log.csv, lab report from test.xlsx\tgraphs, fits and Word reports
+get the datasheet of the BME280\tfinds the PDF and answers with the page number
 good morning, briefing\twhat's new, short or in full
 it works\tsave your project as working (add a note if you like)
 what changed\twhat is different since it last worked
@@ -179,6 +186,7 @@ class Brain:
         self.clips = clips.History()
         self.filing = Filing(self)
         self.last_reply = self.last_request = self.request_before = ""
+        self.looked_up = ""  # the last question answered from the engineering tables
         self.context = Context(self.store)
         self.left = ""  # the rest of a request that was stopped, for "continue"
         self.unfinished: tuple[float, Task | None, list[str]] = (0.0, None, [])
@@ -207,6 +215,7 @@ class Brain:
         )
         self.toolbox.programs_file = home / "programs.json"
         self.toolbox.add(abilities.build(self))
+        self.toolbox.add(workshop_tools.build(self))
         self.toolbox.choose = self.choose
         self.toolbox.met = self.names.met
         self.toolbox.done = self._used

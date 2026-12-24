@@ -283,6 +283,11 @@ class Desktop:
     def items(self) -> list[Found]:
         return list(self._items)
 
+    def everything(self) -> list[Found]:
+        """Also what is scrolled away."""
+        self._call(self._deeper)
+        return self._items
+
     def address(self) -> str:
         """Of the page, if this is a browser."""
         return self._view.address if self._view else ""

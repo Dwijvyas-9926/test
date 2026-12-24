@@ -866,14 +866,56 @@ class Voice:
                 self._set("thinking" if self.working else "asleep")
 
 
+# How units are read aloud. Voices spell most of them out, or leave them out.
+UNITS_ALOUD = {
+    "kg/m³": "kilograms per cubic metre", "g/cm³": "grams per cubic centimetre",
+    "m/s²": "metres per second squared", "N·mm": "newton millimetres", "N·cm": "newton centimetres",
+    "N·m": "newton metres", "kg·cm": "kilogram centimetres", "N/mm": "newtons per millimetre",
+    "N/m": "newtons per metre", "m/s": "metres per second", "km/h": "kilometres per hour",
+    "mm/s": "millimetres per second", "rpm/V": "R P M per volt", "g/W": "grams per watt",
+    "W/kg": "watts per kilogram", "mm²": "square millimetres", "cm²": "square centimetres",
+    "m²": "square metres", "mm³": "cubic millimetres", "cm³": "cubic centimetres",
+    "m³": "cubic metres", "mm⁴": "millimetres to the fourth", "GPa": "gigapascals",
+    "MPa": "megapascals", "kPa": "kilopascals", "Pa": "pascals", "MΩ": "megaohms",
+    "kΩ": "kiloohms", "mΩ": "milliohms", "Ω": "ohms", "mAh": "milliamp hours", "Wh": "watt hours",
+    "Ah": "amp hours", "mA": "milliamps", "µA": "microamps", "µF": "microfarads",
+    "nF": "nanofarads", "pF": "picofarads", "µH": "microhenries", "mH": "millihenries",
+    "µs": "microseconds", "ms": "milliseconds", "MHz": "megahertz", "kHz": "kilohertz",
+    "Hz": "hertz", "mV": "millivolts", "kV": "kilovolts", "kW": "kilowatts", "mW": "milliwatts",
+    "µm": "micrometres", "mm": "millimetres", "cm": "centimetres", "km": "kilometres",
+    "kg": "kilograms", "mg": "milligrams", "kN": "kilonewtons", "°C": "degrees", "AWG": "gauge",
+    "V": "volts", "A": "amps", "W": "watts", "N": "newtons", "g": "grams", "m": "metres",
+    "C": "C"}
+_UNIT = re.compile(r"(?<=\d) ?(" + "|".join(
+    re.escape(u) for u in sorted(UNITS_ALOUD, key=len, reverse=True)) + r")(?![\w²³⁴/·°])")
+
+
+def _units_aloud(text: str) -> str:
+    def word(m: re.Match) -> str:
+        said = UNITS_ALOUD[m[1]]
+        one = re.search(r"(?:^|[^\d.,])1$", text[:m.start()])
+        if one and said != "gauge" and not said.startswith("R P M"):
+            first, *rest = said.split(" ")
+            many = rest and not first.endswith("s")  # newton metres, amp hours
+            said = " ".join([first, *rest[:-1], rest[-1].removesuffix("s")]) if many else (
+                " ".join([first.removesuffix("s") if first != "hertz" else first, *rest]))
+        return f" {said}"
+    text = _UNIT.sub(word, text)
+    text = re.sub(r"\(([^()\s]{1,8})\)", lambda m: (
+        f"in {UNITS_ALOUD[m[1]]}" if m[1] in UNITS_ALOUD else m[0]), text)
+    text = re.sub(r"(?<=[\w²³⁴)])·(?=[\w(√])", " times ", text)
+    text = re.sub(r"(?<=\d) x (?=\d)", " by ", text)
+    return re.sub(r" ?± ?", " plus or minus ", text).replace("R²", "R squared")
+
+
 def speakable(text: str, limit: int = 260) -> str:
     """What to say aloud for a written answer: short, without paths, links or symbols."""
     text = re.sub(r"\n\s*Sources\n.*", "", text, flags=re.S)
     text = re.sub(r"https?://(?:www\.)?([^/\s]+)\S*", r"\1", text)
-    path = r"(?:[A-Za-z]:|\\|(?<!\w)/)[^\n:*?\"<>|]*[\\/]([^\\/\n:*?\"<>|]+)"
+    path = r"(?:(?<!\w)[A-Za-z]:(?=[\\/])|\\|(?<!\w)/)[^\n:*?\"<>|]*[\\/]([^\\/\n:*?\"<>|]+)"
     text = re.sub(path, r"\1", text)
     text = re.sub(r"\s*\[\d+\]", "", text)
-    text = re.sub(r"[*_`#>|]+", "", text)
+    text = _units_aloud(re.sub(r"[*_`#>|]+", "", text))
     lines = [line.strip(" -\t") for line in text.splitlines() if line.strip(" -\t")]
     whole = " ".join(line if line[-1] in ".!?:," else line + "." for line in lines)
     if len(whole) <= limit:

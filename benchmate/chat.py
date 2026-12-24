@@ -25,6 +25,10 @@ from .agent import Agent, AgentError
 from .config import Config
 
 GROUP_WORDS = {
+    "engineering": r"calculat|formula|force|torque|stress|weight|density|screw|bolt|thread|drill"
+                   r"|tolerance|bearing|material|pla\b|petg|filament|print|stl|3mf|resistor|wire"
+                   r"|volt|amp|current|power|battery|lipo|i2c|pins?\b|datasheet|sensor|csv|graph"
+                   r"|plot|chart|measure|drone|motor|propeller|thrust|gear|spring|beam",
     "desktop": r"apps?|program|window|click|type|press|button|chrome|edge|firefox|excel|word"
                r"|powerpoint|notepad|studio|import|load|volume|brightness|mute|play|pause|lock"
                r"|sleep|shut|restart|screen|clipboard|copy|paste|command|terminal|open|settings"
@@ -47,7 +51,7 @@ SAYS_IT_ALL = {
     "start_app", "open_url", "open_path", "open_settings", "control_laptop", "open_file_in_app",
     "remind", "note", "schedule", "tell_me_when", "send_email", "send_whatsapp", "draft_email",
     "write_document", "write_spreadsheet", "make_presentation", "write_text_file", "put_text",
-    "research", "make_folder", "edit_pdf",
+    "research", "make_folder", "edit_pdf", "check_3d_file", "analyse_data",
 }
 MORE_TO_DO = re.compile(r"\b(?:and|then|after|also|plus|before|when|if|every|each)\b|[,;?]", re.I)
 CORE = ("find_tool", "ask_user", "search_files", "web_search", "use_app")
@@ -74,6 +78,11 @@ HINTS = {  # words that point at one tool, when neither its name nor its descrip
     "open_file_in_app": r"import|load|slicer|studio|print", "fusion": r"fusion|design|export",
     "recall": r"last|before|earlier|yesterday|did (?:we|i|you)", "edit_file": r"change|replace|add",
     "convert_to_pdf": r"pdf", "edit_pdf": r"pdf|merge|pages?", "zip_files": r"zip|pack|compress",
+    "calculate": r"calculat|how much|\d ?(?:mm|cm|kg|g|v|a|w|n|nm|mpa|rpm"
+    r"|volts?|amps?|watts?|ohms?)\b", "formula": r"formula|calculat|force|torque|stress|bend",
+    "engineering_table": r"screw|bolt|thread|drill|bearing|material|resistor|wire|pins?|i2c",
+    "check_3d_file": r"stl|3mf|print|filament|slice", "analyse_data": r"csv|graph|plot|chart|data",
+    "datasheet": r"datasheet|sensor|chip",
     "list_folder": r"folder|downloads|documents|files", "note": r"note", "remember": r"remember",
 }
 QUIET = 8  # seconds without a word from the AI, before the user is told what it waits for

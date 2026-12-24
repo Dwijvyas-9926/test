@@ -46,6 +46,8 @@ def page(make_brain, monkeypatch):
     monkeypatch.setattr(desk, "read", lambda: "")
     monkeypatch.setattr(desk, "shown", lambda: "WINDOW")
     monkeypatch.setattr(desk, "items", lambda: brain.shows)
+    brain.below = []
+    monkeypatch.setattr(desk, "everything", lambda: brain.shows + brain.below)
     monkeypatch.setattr(desk, "address", lambda: brain.address)
     monkeypatch.setattr(desk, "press", lambda keys, look=True: brain.did.append(f"press {keys}"))
     monkeypatch.setattr(desk, "write_here", lambda text: brain.did.append(f"write {text}"))
@@ -84,9 +86,11 @@ def test_requests_about_the_page(page, ai, said, done):
 
 
 def test_a_button_that_is_really_called_second_page(page, ai):
-    page.shows = [*SEARCH, link("Second page", "", "button")]
+    page.below = [link("Page 2", "https://www.google.com/search?start=10")]
+    page.run("open the second page")
+    page.below.append(link("Second page", "", "button"))
     page.run("click second page")
-    assert page.did == ["click Second page"]
+    assert page.did == ["click Page 2", "click Second page"]
 
 
 def test_the_first_video(page, ai):
