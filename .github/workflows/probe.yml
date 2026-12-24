@@ -1,0 +1,29 @@
+name: probe
+on:
+  push:
+    branches: [probe]
+env:
+  PYTHONUTF8: "1"
+jobs:
+  slice:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -e .
+      - run: winget install --id Bambulab.Bambustudio --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+      - run: python flat.py
+        continue-on-error: true
+      - run: python evals/bench.py slice
+  kicad:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - run: pip install -e .
+      - run: winget install --id KiCad.KiCad --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+      - run: python evals/bench.py kicad
