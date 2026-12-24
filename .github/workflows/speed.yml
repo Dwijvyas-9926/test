@@ -1,0 +1,49 @@
+name: speed
+on: {push: {branches: [speed-check]}}
+jobs:
+  ollama:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5:4b", "qwen3:4b", "qwen3:1.7b", "granite4:3b", "qwen3.5:2b"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -e .
+      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - run: |
+          (ollama serve > srv.log 2>&1 &) ; sleep 5
+          ollama --version
+          ollama pull ${{ matrix.model }} 2>&1 | tail -1
+          printf "FROM ${{ matrix.model }}\nPARAMETER num_ctx 16384\n" > Modelfile && ollama create benchmate -f Modelfile 2>&1 | tail -1
+          python speed.py ${{ matrix.model }}
+          python evals/pick_tool.py --url http://localhost:11434/v1 --model benchmate
+  llama:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5:4b", "qwen3:4b"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -e .
+      - run: curl -fsSL https://ollama.com/install.sh | sh
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          (ollama serve > srv.log 2>&1 &) ; sleep 5
+          ollama pull ${{ matrix.model }} 2>&1 | tail -1
+          blob=$(ollama show ${{ matrix.model }} --modelfile | grep '^FROM /' | head -1 | cut -c6-); echo $blob
+          sudo cp $blob model.gguf; sudo chmod a+r model.gguf
+          url=$(gh api repos/ggml-org/llama.cpp/releases/latest --jq '.assets[]|.name+" "+.browser_download_url' | tee names.txt | grep -E 'bin-ubuntu-x64\.(zip|tar.gz)' | head -1 | cut -d' ' -f2)
+          cut -d' ' -f1 names.txt; echo $url; curl -sL -o l.bin $url; mkdir l; tar xf l.bin -C l || unzip -q l.bin -d l
+          bin=$(find l -name llama-server | head -1); export LD_LIBRARY_PATH=$(dirname $bin)
+          ($bin -m model.gguf --port 8091 -c 16384 --jinja --reasoning-budget 0 -np 1 > llama.log 2>&1 &)
+          for i in $(seq 60); do curl -sf localhost:8091/health && break; sleep 2; done
+          tail -5 llama.log
+          python evals/pick_tool.py --url http://localhost:8091/v1 --model benchmate || tail -40 llama.log
