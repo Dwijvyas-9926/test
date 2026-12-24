@@ -257,6 +257,14 @@ COMPLETE = re.compile(
     r"|(?:set |turn )?(?:the )?(?:volume|brightness)(?: to)? \d+(?: ?%| percent)", re.I)
 
 
+# Harmless, and done in a moment without anything on the screen
+BESIDE = re.compile(
+    r"(?:remind me|set a timer|timer|note|remember|add .+ to (?:my|the) (?:list|to-?do(?: list)?)"
+    r"|(?:what(?:'s| is) )?[\d.]+ ?(?:%|percent|times|plus|minus|divided|[a-z]{1,8} (?:in|to)|"
+    r"[-+*/x]).*"
+    r"|how are you|hi|hello|thanks|thank you|convert)\b(?:(?!\b(?:and|then)\b).)*", re.I)
+
+
 def is_complete(text: str) -> bool:
     """Short commands that nobody continues after a pause."""
     return bool(COMPLETE.fullmatch(numbers(text)))

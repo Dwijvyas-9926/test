@@ -121,6 +121,7 @@ def main():
             ("use_app", {"name": "Parts shop", "steps": ["wait for Unicorn"]}))
     stop_it("in the middle of many steps", "use the shop once more please", 2,
             ("use_app", {"name": "Parts shop", "steps": ["click Add slowly"] * 20}))
+    time.sleep(1)  # the last click is answered after 0.7 s
     count = brain.desktop.peek(system.find_window("Parts shop")[0])
     time.sleep(2)
     check("  and no more clicks come after it",

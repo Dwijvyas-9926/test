@@ -46,7 +46,6 @@ def main():
     (folder / "flight notes.txt").write_text("The frame weighs 200 grams.")
     config = Config(folders=[str(folder)], model="pretend",
                     url=f"http://127.0.0.1:{server.server_port}/v1")
-    config.output_dir = folder / "Benchmate"
     brain = Brain(config, front_end)
     brain.index.refresh()
 

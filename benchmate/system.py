@@ -30,6 +30,10 @@ SETTINGS = {
 }
 
 
+def make_way(x: int, y: int) -> None:
+    """The mouse is about to be used here. Set by the window, whose small bar may be in the way."""
+
+
 class ControlError(Exception):
     """Windows could not do it. The message says why."""
 

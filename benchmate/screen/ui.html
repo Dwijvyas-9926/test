@@ -115,6 +115,9 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; }
 [data-voice="muted"] .mic, [data-voice="off"] .mic { color: var(--muted); }
 .entry { position: relative; flex: 1; min-width: 0; height: 46px; }
 .entry input { width: 100%; height: 100%; padding: 0 6px; border: 0; background: none; outline: none; font-size: 17px; }
+.stop { min-height: 46px; padding: 0 15px 0 13px; display: flex; gap: 9px; align-items: center; border-radius: 9px; border: 1px solid var(--bad); color: var(--bad); font-weight: 580; white-space: nowrap; flex: none; }
+.stop::before { content: ""; width: 11px; height: 11px; border-radius: 2px; background: currentColor; }
+.stop:hover, .stop:active { background: var(--bad); color: var(--surface); }
 .heard { position: absolute; inset: 0; padding: 0 7px; display: flex; align-items: center; pointer-events: none; color: var(--muted); font-size: 17px; white-space: nowrap; overflow: hidden; }
 .heard span { overflow: hidden; text-overflow: ellipsis; }
 [data-voice="listening"] .heard span { text-overflow: clip; } .heard span.cut { mask-image: linear-gradient(90deg, transparent, #000 26px); }
@@ -185,6 +188,9 @@ input[type=range] { accent-color: var(--accent); width: 100%; min-height: 46px; 
 body.bar { background: var(--surface); overflow: hidden; }
 .barbox { height: 100%; padding: 12px 16px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border: 1px solid var(--line); }
 .barbox .scope { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; }
+.barbox .stop { display: none; min-height: 38px; padding: 0 13px 0 11px; } .works .barbox .stop { display: flex; }
+.works .barbox .scope { grid-template-columns: 40px minmax(0, 1fr) auto; }
+.small.works .barbox { grid-template-columns: 38px minmax(0, 1fr) auto; } .small.works .barbox .trace { display: none; } .small .barbox .stop { order: 3; }
 .barbox .mic { width: 40px; height: 40px; } .barbox .trace { height: 40px; }
 .barbox .words { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15.5px; line-height: 1.42; padding-top: 6px; }
 /* Listening, wherever the user is: one line, with a ring that pulses */
@@ -193,6 +199,9 @@ body.bar { background: var(--surface); overflow: hidden; }
 .small .barbox .mic { width: 38px; height: 38px; position: relative; } .small .barbox .mic svg { width: 18px; height: 18px; }
 .small .barbox .words { order: 1; padding: 0; white-space: nowrap; overflow: hidden; font-size: 16px; font-weight: 520; }
 .small .barbox .words.cut { mask-image: linear-gradient(90deg, transparent, #000 26px); }
+.small .barbox .words:not(.cut) { text-overflow: ellipsis; }
+.works .barbox .mic::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
 .small #approvals { display: none; }
 .small [data-voice="listening"] .mic::before, .small [data-voice="listening"] .mic::after { content: ""; position: absolute; inset: -1px; border-radius: 50%; border: 2px solid var(--accent); animation: ring 1.7s cubic-bezier(.2,.6,.35,1) infinite; }
 .small .barbox .mic::after { animation-delay: .85s !important; }
@@ -242,6 +251,7 @@ body.bar { background: var(--surface); overflow: hidden; }
           <button type="button" class="mic" id="mic" aria-label="Talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
           <div class="entry"><input id="text" autocomplete="off" aria-label="Type a request" placeholder=" "><div class="heard"><span id="heard" aria-live="polite"></span></div></div>
           <button type="button" class="link" id="mute"></button>
+          <button type="button" class="stop" id="stop" title="Stop everything it does (Esc)" hidden>Stop</button>
           <button type="button" class="button main-action" id="send">Send</button>
         </form>
         <p class="voice-note" id="voice-note" hidden></p>
@@ -370,12 +380,12 @@ const on = {
     put(t.node); buttons(); $("#page") && ($("#page").scrollTop = 1e9); words(e.text, true);
   },
   step(e) {
-    const t = turn(e.task); t.live = null;
+    const t = turn(e.task); t.live = null; if (t.halted) return;
     if (!t.steps?.isConnected || t.steps.nextSibling) { t.steps = el("ul", { className: "steps" }); t.node.append(t.steps); }
     t.steps.append(el("li", { textContent: e.text })); put(t.node); words(e.text);
   },
   text(e) {
-    const t = turn(e.task);
+    const t = turn(e.task); if (t.halted) return;
     if (!t.live) { t.live = el("p", { className: "said" }); t.node.append(t.live); }
     t.live.textContent += e.text; put(t.node); words(t.live.textContent);
   },
@@ -394,7 +404,7 @@ const on = {
   idle(e) {
     const t = state.turns.get(e.task); if (!t) return buttons();
     // Left out when it had to wait for an answer: that time is the user's, not the program's.
-    if (t.node.classList.contains("busy") && !t.waited) { const s = (Date.now() - t.began) / 1000; $(".at", t.node).append(el("b", { title: "How long it took", textContent: s < .1 ? "instant" : s < 60 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min` })); }
+    if ((t.node.classList.contains("busy") || t.halted) && !t.waited) { const s = (Date.now() - t.began) / 1000; $(".at", t.node).append(el("b", { title: "How long it took", textContent: s < .1 ? "instant" : s < 60 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min` })); }
     t.node.classList.remove("busy"); buttons();
   },
   notice(e) { note(e.text); }, reminder(e) { note(e.text); },
@@ -403,7 +413,7 @@ const on = {
   withdraw(e) { state.questions.delete(e.id); paintQuestions(); },
   answered(e) { state.questions.delete(e.id); paintQuestions(); },
   status(e) { state.status = e.text; paintStatus(); },
-  voice(e) { state.voice = e.state; if (e.note != null) state.hello.voice_note = e.note; if (["asleep", "off", "muted"].includes(e.state)) state.partial = ""; paintVoice(); if (isBar) words(state.shown || "", state.mine); },
+  voice(e) { state.voice = e.state; buttons(); if (e.note != null) state.hello.voice_note = e.note; if (["asleep", "off", "muted"].includes(e.state)) state.partial = ""; paintVoice(); if (isBar) words(state.shown || "", state.mine); },
   partial(e) { state.partial = e.text; paintVoice(); if (isBar && e.text) words(e.text, true); },
   level(e) { state.level = Math.max(state.level, e.value); },
   wake() {
@@ -429,10 +439,15 @@ const updateButton = () => el("button", { type: "button", className: "link", sty
   ev.target.disabled = true; ev.target.textContent = "Updating, then restarting...";
   try { await call("update"); } catch { ev.target.disabled = false; ev.target.textContent = `Update to ${state.hello.newer}`; } } } });
 const busyNow = () => [...state.turns.values()].some(t => t.node.classList.contains("busy"));
+const canStop = () => busyNow() || state.voice === "speaking";
 function buttons() {
-  const send = $("#send"); if (!send) return;
-  const stop = busyNow() && !$("#text").value.trim();
-  send.textContent = stop ? "Stop" : "Send"; send.classList.toggle("main-action", !stop);
+  if (isBar) document.body.classList.toggle("works", canStop());
+  else $("#stop").hidden = !canStop();
+}
+function stop() {  // the page shows it at once, whatever the program is doing
+  for (const t of state.turns.values()) if (t.node.classList.contains("busy")) { t.node.classList.remove("busy"); t.halted = true; }
+  if (state.voice === "speaking") state.voice = "asleep";
+  buttons(); words("Stopped."); return call("stop");
 }
 function note(text) {
   const box = el("article", { className: "turn" }, stamp(), el("p", { className: "note", textContent: text })); state.order.push(box); put(box); words(text);
@@ -681,7 +696,7 @@ async function firstRun() {
 function buildBar() {
   document.body.className = "bar small";
   document.body.replaceChildren(el("div", { className: "barbox", "data-voice": "off" },
-    el("div", { className: "scope" }, $("#mic"), canvas.parentNode),
+    el("div", { className: "scope" }, $("#mic"), canvas.parentNode, el("button", { type: "button", className: "stop", textContent: "Stop", on: { click: stop } })),
     el("div", { className: "words", "aria-live": "polite", title: "Open Benchmate", on: { click: () => call("open_window") } }), el("div", { id: "approvals" })));
 }
 function words(text, mine) {
@@ -698,18 +713,19 @@ async function begin(given) {
   $("#mic").onclick = () => state.voice === "off" ? (isBar ? call("open_window") : voiceSettings()) : ["speaking", "listening"].includes(state.voice) ? call("hush") : call("listen");
   if (!isBar) {
     $("#mute").onclick = () => state.voice === "off" ? voiceSettings() : call("mute", state.voice !== "muted");
-    $("#text").oninput = buttons;
-    const sendTyped = () => { const value = $("#text").value.trim(); if (value) { $("#text").value = ""; ask(value); } buttons(); return value; };
+    $("#stop").onclick = () => { stop(); $("#text").focus(); };
+    document.addEventListener("keydown", ev => { if (ev.key === "Escape" && canStop()) { ev.preventDefault(); stop(); } });
+    const sendTyped = () => { const value = $("#text").value.trim(); if (value) { $("#text").value = ""; ask(value); } return value; };
     $("#form").onsubmit = ev => ev.preventDefault();
     const asked = []; let back = 0;
     $("#text").onkeydown = ev => {
       if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); const sent = sendTyped(); if (sent) { asked.push(sent); back = 0; } }
       else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {  // earlier requests, like in a terminal
         const to = back + (ev.key === "ArrowUp" ? 1 : -1); if (to < 0 || to > asked.length) return;
-        ev.preventDefault(); back = to; $("#text").value = back ? asked.at(-back) : ""; buttons();
+        ev.preventDefault(); back = to; $("#text").value = back ? asked.at(-back) : "";
       }
     };
-    $("#send").onclick = () => sendTyped() || busyNow() && call("stop");  // stopping always takes a click
+    $("#send").onclick = sendTyped;
     document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.page));
     $("#page").addEventListener("wheel", () => $("#page").dataset.moved = "1", { passive: true });
   }

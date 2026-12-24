@@ -19,7 +19,7 @@ from pathlib import Path
 
 import psutil
 
-from . import windows
+from . import system, windows
 from .app import App
 from .config import Config, data_dir
 
@@ -27,6 +27,7 @@ SCREEN = Path(__file__).with_name("screen")
 BAR = (470, 176)  # with something to read
 AWAY = -20000  # The bar waits outside the screen. A hidden window is never drawn by WebView2.
 PILL = (420, 64)  # only listening
+SHORT = 46  # letters that fit into the small bar
 SHOWS_BAR = {"approval", "choice", "reminder", "notice"}
 GROWS_BAR = {"reply", "error", "text"}  # if it is on screen already
 
@@ -111,9 +112,11 @@ class Shell:
         self.tray = None
         self.idle_since = time.time()
         self.small, self.shown = True, False
+        self.enough = 0.8  # seconds it stays when nothing happens any more
         self._moving = threading.Lock()
         self.app = App(config, self.send)
         self.app.shell = self
+        system.make_way = self.make_way
         user32 = ctypes.windll.user32
         user32.SetProcessDPIAware()
         self.scale = scale = user32.GetDpiForSystem() / 96
@@ -157,7 +160,15 @@ class Shell:
         kind = event["kind"]
         if kind == "wake" or kind == "partial" and event.get("text"):
             self.show_bar(small=True)  # wherever the user is, also in the main window
-        elif not self.in_front() and (kind in SHOWS_BAR or kind in GROWS_BAR and self.shown):
+        elif self.in_front():
+            return
+        elif kind == "step":  # it works in another program, so it shows there what it does
+            self.show_bar(small=True)
+        elif kind in GROWS_BAR and self.shown:
+            text = str(event.get("text", ""))
+            self.show_bar(small=self.small and len(text) <= SHORT and "\n" not in text)
+            self.enough = 2.5 if self.small else 7
+        elif kind in SHOWS_BAR:
             self.show_bar()
 
     def in_front(self) -> bool:
@@ -165,13 +176,21 @@ class Shell:
         return user32.GetForegroundWindow() == self.main.handle
 
     def show_bar(self, small: bool = False) -> None:
-        self.idle_since = time.time()
+        self.idle_since, self.enough = time.time(), 0.8 if small else 7
         if self.shown and self.small == small or not self.bar.handle:
             return
         if self.small != small:
             self.bar.events.put({"kind": "bar", "small": small})
         slide, self.small, self.shown = not self.shown, small, True
         threading.Thread(target=self._slide, args=(True, slide), daemon=True).start()
+
+    def make_way(self, x: int, y: int) -> None:
+        """Something below the bar is about to be clicked. The next step shows the bar again."""
+        box, handle = (ctypes.c_long * 4)(), ctypes.c_void_p(self.bar.handle)
+        if self.shown and ctypes.windll.user32.GetWindowRect(handle, box) and (
+                box[0] <= x < box[2] and box[1] <= y < box[3]):
+            self.shown = False
+            ctypes.windll.user32.SetWindowPos(handle, None, AWAY, 0, 0, 0, 0x15)
 
     def hide_bar(self) -> None:
         if self.shown:
@@ -223,21 +242,19 @@ class Shell:
             time.sleep(0.3)
             voice, brain = self.app.voice, self.app.brain
             active = voice and voice.state in ("listening", "speaking", "thinking")
-            working = any(t.id in self.app.spoken for t in list(brain.tasks.values()) if t.busy)
+            working = any(t.busy for t in list(brain.tasks.values()))
             if not self.bar.handle:
                 continue
             if active or working or self.app.questions:
                 self.idle_since = time.time()
             # The main window shows answers itself. A pill that heard nothing goes away soon.
-            if self.in_front() and not self.small or \
-                    time.time() - self.idle_since > (0.8 if self.small else 7):
+            if self.in_front() and (not self.small or working and not active) or \
+                    time.time() - self.idle_since > self.enough:
                 self.hide_bar()
 
     # Things the page asks of the windows
 
     def open_window(self) -> None:
-        from . import system
-
         self.main.window.show()
         self.main.window.restore()
         try:

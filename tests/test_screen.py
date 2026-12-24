@@ -6,7 +6,7 @@ import queue
 
 import pytest
 
-from benchmate import ui
+from benchmate import stopping, ui
 from benchmate.app import App
 from benchmate.config import Config
 from benchmate.tools import Approval, Plan
@@ -51,6 +51,42 @@ def screen(home, ai, monkeypatch):
             return app
         yield show
         browser.close()
+
+
+def test_stop_is_always_there_while_it_works_and_shows_at_once(screen, ai):
+    app = screen(ready=True)
+    page = app.page
+
+    def slow():
+        while True:
+            stopping.sleep(0.05)
+    app.brain.toolbox.tools["web_search"].plan = lambda **given: Plan(slow)
+    ai.replies.append([("web_search", {"query": "drone frames"})])
+    assert page.locator("#stop").is_hidden()
+    page.fill("#text", "look into how drone frames are made for me")
+    page.press("#text", "Enter")
+    app.pump(0.6)
+    page.fill("#text", "something else")  # typing the next request does not hide it
+    assert page.locator("#stop").is_visible() and page.inner_text("#send") == "Send"
+    page.press("#text", "Escape")
+    assert page.locator("#stop").is_hidden()
+    app.pump(0.4)
+    assert not app.brain.working()
+    assert "Stopped." in page.inner_text("#view")
+
+
+def test_the_small_bar_can_stop_it_too(screen, ai):
+    app = screen("bar", ready=True)
+    page = app.page
+    app.brain.toolbox.tools["web_search"].plan = lambda **given: Plan(
+        lambda: [stopping.sleep(0.05) for _ in range(400)] and "")
+    ai.replies.append([("web_search", {"query": "drone frames"})])
+    app.ask("look into how drone frames are made for me")
+    app.pump(0.5)
+    assert "drone frames" in page.inner_text(".words")
+    page.click(".stop")
+    app.pump(0.3)
+    assert not app.brain.working() and page.locator(".stop").is_hidden()
 
 
 def test_typing_a_request_and_approving(screen, ai):

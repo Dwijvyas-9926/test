@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__, local_ai, models, system, update, vault, windows
 from .brain import BACKGROUND, HELP, Brain, Question
 from .choosing import Choice, which
-from .commands import is_complete, tidy
+from .commands import BESIDE, find, is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
 from .links import linked_name
 from .names import CORRECTS
@@ -185,7 +185,8 @@ class App:
             if aloud:
                 self._say(answer, listen=False)
             return working[0].id
-        if (working := self._working()) and not is_complete(said) and not BACKGROUND.search(text):
+        if (working := self._working()) and not self._beside(said) and (
+                not BACKGROUND.search(text)):
             if CORRECTS.fullmatch(said):  # "no, I said Avion": what it is doing is wrong
                 self._next.insert(0, (text, None, aloud))
                 for task in working:
@@ -212,6 +213,11 @@ class App:
         return [t for t in list(self.brain.tasks.values())
                 if t.busy and not BACKGROUND.search(t.request)]
 
+    def _beside(self, said: str) -> bool:
+        """What can be done at once without getting in the way of the work: the volume, the time,
+        a sum, a reminder. It needs neither the AI nor a program on the screen."""
+        return is_complete(said) or bool(BESIDE.fullmatch(said) and find(self.brain, said))
+
     def _doing(self, task) -> str:
         """The answer to "what are you doing", given at once and not after the work."""
         out = f"I'm on \"{task.request}\""
@@ -235,6 +241,11 @@ class App:
                 time.time(), stopped[0], [*(t.request for t in stopped), *waiting])
         for task in stopped:
             self.brain.stop(task.id)
+        if self.voice and not task_id:  # silent at once, and not one more word about it
+            for task in stopped:
+                self.spoken.pop(task.id, None)
+            self.voice.hush()
+            self.voice.rest()
 
     def answer(self, number: int, approved: bool, always: bool = False) -> None:
         if question := self.questions.pop(number, None):
@@ -607,8 +618,6 @@ class App:
                 return
         if STOP.fullmatch(said):
             self.stop()
-            self.voice.hush()
-            self.voice.rest()
             return
         if DONE.fullmatch(said) and not self.brain.teacher.watching:
             self._say(random.choice(("Any time.", "Anytime.", "I'm here if you need me.")),

@@ -88,6 +88,18 @@ def steps(shell):
             shell.idle_since = 0
             time.sleep(2)
             check("it goes away", place(bar)[0] < 0)
+        # A typed task that goes on in another program: what it does, and a way to stop it
+        task = shell.app.brain.submit("click the zebra button")  # it looks for it for a while
+        time.sleep(1.2)
+        check(f"the step is shown: {place(bar)}", place(bar)[0] >= 0 and size(bar)[1] < 110 * (
+            shell.scale))
+        picture("working")
+        left, top, right, bottom = place(bar)
+        x, y = right - int(60 * shell.scale), (top + bottom) // 2
+        shell.make_way(x, y)
+        check("it moves away for a click below it", place(bar)[0] < 0)
+        shell.app.stop()
+        check("stopped", not task.busy or not task.thread.join(1) and not task.busy)
     except Exception as error:
         check(f"no error, but {type(error).__name__}: {error}", False)
     print("done", flush=True)

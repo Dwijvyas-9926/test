@@ -529,13 +529,13 @@ class Brain:
         def tell(text: str) -> None:
             self.emit("status", 0, text)
         if self.config.is_local:
-            return ChatClient(self.config, key)
+            return ChatClient(self.config, key, on_wait=self.step)
         local = replace(self.config, provider="local", model="", url="")
-        backup = ChatClient(local) if local_ai.is_running() else None
+        backup = ChatClient(local, on_wait=self.step) if local_ai.is_running() else None
         if self.config.provider == "groq" and self.config.model_name.endswith("120b"):
             smaller = replace(self.config, model="openai/gpt-oss-20b")
-            backup = ChatClient(smaller, key, backup, tell)
-        return ChatClient(self.config, key, backup, tell)
+            backup = ChatClient(smaller, key, backup, tell, on_wait=self.step)
+        return ChatClient(self.config, key, backup, tell, on_wait=self.step)
 
     def _pointed_at(self, text: str) -> list[str]:
         """For the AI: which file "it" or "this" is."""

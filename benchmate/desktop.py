@@ -863,6 +863,13 @@ class Desktop:
     def _in_browser(self) -> bool:
         return self._window[2].lower().removesuffix(".exe") in reading.BROWSERS
 
+    def _point(self, ui, box, use) -> None:
+        """The mouse goes to the middle of something. Benchmate's own small bar moves away."""
+        self._front(ui)
+        x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+        system.make_way(x, y)
+        use(x, y) if use is ui.SetCursorPos else use(x, y, waitTime=0)
+
     def _front(self, ui) -> None:
         handle, front = self._window[0], system.in_front()
         if front == handle and not system.minimised(handle):
@@ -927,18 +934,13 @@ class Desktop:
                 except Exception as again:  # it is there, but cannot be used directly
                     if not _gone(again):
                         raise
-                    self._front(ui)
-                    left, top, right, bottom = found.box
-                    ui.Click((left + right) // 2, (top + bottom) // 2, waitTime=0)
+                    self._point(ui, found.box, ui.Click)
         else:
             self._front(ui)
-            left, top, right, bottom = self._in_sight(ui, found).box
-            place = (left + right) // 2, (top + bottom) // 2
-            if how == "right":
-                ui.RightClick(*place, waitTime=0)
-            else:
-                ui.Click(*place, waitTime=0.05)
-                ui.Click(*place, waitTime=0)
+            box = self._in_sight(ui, found).box
+            self._point(ui, box, ui.RightClick if how == "right" else ui.Click)
+            if how == "double":
+                self._point(ui, box, ui.Click)
         return self._patience(found, how == "double")
 
     def _type(self, ui, found: Found, text: str, enter: bool) -> Patience:
@@ -1011,19 +1013,17 @@ class Desktop:
             self._view and self._view.page or system.area_of(self._window[0]))
         mouse = ui.GetCursorPos()
         stopping.check()
-        ui.SetCursorPos((left + right) // 2, (top + bottom) // 2)
+        self._point(ui, (left, top, right, bottom), ui.SetCursorPos)
         (ui.WheelDown if down else ui.WheelUp)(wheelTimes=6, interval=0.01, waitTime=0.05)
         ui.SetCursorPos(*mouse)
         return Patience(0.6)
 
     def _activate(self, ui, found: Found) -> None:
         if found.kind == "seen":  # text that was read from the screen
-            self._front(ui)
-            left, top, right, bottom = found.box
-            ui.Click((left + right) // 2, (top + bottom) // 2, waitTime=0)
+            self._point(ui, found.box, ui.Click)
         elif not self._invoke(ui, found):
             self._front(ui)
-            self._control(ui, self._in_sight(ui, found)).Click(simulateMove=False, waitTime=0)
+            self._point(ui, self._in_sight(ui, found).box, ui.Click)
 
     def _in_sight(self, ui, found: Found) -> Found:
         """Scroll until it can be seen, if it is not."""
