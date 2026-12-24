@@ -50,11 +50,15 @@ You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloa
 2. Double-click `setup.bat`.
 3. In the window that opens, pick your AI and your voice.
 
+Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
+
 It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. `Ctrl+Alt+Space` also works. New versions install from inside the app.
 
 **Coming from an older version?** Run the new `setup.bat`, check that it works, then delete the old folder. Your memory, routines and settings are kept in `%APPDATA%\Benchmate`, so nothing is lost.
 
 **Removing it.** Double-click `remove.bat`, then delete the folder. It asks before deleting your settings, memory and AI model.
+
+Then go through [Try everything](docs/TRY-IT.md) once.
 
 ## Which AI thinks
 

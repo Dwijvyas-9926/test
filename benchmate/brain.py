@@ -64,6 +64,7 @@ note X, find notes about X\tnotes
 where was I, what did I do today\tpick up again
 copy your answer / what did I copy earlier / paste the second one\tthe clipboard, now and before
 move all PDFs from Downloads to Lab / move these to D drive / undo the move\tfiles
+test yourself\tcheck every part of me on this laptop
 focus 25\thold all notices while you work
 tell me when it's done\twatch a print, compile or download and speak up
 watch me / done, call it NAME\tshow a job once, then run it by its name

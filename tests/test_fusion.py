@@ -114,8 +114,8 @@ def test_export_design_picture_it_and_send_both(make_brain, ai, home, bridge, mo
     ai.server.pages["/v1/chat/completions"] = route
     ai.replies.append("Sent both to Ravi.")
     brain.answers.append((True,))
-    assert brain.run("export step file of avion design in fusion 360, screenshot it and send to "
-                     "ravi on whatsapp") == ("reply", "Sent both to Ravi.")
+    assert brain.run("get the avion design out of fusion 360 as a step file with a picture, and "
+                     "send both to ravi on whatsapp") == ("reply", "Sent both to Ravi.")
     title, text, files = sent[0]
     assert title == "Ravi Kumar" and [f.suffix for f in files] == [".step", ".png"]
     question = [v for k, v in brain.events if k == "approval"][0].request
@@ -128,3 +128,23 @@ def test_export_alone_needs_no_ai(make_brain, ai, bridge):
     for said in ("export step file of avion design in fusion 360", "Export AVION as STL in Fusion"):
         assert brain.run(said)[1].startswith("Saved ")
     assert ai.seen == []
+
+
+@pytest.mark.parametrize("said, files", [
+    ("export the step file of the Avion design in fusion 360, take a screenshot and send both to "
+     "Ravi on WhatsApp", 2),
+    ("expoet step file of avion design in fusion 360 , screenshot it and send to ravi on whatsapp",
+     2),
+    ("export the stl of avion and send it to ravi on whatsapp", 1),
+])
+def test_export_picture_and_send_in_one_go(make_brain, home, monkeypatch, said, files):
+    brain, sent = make_brain(), []
+    monkeypatch.setattr(brain.fusion, "export", lambda design, ending, stop: home / (
+        f"{design.lower()}.{ending}"))
+    monkeypatch.setattr(
+        brain.fusion, "picture", lambda design, stop: home / f"{design.lower()}.png")
+    monkeypatch.setattr(brain, "tool", lambda name, given: sent.append((name, given)) or "Sent.")
+    assert brain.run(said) == ("reply", "Sent.")
+    name, given = sent[0]
+    assert name == "send_whatsapp" and given["person"].lower() == "ravi"
+    assert [Path(f).stem for f in given["files"]] == ["avion"] * files

@@ -417,10 +417,13 @@ class Toolbox:
             return Plan(run)
         return Plan(run, Approval("Open this file? This type can run code.", str(target)))
 
-    def _start_app(self, name: str) -> Plan:
+    def apps(self) -> list[dict]:
         if self._apps is None:
             self._apps = windows.list_apps()
-        app = best_match(name, self._apps)
+        return self._apps
+
+    def _start_app(self, name: str) -> Plan:
+        app = best_match(name, self.apps())
 
         def run():
             windows.start_app(app["AppID"])

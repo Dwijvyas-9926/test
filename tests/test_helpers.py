@@ -185,3 +185,19 @@ def test_last_message_into_another_window_in_the_background(make_brain, monkeypa
     assert "no text" in brain.run("read the last message from ravi")[1]
     windows.pop(2), windows.pop(1)
     assert "no open window" in brain.run(said)[1]
+
+
+def test_a_self_test_reports_each_part(make_brain, monkeypatch):
+    from benchmate import checkup
+    from benchmate.tools import ToolError
+
+    def broken(brain):
+        raise ToolError("Plug it in.")
+    monkeypatch.setattr(checkup, "CHECKS", [
+        ("Files", checkup._files), ("Hearing", broken), ("Email", checkup._email)])
+    brain = make_brain()
+    brain.toolbox._apps = [{"Name": "Bambu Studio", "AppID": "x"}]
+    text = brain.run("test yourself")[1]
+    assert text.startswith("1 of my parts need attention.")
+    assert "- Hearing: Plug it in." in text and "- Email: not set up" in text
+    assert "Programs: Bambu Studio" in text and "WhatsApp: not installed" in text

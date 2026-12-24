@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
-from . import clips, system
+from . import checkup, clips, system
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
@@ -62,6 +62,7 @@ OPERATORS = {
 
 def tidy(text: str) -> str:
     text = " ".join(text.split()).strip(" .!?,")
+    text = re.sub(r"\bper cent\b", "percent", text, flags=re.I)
     return POLITE.sub("", re.sub(r"(\w) dot (\w+)", r"\1.\2", text, flags=re.I)).strip(" .!?,")
 
 
@@ -112,6 +113,8 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
     def add(phrases: str, action: Callable[[], str]) -> None:
         table.update(dict.fromkeys(phrases.split("|"), action))
 
+    add("test yourself|check yourself|run a self test|run a self-test|self test|test everything"
+        "|check that everything works|are you working|what works", lambda: checkup.run(brain))
     add("mute|mute the sound|mute the laptop|mute it", lambda: system.mute(True))
     add("unmute|unmute the sound|sound on|unmute it", lambda: system.mute(False))
     add("louder|volume up|turn it up|turn up the volume|turn the volume up|increase the volume"
@@ -413,7 +416,7 @@ def _move(brain, m):
     except (ToolError, OSError) as error:
         text = str(error)
         return (lambda: text) if text.startswith((
-            "Which", "Nothing is", "From", "Then")) else None
+            "Which", "Nothing is", "From", "Then", "There is nothing")) else None
     return lambda: brain.filing.move(m)
 
 
@@ -431,6 +434,20 @@ def _export(brain, design: str, ending: str):
     return lambda: brain.tool(
         "fusion", {"action": "export", "design": design,
                    "format": {"stp": "step"}.get(ending.lower(), ending.lower())})
+
+
+def _export_and_send(brain, m):
+    def run():
+        ending = {"stp": "step"}.get(m["a"].lower(), m["a"].lower())
+        design = re.sub(r" (?:design|model|file)$", "", m["b"], flags=re.I)
+        brain.step(f"exporting {design} from Fusion")
+        files = [brain.fusion.export(design, ending, brain.stopped)]
+        if m["shot"]:
+            brain.step("taking the picture")
+            files.append(brain.fusion.picture(design, brain.stopped))
+        return brain.tool("send_whatsapp", {
+            "person": m["person"], "files": [str(f) for f in files]})
+    return run
 
 
 def _said(text: str) -> str:
@@ -591,6 +608,15 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"what did i (?:note|write)(?: down)? about (.+)", _find_note),
     (r"(?:start )?(?:focus|focus mode|help me focus|deep work)(?: for)?(?: (\d+))?"
      r"(?: ?min(?:ute)?s?)?", _focus),
+    # "export the step file of the avion design in fusion 360, screenshot it and send to ravi on
+    # whatsapp": a whole chain across three programs, without AI
+    (r"expo\w*t (?:the |my |a )?(?P<a>step|stp|stl|3mf|f3d|iges)(?: file)?(?: of| from| for)? "
+     r"(?:the |my )?(?P<b>[^,]+?)(?: design| model| file)*"
+     r"(?: (?:in|from|on|out of) (?:autodesk )?fusion(?: 360)?)?[ ,]+"
+     r"(?P<shot>(?:and |then )*(?:take )?(?:a )?(?:screen ?shot|picture)(?: of)?"
+     r"(?: it| the design)?[ ,]+)?(?:and |then )*(?:send|share)(?: it| both| them| everything"
+     r"| that| these| the files?)*(?: to)? (?P<person>[\w .'-]{2,40}?)"
+     r" (?:on|in|via|through|over) whats ?app", _export_and_send),
     (r"export (?:the |my )?(?P<a>step|stp|stl|3mf|f3d|iges)(?: file)?(?: of| from| for)? "
      r"(?:the |my )?(?P<b>.+?)(?: design| model| file)*"
      r"(?: (?:in|from|on|out of) (?:autodesk )?fusion(?: 360)?)",

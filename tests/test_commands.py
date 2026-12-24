@@ -216,3 +216,9 @@ def test_spoken_labels_find_the_button():
 def test_these_are_left_to_the_ai(make_brain, said):
     from benchmate.commands import find
     assert find(make_brain(), said) is None
+
+
+def test_percent_in_any_spelling(make_brain):
+    brain = make_brain()
+    for said in ("What is fifteen per cent of eight hundred?", "what is 15% of 800"):
+        assert brain.run(said) == ("reply", "120")

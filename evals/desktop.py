@@ -203,6 +203,15 @@ check("select a file by name", lambda: need(
     desktop.click(desktop.named(drawing.name)), "AVION"))
 check("files selected in Explorer", lambda: need(system.selected_files(), drawing.name))
 system.arrange(folder_window[1], "close")
+os.environ["BENCHMATE_HOME"] = str(folder / "home")
+from benchmate import checkup  # noqa: E402
+from benchmate.brain import Brain  # noqa: E402
+from benchmate.config import Config  # noqa: E402
+
+report = checkup.run(Brain(Config(folders=[str(folder)]), lambda *event: None))
+print(report)
+check("the self test runs", lambda: need(report, "Clipboard: borrowed and put back")
+      and need(report, "reads text in pictures"))
 print("INFO drives", system.removable_drives())
 
 art = Path(__file__).with_name("drawn_page.html").resolve().as_uri()
