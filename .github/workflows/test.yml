@@ -17,7 +17,19 @@ jobs:
           BENCHMATE_TEST_BROWSER: edge
 
   # Real search engines and a real model. The internet has bad days, so this never blocks.
-  live:
+  web:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python evals/live_web.py
+
+  model:
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 50
@@ -27,8 +39,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .[dev] pillow
-      - run: python evals/live_web.py
-        continue-on-error: true
       - name: Install Ollama
         timeout-minutes: 8
         shell: pwsh
