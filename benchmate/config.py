@@ -53,6 +53,14 @@ class Config:
     email_address: str = ""
     email_server: str = "imap.gmail.com"
     output_folder: str = ""  # empty: Documents\Benchmate
+    name: str = ""  # what to call the user
+    voice: bool = True
+    wake_words: list[str] = field(default_factory=lambda: ["hey jarvis"])
+    voice_name: str = "Adam"
+    voice_speed: float = 1.1
+    follow_up: bool = True  # keep listening for a moment after an answer
+    timeline: bool = False  # remember which windows were in front, only on this laptop
+    ready: bool = False  # the first-run questions were answered
 
     @property
     def model_name(self) -> str:

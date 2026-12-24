@@ -66,6 +66,9 @@ class Memory:
     def is_allowed(self, key: str) -> bool:
         return bool(key and self.store.rows("SELECT 1 FROM allowed WHERE key=?", key))
 
+    def disallow(self, key: str) -> None:
+        self.store.run("DELETE FROM allowed WHERE key=?", key)
+
     def allow(self, key: str) -> None:
         self.store.run("INSERT OR IGNORE INTO allowed VALUES (?)", key)
 

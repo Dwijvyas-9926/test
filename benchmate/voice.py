@@ -1,0 +1,438 @@
+"""Hearing and speaking, entirely on this laptop. No sound ever leaves it.
+
+A tiny model listens for the wake word all the time, at a few percent of one processor core. Only
+after it hears the wake word is speech turned into text, and only until you stop talking.
+"""
+
+from __future__ import annotations
+
+import queue
+import re
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from difflib import SequenceMatcher
+from pathlib import Path
+
+import numpy as np
+
+RATE = 16_000
+BLOCK = 1600  # a tenth of a second
+WAKE_WORDS = ("hey jarvis", "hey benchmate")
+# The wake word model only decides at fixed moments, so listeners start at staggered times.
+STAGGER = (0, 6400, 12800)
+NO_SPEECH, PAUSE, LONGEST = 6.0, 0.75, 30.0
+FOLLOW_UP = 7.0
+VOICES = {
+    "Clara": 0, "Nora": 1, "Maya": 2, "Elena": 3, "Ivy": 4,
+    "Adam": 5, "Leo": 6, "Noah": 7, "Owen": 8, "Theo": 9,
+}
+
+
+def _only(folder: Path, start: str) -> str:
+    return str(next(folder.glob(f"{start}*.onnx")))
+
+
+class WakeWord:
+    def __init__(self, folder: Path, words: list[str]):
+        import sentencepiece
+        import sherpa_onnx
+
+        pieces = sentencepiece.SentencePieceProcessor(model_file=str(folder / "bpe.model"))
+        lines = []
+        for word in words:
+            word = re.sub(r"[^A-Z' ]", "", word.upper()).strip()
+            tokens = " ".join(pieces.encode(word, out_type=str))
+            lines.append(f"{tokens} :2.0 #0.12 @{word.replace(' ', '_')}")
+        file = folder / "keywords.txt"
+        file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.spotter = sherpa_onnx.KeywordSpotter(
+            tokens=str(folder / "tokens.txt"), encoder=_only(folder, "encoder"),
+            decoder=_only(folder, "decoder"), joiner=_only(folder, "joiner"),
+            keywords_file=str(file), num_threads=1,
+        )
+        self.reset()
+
+    def reset(self) -> None:
+        self.streams = []
+        for silence in STAGGER:
+            stream = self.spotter.create_stream()
+            stream.accept_waveform(RATE, np.full(silence, 1e-5, np.float32))
+            self.streams.append(stream)
+
+    def heard(self, block: np.ndarray) -> bool:
+        found = False
+        for stream in self.streams:
+            stream.accept_waveform(RATE, block)
+            while self.spotter.is_ready(stream):
+                self.spotter.decode_stream(stream)
+                found = found or bool(self.spotter.get_result(stream))
+        if found:
+            self.reset()
+        return found
+
+
+class Transcriber:
+    def __init__(self, folder: Path):
+        import sherpa_onnx
+
+        if (folder / "joiner.int8.onnx").exists():
+            self.model = sherpa_onnx.OfflineRecognizer.from_transducer(
+                _only(folder, "encoder"), _only(folder, "decoder"), _only(folder, "joiner"),
+                str(folder / "tokens.txt"), num_threads=4, model_type="nemo_transducer",
+            )
+        else:
+            self.model = sherpa_onnx.OfflineRecognizer.from_moonshine(
+                _only(folder, "preprocess"), _only(folder, "encode"),
+                _only(folder, "uncached_decode"), _only(folder, "cached_decode"),
+                str(folder / "tokens.txt"), num_threads=4,
+            )
+
+    def text(self, sound: np.ndarray) -> str:
+        quiet = np.zeros(RATE // 4, np.float32)
+        stream = self.model.create_stream()
+        stream.accept_waveform(RATE, np.concatenate([quiet, sound, quiet]))
+        self.model.decode_stream(stream)
+        return stream.result.text.strip()
+
+
+class SpeechDetector:
+    def __init__(self, file: Path):
+        import sherpa_onnx
+
+        config = sherpa_onnx.VadModelConfig()
+        config.silero_vad.model = str(file)
+        config.silero_vad.threshold = 0.5
+        config.silero_vad.min_silence_duration = 0.25
+        config.silero_vad.min_speech_duration = 0.15
+        config.sample_rate = RATE
+        self.vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+
+    def reset(self) -> None:
+        self.vad.reset()
+
+    def speech(self, block: np.ndarray) -> bool:
+        self.vad.accept_waveform(block)
+        while not self.vad.empty():
+            self.vad.pop()
+        return self.vad.is_speech_detected()
+
+
+class Speaker:
+    """Turns text into sound one sentence at a time, so it starts talking almost at once."""
+
+    def __init__(self, folder: Path, voice: str = "Adam", speed: float = 1.1):
+        import sherpa_onnx
+
+        self.voice, self.speed = VOICES.get(voice, 5), speed
+        files = {
+            "duration_predictor": "duration_predictor.int8.onnx",
+            "text_encoder": "text_encoder.int8.onnx",
+            "vector_estimator": "vector_estimator.int8.onnx", "vocoder": "vocoder.int8.onnx",
+            "tts_json": "tts.json", "unicode_indexer": "unicode_indexer.bin",
+            "voice_style": "voice.bin",
+        }
+        model = sherpa_onnx.OfflineTtsSupertonicModelConfig(
+            **{k: str(folder / v) for k, v in files.items()}
+        )
+        self.tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
+            model=sherpa_onnx.OfflineTtsModelConfig(supertonic=model, num_threads=4)
+        ))
+        self.settings = sherpa_onnx.GenerationConfig
+
+    def sound(self, text: str) -> tuple[np.ndarray, int]:
+        settings = self.settings()
+        settings.sid, settings.speed, settings.num_steps = self.voice, self.speed, 5
+        settings.extra = {"lang": "en"}
+        made = self.tts.generate(text, settings)
+        return np.asarray(made.samples, np.float32), made.sample_rate
+
+
+class Microphone:
+    """The real microphone. Tests use a stand-in with the same two methods."""
+
+    def __init__(self):
+        self.blocks: queue.Queue = queue.Queue(maxsize=100)
+        self.stream = None
+
+    def start(self) -> None:
+        import sounddevice
+
+        def arrived(data, frames, when, status):
+            try:
+                self.blocks.put_nowait(data[:, 0].copy())
+            except queue.Full:
+                pass
+        self.stream = sounddevice.InputStream(
+            samplerate=RATE, channels=1, blocksize=BLOCK, dtype="float32", callback=arrived
+        )
+        self.stream.start()
+
+    def stop(self) -> None:
+        if self.stream:
+            self.stream.close()
+            self.stream = None
+
+
+class Loudspeaker:
+    def play(self, sound: np.ndarray, rate: int, stopped: Callable[[], bool],
+             level: Callable[[float], None]) -> None:
+        import sounddevice
+
+        step = rate // 20
+        with sounddevice.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
+            for i in range(0, len(sound), step):
+                if stopped():
+                    out.abort()
+                    return
+                part = sound[i:i + step]
+                level(float(np.sqrt(np.mean(part ** 2))))
+                out.write(part.reshape(-1, 1))
+
+
+class Voice:
+    """The conversation: asleep -> listening -> thinking -> speaking -> listening again.
+
+    on_state(state), on_partial(text), on_level(0..1) keep the screen up to date.
+    on_heard(text) gets each finished sentence and must return quickly.
+    """
+
+    def __init__(self, models: Path, on_heard: Callable[[str], None],
+                 on_state: Callable[[str], None] = lambda s: None,
+                 on_partial: Callable[[str], None] = lambda t: None,
+                 on_level: Callable[[float], None] = lambda v: None,
+                 on_wake: Callable[[], bool] = lambda: True,
+                 wake_words: list[str] | None = None, voice: str = "Adam", speed: float = 1.1,
+                 microphone=None, loudspeaker=None):
+        self.on_heard, self.on_state = on_heard, on_state
+        self.on_partial, self.on_level, self.on_wake = on_partial, on_level, on_wake
+        self.wake_words = wake_words or list(WAKE_WORDS)
+        self.wake = WakeWord(models / "wake", self.wake_words)
+        self.detector = SpeechDetector(models / "speech" / "silero_vad.onnx")
+        self.transcriber = Transcriber(models / "hearing")
+        self.speaker = Speaker(models / "voice", voice, speed)
+        self.microphone = microphone or Microphone()
+        self.loudspeaker = loudspeaker or Loudspeaker()
+        self.state = "asleep"
+        self.muted = False
+        self._to_say: queue.Queue = queue.Queue()
+        self._round = 0  # goes up when it is told to be quiet, which makes queued words stale
+        self.working = False  # an answer is still being made
+        self._closing = threading.Event()
+        self._wanted = threading.Event()  # someone asked to listen without the wake word
+        self._until = NO_SPEECH
+        self._talking = False
+        self._recent: deque = deque(maxlen=int(1.2 * RATE / BLOCK))
+        self._called = False  # by the wake word, so what was heard starts with a name
+
+    def start(self) -> None:
+        self.microphone.start()
+        for job in (self._hear, self._speak):
+            threading.Thread(target=job, daemon=True, name=job.__name__.strip("_")).start()
+
+    def close(self) -> None:
+        self._closing.set()
+        self._round += 1
+        self._to_say.put(None)
+        self.microphone.stop()
+
+    def listen(self, seconds: float = NO_SPEECH) -> None:
+        self._until = seconds
+        self._wanted.set()
+
+    def hush(self) -> None:
+        self._round += 1
+
+    def say(self, text: str, follow_up: bool = False) -> None:
+        """Speak, then listen for an answer without the wake word if follow_up is set."""
+        sentences = split_sentences(speakable(text))
+        for i, sentence in enumerate(sentences):
+            last = i == len(sentences) - 1
+            self._to_say.put((sentence, follow_up and last, self._round))
+        if not sentences and follow_up:
+            self.listen(FOLLOW_UP)
+
+    def finish(self, listen: bool) -> None:
+        """The answer is complete. Rest, or listen for more, once all of it has been said."""
+        self.working = False
+        self._to_say.put(("", listen, self._round))
+
+    def rest(self) -> None:
+        self.working = False
+        self._wanted.clear()
+        self._set("asleep")
+
+    @property
+    def busy_speaking(self) -> bool:
+        return self._talking or not self._to_say.empty()
+
+    def _set(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.on_state(state)
+
+    def _next(self) -> np.ndarray | None:
+        try:
+            return self.microphone.blocks.get(timeout=0.3)
+        except queue.Empty:
+            return None
+
+    def _hear(self) -> None:
+        silent_since = time.monotonic()
+        while not self._closing.is_set():
+            block = self._next()
+            if block is None:
+                # After sleep, or when a headset is plugged in, the microphone goes quiet.
+                if time.monotonic() - silent_since > 4:
+                    self._reopen()
+                    silent_since = time.monotonic()
+                if not self._wanted.is_set():
+                    continue
+            else:
+                silent_since = time.monotonic()
+            if block is None:
+                pass
+            elif not self.muted:
+                self._recent.append(block)
+                if self.wake.heard(block) and self.on_wake():
+                    self.hush()
+                    self._until = NO_SPEECH
+                    self._called = True
+                    self._wanted.set()
+            if self._wanted.is_set() and not self.busy_speaking:
+                self._wanted.clear()
+                if not self.muted:
+                    self._listen()
+
+    def _reopen(self) -> None:
+        try:
+            self.microphone.stop()
+            self.microphone.start()
+        except Exception:  # still no microphone: try again in a few seconds
+            pass
+
+    def _listen(self) -> None:
+        """Collect one spoken request and hand it over as text."""
+        self._set("listening")
+        self.on_partial("")
+        self.detector.reset()
+        sound = list(self._recent)  # "Hey Jarvis, open..." is often said in one breath
+        for block in sound:
+            self.detector.speech(block)
+        began = last_speech = last_partial = time.monotonic()
+        spoke, heard, silent = False, 0.0, 0.0
+        while not self._closing.is_set() and not self.muted:
+            block = self._next()
+            now = time.monotonic()
+            if block is None:
+                if now - began > self._until + LONGEST:
+                    break
+                continue
+            sound.append(block)
+            heard += len(block) / RATE
+            self.on_level(min(1.0, float(np.sqrt(np.mean(block ** 2))) * 8))
+            if self.detector.speech(block):
+                spoke, silent, last_speech = True, 0.0, now
+            else:
+                silent += len(block) / RATE
+            if spoke and now - last_partial > 0.6 and last_speech == now:
+                last_partial = now
+                self.on_partial(self.clean(self.transcriber.text(np.concatenate(sound))))
+            if (spoke and silent > PAUSE) or heard > LONGEST:
+                break
+            if not spoke and heard > self._until:
+                break
+        self._recent.clear()
+        self.wake.reset()
+        text = self.clean(self.transcriber.text(np.concatenate(sound))) if spoke else ""
+        self._called = False
+        if text:
+            self._set("thinking")
+            self.on_partial(text)
+            self.on_heard(text)
+        else:
+            self._set("thinking" if self.working else "asleep")
+
+    def clean(self, text: str) -> str:
+        """Drop the wake word, however it was spelled, from the start."""
+        names = "|".join(["jarvis", "jervis", "travis", "charvis", "bench ?mate", "benchmade"] + [
+            re.escape(w.split()[-1]) for w in self.wake_words
+        ])
+        called = rf"^\W*(?:(?:hey|hay|hi|a|okay|ok)\W+)?(?:{names})\b\W*"
+        text = re.sub(called, "", text, flags=re.I)
+        text = re.sub(r"^\W*hey\W*$", "", text, flags=re.I)
+        # Cut off or misheard names, like "Harvest, what is...".
+        first = re.match(r"\W*(?:(?:hey|hay|hi|a)\W+)?(\w+)\W*", text, re.I)
+        if self._called and first and any(
+            SequenceMatcher(None, first[1].lower(), w.split()[-1]).ratio() > 0.65
+            for w in self.wake_words
+        ):
+            text = text[first.end():]
+        return text[:1].upper() + text[1:]
+
+    def _speak(self) -> None:
+        while not self._closing.is_set():
+            job = self._to_say.get()
+            if job is None:
+                return
+            sentence, follow_up, number = job
+
+            def stale(number=number) -> bool:
+                return number != self._round or self._closing.is_set()
+
+            self._talking = True
+            try:
+                if sentence and not stale():
+                    sound, rate = self.speaker.sound(sentence)
+                    if not stale():
+                        self._set("speaking")
+                        self.loudspeaker.play(
+                            sound, rate, stale, lambda v: self.on_level(min(1.0, v * 6))
+                        )
+            except Exception:  # no speakers: the words are on screen anyway
+                pass
+            finally:
+                self._talking = False
+            if not self._to_say.empty() or self.state not in ("speaking", "thinking"):
+                continue
+            self._recent.clear()
+            if follow_up and not stale():
+                time.sleep(0.25)  # let the room go quiet, so it does not hear itself
+                self.listen(FOLLOW_UP)
+            else:
+                self._set("thinking" if self.working else "asleep")
+
+
+def speakable(text: str, limit: int = 260) -> str:
+    """What to say aloud for a written answer: short, without paths, links or symbols."""
+    text = re.sub(r"\n\s*Sources\n.*", "", text, flags=re.S)
+    text = re.sub(r"https?://(?:www\.)?([^/\s]+)\S*", r"\1", text)
+    path = r"(?:[A-Za-z]:|\\|(?<!\w)/)[^\n:*?\"<>|]*[\\/]([^\\/\n:*?\"<>|]+)"
+    text = re.sub(path, r"\1", text)
+    text = re.sub(r"\s*\[\d+\]", "", text)
+    text = re.sub(r"[*_`#>|]+", "", text)
+    lines = [line.strip(" -\t") for line in text.splitlines() if line.strip(" -\t")]
+    whole = " ".join(line if line[-1] in ".!?:," else line + "." for line in lines)
+    if len(whole) <= limit:
+        return whole
+    short = ""
+    for sentence in split_sentences(whole):
+        if short and len(short) + len(sentence) > limit - 40:
+            break
+        short += sentence + " "
+    return short[:limit].strip() + " The rest is on screen."
+
+
+def split_sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?:])\s+(?=\S)", text)
+    out: list[str] = []
+    for part in parts:
+        while len(part) > 220:  # very long sentences would delay the first word
+            cut = part.rfind(",", 40, 220)
+            cut = cut + 1 if cut > 0 else (part.rfind(" ", 0, 220) if " " in part[:220] else 220)
+            out.append(part[:cut].strip())
+            part = part[cut:].strip()
+        if part.strip():
+            out.append(part.strip())
+    return out

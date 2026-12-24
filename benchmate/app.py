@@ -1,0 +1,534 @@
+"""Connects the brain, the voice and the screen.
+
+The screen (ui.html) calls the public actions here by name and receives small events back. Nothing
+in this file knows about windows, so it is tested without one.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import random
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from . import __version__, local_ai, models, system, update, vault, windows
+from .brain import HELP, Brain, Question
+from .commands import tidy
+from .config import PROVIDERS, Config, data_dir
+from .tools import ToolError, printable
+from .voice import VOICES, speakable
+
+YES = re.compile(r"(yes|yeah|yep|yup|sure|ok(ay)?|go ahead|do it|send it|approved?|confirm(ed)?"
+                 r"|correct|right|haan)([ ,]+(yes|please|go ahead|do it|send it))*", re.I)
+NO = re.compile(r"(no|nope|nah|don'?t|do not|cancel|stop|decline|never ?mind|leave it|nahi)"
+                r"([ ,]+(no|thanks|thank you|don'?t|cancel|do (it|that)|send( it)?|stop))*", re.I)
+STOP = re.compile(r"(stop|stop it|stop that|cancel|cancel that|never ?mind|be quiet|quiet|shut up"
+                  r"|enough|that'?s enough|stop talking)", re.I)
+DONE = re.compile(r"(thanks|thank you|thank you so much|thanks a lot|that'?s (all|it)|bye|goodbye"
+                  r"|nothing|nothing else|no thanks|no thank you|go away|okay thanks|ok thanks)",
+                  re.I)
+WAITING = ("On it.", "One moment.", "Let me see.", "Working on it.")
+SAME_CONVERSATION = 15 * 60
+MAX_TURNS = 8  # without the wake word, so a TV in the room cannot keep it talking
+SETTINGS = (
+    "name", "wake_words", "voice", "voice_name", "voice_speed", "follow_up", "timeline",
+    "provider", "model", "url", "folders", "blocked_folders", "projects", "websites",
+    "email_address", "email_server", "hotkey", "web", "browser",
+)
+
+
+class Narrator:
+    """Speaks an answer while it is still being written, one finished sentence at a time."""
+
+    def __init__(self, say: Callable[[str], None], limit: int = 320):
+        self.say, self.limit = say, limit
+        self.waiting = ""
+        self.said = 0
+        self.full = False
+
+    def feed(self, piece: str) -> None:
+        self.waiting += piece
+        while not self.full and (end := re.search(r"[.!?](?=\s)|\n", self.waiting)):
+            sentence, self.waiting = self.waiting[:end.end()], self.waiting[end.end():]
+            self._speak(sentence)
+
+    def step(self) -> None:
+        self.waiting = ""
+
+    def finish(self, reply: str) -> None:
+        if self.said == 0 and not self.full:
+            text = speakable(reply)
+            if text:
+                self.say(text)
+        elif not self.full:
+            self._speak(self.waiting)
+        self.waiting = ""
+
+    def _speak(self, sentence: str) -> None:
+        text = speakable(sentence, limit=10_000)
+        if not re.search(r"\w", text):
+            return
+        if self.said and self.said + len(text) > self.limit:
+            self.full = True
+            text = "The rest is on screen."
+        self.said += len(text)
+        self.say(text)
+
+
+class App:
+    def __init__(self, config: Config, send: Callable[[dict], None],
+                 make_voice: Callable[..., object] | None = None):
+        self.config = config
+        self.send = send
+        self.make_voice = make_voice
+        self.voice = None
+        self.voice_note = ""
+        self.questions: dict[int, Question] = {}
+        self.spoken: dict[int, Narrator] = {}  # tasks that were asked for aloud
+        self._numbers = itertools.count(1)
+        self._current: tuple[int, float] = (0, 0.0)  # the conversation and when it was last used
+        self._turns = 0
+        self._checking = False
+        self.newer = ""
+        self._downloading = False
+        self._next_aloud = False
+        self._voice_lock = threading.Lock()
+        self.shell = None  # the windows, when there are any
+        self.brain = Brain(config, self._emit)
+
+    def start(self) -> None:
+        self.brain.start()
+        if self.config.voice and models.ready():
+            threading.Thread(target=self._start_voice, daemon=True).start()
+        if not self._checking:
+            self._checking = True
+            threading.Thread(target=self._look_for_update, daemon=True).start()
+
+    def close(self) -> None:
+        if self.voice:
+            self.voice.close()
+        self.brain.close()
+
+    # What the screen can ask for
+
+    ACTIONS = (
+        "hello", "ask", "stop", "answer", "listen", "hush", "mute", "lists", "change",
+        "settings", "save_settings", "test_ai", "get_voice", "save_routine", "pick_folder",
+        "open_data", "connect_claude", "finish_setup", "try_voice", "open_link", "open_window",
+        "update",
+    )
+
+    def call(self, name: str, arguments: list) -> object:
+        if name not in self.ACTIONS:
+            raise ValueError(f"unknown action {name}")
+        return getattr(self, name)(*arguments)
+
+    def hello(self) -> dict:
+        return {
+            "version": __version__, "ready": self.config.ready, "name": self.config.name,
+            "wake": self.config.wake_words[0] if self.config.wake_words else "",
+            "voice": self.voice_state(), "voice_note": self.voice_note, "help": HELP,
+            "voice_ready": models.ready(), "hotkey": self.config.hotkey, "newer": self.newer,
+        }
+
+    def voice_state(self) -> str:
+        if not self.voice:
+            return "off"
+        return "muted" if self.voice.muted else self.voice.state
+
+    def ask(self, text: str, task_id: int | None = None, aloud: bool = False) -> int:
+        """Typed or spoken. Continues the conversation, or works alongside it if it is busy."""
+        text = text.strip()
+        if not text:
+            return 0
+        number, used = self._current
+        task = self.brain.tasks.get(task_id or number)
+        if task and (task.busy or (not task_id and time.time() - used > SAME_CONVERSATION)):
+            task = None
+        if self.voice:
+            self.voice.hush()
+        chosen = task.id if task else None
+        # Known before it starts, because an instant command answers before submit returns.
+        self._next_aloud = aloud
+        task = self.brain.submit(text, chosen)
+        self._current = (task.id, time.time())
+        return task.id
+
+    def stop(self, task_id: int = 0) -> None:
+        for task in list(self.brain.tasks.values()):
+            if task.busy and task_id in (0, task.id):
+                self.brain.stop(task.id)
+
+    def answer(self, number: int, approved: bool, always: bool = False) -> None:
+        if question := self.questions.pop(number, None):
+            question.answer(bool(approved), bool(always))
+            self.send({"kind": "answered", "id": number, "approved": bool(approved)})
+
+    def listen(self) -> None:
+        if self.voice:
+            self.voice.muted = False
+            self._turns = 0
+            self.voice.hush()
+            self.voice.listen()
+
+    def hush(self) -> None:
+        if self.voice:
+            self.voice.hush()
+
+    def mute(self, on: bool) -> str:
+        if self.voice:
+            self.voice.muted = bool(on)
+            if on:
+                self.voice.hush()
+        self.send({"kind": "voice", "state": self.voice_state()})
+        return self.voice_state()
+
+    def lists(self) -> dict:
+        """Everything the Today, Memory and Routines pages show."""
+        brain, companion = self.brain, self.brain.companion
+        return {
+            "todos": [{"id": i, "text": t, "due": d} for i, t, d in companion.todos()],
+            "reminders": [{"id": i, "at": a, "text": t} for i, a, t in companion.reminders()],
+            "notes": [{"id": i, "text": t, "time": m} for i, t, m in companion.notes("", 60)],
+            "facts": [{"id": i, "text": t} for i, t in brain.memory.facts()],
+            "jobs": [
+                {"id": i, "at": a, "days": d, "text": r} for i, a, d, r in brain.store.rows(
+                    "SELECT id, at, days, request FROM jobs ORDER BY at")
+            ],
+            "routines": brain.routine_names(),
+            "allowed": [k for (k,) in brain.store.rows("SELECT key FROM allowed ORDER BY key")],
+            "today": companion.day(), "laptop": brain.laptop_status(),
+            "timeline": self.config.timeline,
+        }
+
+    def change(self, what: str, value) -> object:
+        """Small edits made by clicking on those pages."""
+        brain, companion = self.brain, self.brain.companion
+        actions = {
+            "add_todo": companion.add_todo, "todo_done": lambda n: companion.finish_todo(str(n)),
+            "todo_remove": companion.remove_todo, "reminder_remove": companion.cancel_reminder,
+            "add_note": companion.add_note, "note_remove": companion.forget_note,
+            "add_fact": brain.memory.remember, "fact_remove": brain.memory.forget,
+            "job_remove": brain.schedule.remove, "routine_remove": brain.remove_routine,
+            "allowed_remove": brain.memory.disallow,
+            "forget_activity": lambda _: companion.forget_activity(),
+        }
+        out = actions[what](value)
+        self.send({"kind": "changed"})
+        return out
+
+    def save_routine(self, name: str, task_id: int) -> str:
+        task = self.brain.tasks.get(task_id)
+        if not task or not task.steps:
+            raise ToolError("That task has no steps that can be repeated.")
+        return self.brain.save_routine(name, task.steps)
+
+    def open_data(self) -> None:
+        windows.open_with_default(data_dir())
+
+    def open_link(self, url: str) -> None:
+        if url not in ("https://console.groq.com/keys", "https://openrouter.ai/keys",
+                       "https://platform.claude.com/settings/keys",
+                       "https://myaccount.google.com/apppasswords"):
+            raise ValueError("not a link of this window")
+        windows.open_url(url)
+
+    def pick_folder(self) -> str:
+        return self.shell.pick_folder() if self.shell else ""
+
+    def open_window(self) -> None:
+        if self.shell:
+            self.shell.open_window()
+
+    def update(self) -> None:
+        """Only runs when Update is clicked."""
+        try:
+            update.install()
+        except update.UpdateError as error:
+            raise ToolError(str(error)) from error
+        if self.shell:
+            self.shell.restart()
+
+    def _look_for_update(self) -> None:
+        while True:
+            time.sleep(45)
+            if found := update.newer():
+                self.newer = found
+                self.send({"kind": "update", "version": found})
+            time.sleep(24 * 3600)
+
+    def connect_claude(self) -> str:
+        from . import mcp_server
+        return mcp_server.connect()
+
+    # Settings
+
+    def settings(self) -> dict:
+        values = {name: getattr(self.config, name) for name in SETTINGS}
+        return values | {
+            "keys": {p: bool(vault.get(p)) for p in PROVIDERS if p != "local"},
+            "email_ready": bool(vault.get("email")), "startup": windows.starts_with_windows(),
+            "voices": list(VOICES), "local_ai": local_ai.is_running(),
+        }
+
+    def save_settings(self, given: dict) -> str:
+        """Returns what is wrong, or '' if it was saved."""
+        if any(t.busy for t in self.brain.tasks.values()):
+            return "Wait for running tasks to finish."
+        values = {k: v for k, v in given.items() if k in SETTINGS}
+        for name in ("folders", "projects"):
+            missing = [p for p in values.get(name, []) if not Path(p).expanduser().is_dir()]
+            if missing:
+                return f"This folder does not exist: {missing[0]}"
+        if values.get("provider", "local") not in PROVIDERS:
+            return "Choose an AI from the list."
+        words = [" ".join(re.sub(r"[^A-Za-z' ]", "", w).lower().split())
+                 for w in values.get("wake_words", self.config.wake_words)]
+        if not all(4 <= len(w) <= 30 and " " in w for w in words):
+            return "The wake phrase needs two words or more, like \"hey jarvis\"."
+        values["wake_words"] = words
+        try:
+            if "hotkey" in values:
+                windows.parse_hotkey(values["hotkey"])
+            for name, secret in (given.get("secrets") or {}).items():
+                if name in (*PROVIDERS, "email") and secret:
+                    vault.save(name, secret.strip().replace(" ", ""))
+            if windows.IS_WINDOWS and "startup" in given:
+                windows.start_with_windows(bool(given["startup"]))
+        except Exception as error:  # keyring backends raise many different types
+            return f"Could not save: {error}"
+        self._replace(dataclasses.replace(self.config, **values))
+        return ""
+
+    def finish_setup(self, given: dict) -> str:
+        problem = self.save_settings(given)
+        if not problem:
+            self.config.ready = True
+            self.config.save()
+        return problem
+
+    def _replace(self, config: Config) -> None:
+        config.save()
+        self.brain.close()
+        with self._voice_lock:
+            if self.voice:
+                self.voice.close()
+                self.voice = None
+        self.config = config
+        self.questions.clear()
+        self.spoken.clear()
+        self._current = (0, 0.0)
+        self.brain = Brain(config, self._emit)
+        self.start()
+        self.send({"kind": "settings"})
+        self.send({"kind": "voice", "state": self.voice_state()})
+
+    def test_ai(self, provider: str, key: str = "", model: str = "", url: str = "") -> str:
+        from .agent import AgentError
+        from .chat import ChatClient
+
+        config = dataclasses.replace(self.config, provider=provider, model=model, url=url)
+        began = time.time()
+        try:
+            if provider == "claude":
+                from .claude import ClaudeClient
+                client = ClaudeClient(config, key or vault.get(provider))
+            else:
+                client = ChatClient(config, key or vault.get(provider))
+            client.ask("Say hello in five words.")
+        except (AgentError, ImportError, ValueError) as error:
+            return str(error)
+        return f"It works. It answered in {time.time() - began:.1f} seconds."
+
+    # Voice
+
+    def get_voice(self) -> None:
+        """Download the voice in the background, then start it."""
+        if self._downloading:
+            return
+        self._downloading = True
+
+        def work():
+            last = [0.0]
+
+            def progress(part: float) -> None:
+                if part - last[0] > 0.004 or part >= 1:
+                    last[0] = part
+                    self.send({"kind": "download", "part": part})
+            try:
+                models.download(progress)
+                self.send({"kind": "download", "part": 1})
+                self._start_voice()
+            except OSError as error:
+                self.send({"kind": "download", "error": f"The download stopped: {error}"})
+            finally:
+                self._downloading = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_voice(self) -> None:
+        with self._voice_lock:
+            if not self.voice and self.config.voice:
+                self._make_voice()
+        self.send({"kind": "voice", "state": self.voice_state(), "note": self.voice_note})
+
+    def _make_voice(self) -> None:
+        make = self.make_voice
+        if make is None:
+            from .voice import Voice as make
+        try:
+            self.voice = make(
+                models.folder(), self.heard,
+                on_state=lambda state: self.send({"kind": "voice", "state": state}),
+                on_partial=lambda text: self.send({"kind": "partial", "text": text}),
+                on_level=lambda value: self.send({"kind": "level", "value": round(value, 3)}),
+                on_wake=self._woken, wake_words=self.config.wake_words,
+                voice=self.config.voice_name, speed=self.config.voice_speed,
+            )
+            self.voice.start()
+            self.voice_note = ""
+        except Exception as error:  # no microphone, or Windows does not allow using it
+            self.voice = None
+            self.voice_note = (
+                "I can't use the microphone. Check that one is connected, and that Windows allows "
+                f"it under Settings > Privacy > Microphone. ({type(error).__name__})"
+            )
+
+    def try_voice(self, name: str, speed: float) -> None:
+        if self.voice:
+            self.voice.speaker.voice = VOICES.get(name, 5)
+            self.voice.speaker.speed = float(speed)
+            self.voice.hush()
+            self.voice.say(f"Hi, I'm {name}. This is how I sound.")
+
+    def _woken(self) -> bool:
+        """The wake word was heard. Refused while the laptop is locked."""
+        if system.locked():
+            return False
+        self._turns = 0
+        self.send({"kind": "wake"})
+        return True
+
+    def heard(self, text: str) -> None:
+        """One finished spoken sentence."""
+        said = tidy(text) or text
+        self._turns += 1
+        if self.questions:
+            number, question = next(iter(self.questions.items()))
+            if YES.fullmatch(said):
+                if question.request.careful:
+                    self._say("This one needs a click on Approve.", listen=False)
+                else:
+                    self.answer(number, True)
+                return
+            if NO.fullmatch(said):
+                self.answer(number, False)
+                return
+        if STOP.fullmatch(said):
+            self.stop()
+            self.voice.hush()
+            self.voice.rest()
+            return
+        if DONE.fullmatch(said):
+            self._say(random.choice(("Any time.", "Anytime.", "I'm here if you need me.")),
+                      listen=False)
+            return
+        self.ask(text, aloud=True)
+
+    def _say(self, text: str, listen: bool = True) -> None:
+        if self.voice:
+            more = listen and self.config.follow_up and self._turns < MAX_TURNS
+            self.voice.say(text, follow_up=more)
+
+    # Events from the brain
+
+    def _emit(self, kind: str, task_id: int, value) -> None:
+        handler = getattr(self, f"_on_{kind}", None)
+        event = {"kind": kind, "task": task_id}
+        if handler:
+            extra = handler(task_id, value)
+            if extra is None:
+                return
+            event |= extra
+        elif value is not None:
+            event["text"] = printable(str(value))
+        self.send(event)
+
+    def _on_busy(self, task_id: int, text: str) -> dict:
+        aloud, self._next_aloud = self._next_aloud, False
+        if aloud and self.voice:
+            self.voice.working = True
+            self.spoken[task_id] = Narrator(lambda words: self.voice and self.voice.say(words))
+            threading.Thread(target=self._reassure, args=(task_id, self.spoken[task_id]),
+                             daemon=True).start()
+        else:
+            self.spoken.pop(task_id, None)
+        return {"text": text, "aloud": aloud}
+
+    def _reassure(self, task_id: int, narrator: Narrator) -> None:
+        """If the answer takes a moment, say so instead of leaving a silence."""
+        for wait, words in ((1.3, random.choice(WAITING)), (20, "Still working on it.")):
+            time.sleep(wait)
+            if self.spoken.get(task_id) is not narrator or narrator.said or self.questions:
+                return
+            self.voice.say(words)
+
+    def _on_text(self, task_id: int, piece: str) -> dict:
+        if narrator := self.spoken.get(task_id):
+            narrator.feed(piece)
+        return {"text": printable(piece)}
+
+    def _on_step(self, task_id: int, text: str) -> dict:
+        if narrator := self.spoken.get(task_id):
+            narrator.step()
+        return {"text": printable(text)}
+
+    def _on_reply(self, task_id: int, text: str) -> dict:
+        self._finish(task_id, text)
+        task = self.brain.tasks.get(task_id)
+        return {"text": printable(text), "repeatable": bool(task and task.steps)}
+
+    def _on_error(self, task_id: int, text: str) -> dict:
+        self._finish(task_id, text)
+        return {"text": printable(text)}
+
+    def _finish(self, task_id: int, text: str) -> None:
+        narrator = self.spoken.pop(task_id, None)
+        if narrator:
+            narrator.finish(text)
+            if self.voice:
+                more = self.config.follow_up and self._turns < MAX_TURNS
+                self.voice.finish(listen=more and not self.spoken)
+        self.send({"kind": "changed"})
+
+    def _on_idle(self, task_id: int, _) -> dict:
+        self._current = (self._current[0], time.time())
+        return {}
+
+    def _on_approval(self, task_id: int, question: Question) -> dict:
+        number, request = next(self._numbers), question.request
+        self.questions[number] = question
+        question.number = number
+        if task_id in self.spoken:
+            asked = request.spoken or request.title
+            self._turns = 0  # an answer is expected
+            self._say(asked + (" Please click Approve or Decline." if request.careful else ""),
+                      listen=not request.careful)
+        return {
+            "id": number, "title": request.title, "detail": printable(request.detail),
+            "always": bool(request.remember) and not request.always_ask,
+            "careful": request.careful,
+        }
+
+    def _on_withdraw(self, task_id: int, question: Question) -> dict:
+        number = getattr(question, "number", 0)
+        self.questions.pop(number, None)
+        return {"id": number}
+
+    def _on_reminder(self, task_id: int, text: str) -> dict:
+        if self.voice and not self.voice.muted:
+            self.voice.say(text)
+        return {"text": printable(text)}

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -48,6 +50,11 @@ class Approval:
     title: str
     detail: str
     remember: str = ""  # if set, the user may choose to always allow this
+    named: str = ""  # an app or site: no need to ask if the user named it themselves
+    typed: str = ""  # text to enter: no need to ask if the user said exactly these words
+    always_ask: bool = False  # ask every time, such as before sending a message
+    careful: bool = False  # needs a click, a spoken yes is not enough
+    spoken: str = ""  # how to ask aloud, if not the title
 
 
 @dataclass
@@ -106,6 +113,52 @@ def validate(value, schema: dict, where: str = "input") -> None:
             validate(item, schema["properties"][key], key)
 
 
+def best_match(name: str, choices: list[dict]) -> dict:
+    """The program a typed or spoken name means. "bamboo studio" finds Bambu Studio."""
+    wanted = _squash(name)
+    if not wanted:
+        raise ToolError("Which program?")
+    scored = []
+    for choice in choices:
+        shown = choice["Name"].lower()
+        if re.search(r"\b(uninstall|readme|help|release notes|website)\b", shown):
+            continue
+        have = _squash(shown)
+        score = SequenceMatcher(None, wanted, have).ratio()
+        if have == wanted:
+            score = 3.0
+        elif re.search(rf"\b{re.escape(name.strip().lower())}\b", shown):
+            score += 1
+        elif wanted in have:
+            score += 0.8
+        elif score < 0.75:
+            continue
+        scored.append((score, choice))
+    scored.sort(key=lambda item: -item[0])
+    if not scored:
+        raise ToolError(f"No Start menu program matches {name!r}.")
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.05 and (
+            scored[0][1]["Name"] != scored[1][1]["Name"]):
+        names = ", ".join(c["Name"] for _, c in scored[:8])
+        raise ToolError(f"Several programs match: {names}. Use the exact name.")
+    return scored[0][1]
+
+
+def site_name(url: str) -> str:
+    """The word people use for a site: amazon for https://www.amazon.co.uk/. Empty if the address
+    is long enough to be carrying something out."""
+    parts = urlsplit(url)
+    labels = (parts.hostname or "").split(".")
+    if parts.query or parts.fragment or len(parts.path) > 60 or len(labels) < 2:
+        return ""
+    short = labels[-2] in ("co", "com", "org", "net", "ac", "gov", "edu") and len(labels) > 2
+    return labels[-3] if short else labels[-2]
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
 def printable(text: str) -> str:
     """Show control and direction-changing characters as escapes, so names cannot disguise."""
     return "".join(
@@ -138,6 +191,7 @@ class Toolbox:
         self.memory = memory
         self.read_chars = read_chars
         self._apps: list[dict] | None = None
+        self._programs: list[dict] | None = None
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
             Tool(
@@ -235,8 +289,8 @@ class Toolbox:
         try:
             plan = self.plan(name, arguments)
             request = plan.approval
-            allowed = not request or trusted or (
-                self.memory is not None and self.memory.is_allowed(request.remember)
+            allowed = not request or not request.always_ask and (
+                trusted or self.memory is not None and self.memory.is_allowed(request.remember)
             )
             if not allowed and not approve(request):
                 outcome, text = "declined", "The user declined this."
@@ -364,22 +418,27 @@ class Toolbox:
     def _start_app(self, name: str) -> Plan:
         if self._apps is None:
             self._apps = windows.list_apps()
-        wanted = name.strip().lower()
-        matches = [a for a in self._apps if a["Name"].lower() == wanted]
-        matches = matches or [a for a in self._apps if wanted and wanted in a["Name"].lower()]
-        if not matches:
-            raise ToolError(f"No Start menu program matches {name!r}.")
-        if len(matches) > 1:
-            names = ", ".join(a["Name"] for a in matches[:15])
-            raise ToolError(f"Several programs match: {names}. Use the exact name.")
-        app = matches[0]
+        app = best_match(name, self._apps)
 
         def run():
             windows.start_app(app["AppID"])
             return f"Started {app['Name']}."
         return Plan(run, Approval(
-            "Start this program?", f"{app['Name']}\n{app['AppID']}", f"app:{app['AppID']}"
+            "Start this program?", f"{app['Name']}\n{app['AppID']}", f"app:{app['AppID']}",
+            named=app["Name"], spoken=f"Start {app['Name']}?",
         ))
+
+    def program(self, name: str) -> dict | None:
+        """The program file behind a spoken name, as {"Name", "Target"}."""
+        if self._programs is None:
+            try:
+                self._programs = windows.list_programs()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return None
+        try:
+            return best_match(name, self._programs)
+        except ToolError:
+            return None
 
     def _open_url(self, url: str, browser: str = "default") -> Plan:
         try:
@@ -395,7 +454,8 @@ class Toolbox:
             return f"Opened {url} in the {browser} browser."
         # Asks for each new site: an address can carry private data to whoever runs the site.
         return Plan(run, Approval(
-            f"Open this page in the {browser} browser?", url, f"site:{parts.hostname}"
+            f"Open this page in the {browser} browser?", url, f"site:{parts.hostname}",
+            named=site_name(url), spoken=f"Open {parts.hostname}?",
         ))
 
     def _move(self, moves: list[dict]) -> Plan:

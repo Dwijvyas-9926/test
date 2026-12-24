@@ -96,7 +96,7 @@ def test_facts_reach_the_ai(make_brain, ai):
     brain.run("remember I use metric units")
     ai.replies.append("OK")
     brain.run("how long is it")
-    assert "I use metric units" in ai.seen[0]["messages"][0]["content"]
+    assert "I use metric units" in ai.seen[0]["messages"][1]["content"]
 
 
 def test_routine_repeats_without_ai_or_questions(make_brain, ai, home, monkeypatch):

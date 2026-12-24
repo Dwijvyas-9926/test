@@ -1,14 +1,19 @@
-"""Email over IMAP: read-only, plus saving drafts. Benchmate has no way to send."""
+"""Email: reading over IMAP, saving drafts, and sending over SMTP once the user has approved."""
 
 from __future__ import annotations
 
 import email
 import email.policy
 import imaplib
+import mimetypes
 import re
+import smtplib
+import ssl
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from email.utils import getaddresses, make_msgid
+from pathlib import Path
 
 import lxml.html
 
@@ -79,13 +84,74 @@ class Mail:
         finally:
             _close(box)
 
-    def save_draft(self, to: str, subject: str, body: str) -> str:
+    def _write(self, to: str, subject: str, body: str, file: Path | None = None) -> EmailMessage:
         message = EmailMessage()
         try:
             message["From"], message["To"], message["Subject"] = self.address, to, subject
         except ValueError as error:
             raise MailError("The address or subject is not valid.") from error
         message.set_content(body)
+        if file:
+            kind = (mimetypes.guess_type(file.name)[0] or "application/octet-stream").split("/")
+            message.add_attachment(
+                file.read_bytes(), maintype=kind[0], subtype=kind[1], filename=file.name
+            )
+        return message
+
+    def find_address(self, person: str) -> str:
+        """The address someone last wrote from, so "email Ravi" works without typing it."""
+        if re.fullmatch(r"[^@\s]+@[^@\s]+\.\w+", person.strip()):
+            return person.strip()
+        words = [w for w in re.findall(r"\w+", person.lower())]
+        if not words:
+            raise MailError("Who should it go to?")
+        name = " ".join(re.findall(r"[A-Za-z0-9]+", person))
+        if not name:
+            raise MailError("Please give the email address.")
+        box = self._connect()
+        found: dict[str, int] = {}
+        try:
+            box.select("INBOX", readonly=True)
+            _, data = box.uid("SEARCH", None, f'(FROM "{name}")')
+            for number in data[0].split()[-30:]:
+                _, parts = box.uid("FETCH", number, "(BODY.PEEK[HEADER.FIELDS (FROM)])")
+                raw = next((p[1] for p in parts if isinstance(p, tuple)), b"")
+                sender = str(email.message_from_bytes(raw, policy=email.policy.default)["From"])
+                for shown, address in getaddresses([sender]):
+                    if all(w in f"{shown} {address}".lower() for w in words):
+                        found[address.lower()] = found.get(address.lower(), 0) + 1
+        except (imaplib.IMAP4.error, OSError) as error:
+            raise MailError(f"Searching email failed: {error}") from error
+        finally:
+            _close(box)
+        if not found:
+            raise MailError(f"No email from {person} was found. Give me the address.")
+        if len(found) > 1:
+            raise MailError(f"Several addresses match {person}: {', '.join(sorted(found))}. "
+                            "Say which one.")
+        return next(iter(found))
+
+    def send(self, to: str, subject: str, body: str, file: Path | None = None) -> str:
+        if not (self.address and self.password):
+            raise MailError("Email is not set up yet. Add it in Settings.")
+        message = self._write(to, subject, body, file)
+        message["Message-ID"] = make_msgid(domain=self.address.rpartition("@")[2] or None)
+        server = self.server.replace("imap", "smtp", 1).replace("outlook.office365", "office365")
+        try:
+            with smtplib.SMTP(server, 587, timeout=30) as out:
+                out.starttls(context=ssl.create_default_context())
+                out.login(self.address, self.password)
+                out.send_message(message)
+        except smtplib.SMTPAuthenticationError as error:
+            raise MailError("The email server refused the sign-in for sending.") from error
+        except smtplib.SMTPRecipientsRefused as error:
+            raise MailError(f"The email server refused the address {to}.") from error
+        except (smtplib.SMTPException, OSError) as error:
+            raise MailError(f"The email was not sent: {error}") from error
+        return f"Sent to {to}."
+
+    def save_draft(self, to: str, subject: str, body: str) -> str:
+        message = self._write(to, subject, body)
         box = self._connect()
         try:
             _, folders = box.list()

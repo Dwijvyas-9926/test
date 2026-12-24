@@ -1,0 +1,110 @@
+"""The real page in a real browser, talking to the real app through a stand-in for pywebview."""
+
+import json
+import os
+import queue
+
+import pytest
+
+from benchmate import ui
+from benchmate.app import App
+from benchmate.config import Config
+from benchmate.tools import Approval, Plan
+
+BROWSER = os.environ.get("BENCHMATE_TEST_BROWSER")
+pytestmark = pytest.mark.skipif(not BROWSER, reason="BENCHMATE_TEST_BROWSER is not set")
+
+
+@pytest.fixture
+def screen(home, ai, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr("benchmate.brain.vault.get", lambda name: "")
+    monkeypatch.setattr("benchmate.app.vault.get", lambda name: "")
+    monkeypatch.setattr("benchmate.app.models.ready", lambda: False)
+    events = queue.Queue()
+    options = {} if BROWSER == "chromium" else {"channel": "msedge"}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**options)
+
+        def show(view="main", **settings):
+            app = App(Config(folders=[str(home)], url=ai.url, **settings), events.put)
+            page = browser.new_page()
+            problems = []
+            page.on("pageerror", lambda error: problems.append(str(error)))
+            page.expose_function("fromPage", lambda name, given: app.call(name, given))
+            page.set_content(ui.page(view))
+            page.evaluate("window.pywebview = {api: {call: (n, g) => fromPage(n, g)}}")
+            page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
+
+            def pump(seconds=0.4):
+                for _ in range(int(seconds / 0.05)):
+                    batch = []
+                    while not events.empty():
+                        batch.append(events.get())
+                    page.evaluate(f"window.receive({json.dumps(batch)})")
+                    page.wait_for_timeout(50)
+                assert problems == []
+            pump()
+            app.page, app.pump = page, pump
+            return app
+        yield show
+        browser.close()
+
+
+def test_typing_a_request_and_approving(screen, ai):
+    app = screen(ready=True)
+    done = []
+    app.brain.toolbox.tools["send_whatsapp"].plan = lambda **given: Plan(
+        lambda: done.append(1) or "Sent.",
+        Approval("Send this?", "To: Ravi <b>x</b>", always_ask=True))
+    ai.replies += [[("send_whatsapp", {"person": "Ravi", "text": "hi"})], "Sent it to Ravi."]
+    app.page.fill("#text", "tell ravi hi in a nice way")
+    app.page.keyboard.press("Enter")
+    app.pump(1)
+    assert "To: Ravi <b>x</b>" in app.page.inner_text("#approvals")  # shown as text, not markup
+    app.page.keyboard.press("Enter")
+    app.page.keyboard.press("Space")
+    app.pump()
+    assert not done, "a key press approved something"
+    app.page.click("#approvals button:text-is('Approve')")
+    app.pump(1)
+    assert done == [1]
+    assert "Sent it to Ravi." in app.page.inner_text("#view")
+    app.close()
+
+
+def test_first_run_then_every_page(screen):
+    app = screen(voice=False)
+    page = app.page
+    assert "Let's get you set up" in page.inner_text(".setup")
+    page.fill(".setup input[type=text]", "Sam")
+    page.check(".setup input[name=ai] >> nth=1")
+    page.click(".setup button:text-is('Start')")
+    app.pump(1)
+    assert page.locator(".setup").count() == 0 and "Sam" in page.inner_text("h1")
+    page.click("[data-page=today]")
+    page.fill("input[placeholder^='Add something']", "order propellers")
+    page.keyboard.press("Enter")
+    app.pump()
+    assert "Order propellers" in page.inner_text("#view")
+    page.click("button.check")
+    app.pump()
+    assert "Nothing on your list" in page.inner_text("#view")
+    for name in ("memory", "routines", "settings"):
+        page.click(f"[data-page={name}]")
+        app.pump()
+        assert page.inner_text("#view h1").lower() == name
+    page.click("#view button:text-is('Save')")
+    app.pump(1)
+    assert "Saved." in page.inner_text(".savebar")
+    app.close()
+
+
+def test_the_small_bar_shows_what_is_said_and_asked(screen, ai):
+    app = screen("bar", ready=True)
+    ai.replies.append("It is a sensor.")
+    app.ask("what is a BMI270 exactly")
+    app.pump(1)
+    assert app.page.inner_text(".words") == "It is a sensor."
+    app.close()

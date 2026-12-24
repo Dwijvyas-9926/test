@@ -44,6 +44,46 @@ def list_apps() -> list[dict]:
     return json.loads(done.stdout.decode("utf-8-sig") or "[]")
 
 
+def list_programs() -> list[dict]:
+    """Start menu shortcuts with the program behind each, as {"Name", "Target"}."""
+    _require_windows()
+    script = (
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $w=New-Object -ComObject WScript.Shell;"
+        "$d=[Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath("
+        "'CommonPrograms'),[Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath("
+        "'CommonDesktopDirectory');"
+        "ConvertTo-Json -Compress @(Get-ChildItem $d -Recurse -Filter *.lnk -ErrorAction "
+        "SilentlyContinue | ForEach-Object { $t=$w.CreateShortcut($_.FullName).TargetPath;"
+        "if ($t -like '*.exe') {[pscustomobject]@{Name=$_.BaseName;Target=$t}} })"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return json.loads(done.stdout.decode("utf-8-sig") or "[]")
+
+
+def start_with_file(program: str, file: Path) -> None:
+    _require_windows()
+    subprocess.Popen([program, str(file)], cwd=str(Path(program).parent))
+
+
+def run_command(command: str, folder: Path) -> str:
+    """One PowerShell command. The user has always read and approved it first."""
+    _require_windows()
+    try:
+        done = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command],
+            capture_output=True, timeout=120, cwd=folder, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        return "It was still running after two minutes, so it was stopped."
+    text = (done.stdout + done.stderr).decode("utf-8", errors="replace").strip()
+    return f"{text[:6000] or 'Finished with no output.'}" + (
+        f"\n[exit code {done.returncode}]" if done.returncode else "")
+
+
 def start_app(app_id: str) -> None:
     _require_windows()
     subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import documents
@@ -146,6 +147,36 @@ class Index:
         finally:
             db.close()
         return [p for (p,) in rows if Path(p).name.lower() == name.lower() and self._allowed(p)]
+
+    def closest(self, name: str) -> str | None:
+        """The file a spoken name most likely means: "test stl" finds test.stl."""
+        wanted = re.sub(r"[\W_]+", " ", name.lower()).strip()
+        if not wanted:
+            return None
+        db = self._connect()
+        try:
+            rows = db.execute("SELECT path, mtime FROM files ORDER BY mtime DESC").fetchall()
+        finally:
+            db.close()
+        best, score = None, 0.0
+        matcher = SequenceMatcher(None, "", wanted, autojunk=False)
+        for path, _ in rows:
+            whole = re.sub(r"[\W_]+", " ", Path(path).name.lower()).strip()
+            stem = re.sub(r"[\W_]+", " ", Path(path).stem.lower()).strip()
+            if wanted == whole:
+                points = 3.0
+            elif wanted == stem:
+                points = 2.5
+            elif f" {wanted} " in f" {whole} ":
+                points = 1.5 + len(wanted) / len(whole) / 2
+            else:
+                matcher.set_seq1(whole)
+                if matcher.real_quick_ratio() < 0.8 or matcher.quick_ratio() < 0.8:
+                    continue
+                points = matcher.ratio()
+            if points > score and points >= 0.8 and self._allowed(path):  # newest wins a tie
+                best, score = path, points
+        return best
 
     def folders(self, name: str) -> list[str]:
         """Indexed folders with exactly this name."""

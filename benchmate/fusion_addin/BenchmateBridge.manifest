@@ -1,0 +1,11 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "0b6c1a52-5b0e-4f0e-9a37-6f1a6d2c8e11",
+  "author": "Benchmate",
+  "description": {"": "Lets Benchmate export and picture your designs when you ask it to."},
+  "version": "1.0",
+  "runOnStartup": true,
+  "supportedOS": "windows",
+  "editEnabled": true
+}

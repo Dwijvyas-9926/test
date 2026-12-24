@@ -1,0 +1,316 @@
+"""Windows itself: sound, screen, windows on the desktop, media keys, power."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+from .windows import IS_WINDOWS, _require_windows
+
+KEYS = {
+    "volume up": 0xAF, "volume down": 0xAE, "mute": 0xAD, "next": 0xB0, "previous": 0xB1,
+    "stop": 0xB2, "play": 0xB3,
+}
+NOT_WINDOWS = {"Program Manager", "Benchmate", "Benchmate bar", "Windows Input Experience"}
+SETTINGS = {
+    "wifi": "network-wifi", "wi-fi": "network-wifi", "bluetooth": "bluetooth",
+    "display": "display", "sound": "sound", "battery": "powersleep", "update": "windowsupdate",
+    "updates": "windowsupdate", "apps": "appsfeatures", "storage": "storagesense",
+    "notifications": "notifications", "microphone": "privacy-microphone",
+    "background": "personalization-background", "keyboard": "typing", "network": "network",
+    "date": "dateandtime", "privacy": "privacy", "accounts": "yourinfo",
+}
+
+
+class ControlError(Exception):
+    """Windows could not do it. The message says why."""
+
+
+def _press(code: int) -> None:
+    _require_windows()
+    user32 = ctypes.windll.user32
+    user32.keybd_event(code, 0, 0, 0)
+    user32.keybd_event(code, 0, 2, 0)
+
+
+def _endpoint():
+    _require_windows()
+    from pycaw.pycaw import AudioUtilities
+
+    try:
+        import comtypes
+        comtypes.CoInitialize()  # each thread that uses Windows audio has to do this once
+        return AudioUtilities.GetSpeakers().EndpointVolume
+    except Exception as error:
+        raise ControlError("No speakers were found.") from error
+
+
+def set_volume(percent: int) -> str:
+    percent = max(0, min(100, percent))
+    speakers = _endpoint()
+    speakers.SetMasterVolumeLevelScalar(percent / 100, None)
+    speakers.SetMute(percent == 0, None)
+    return f"Volume is at {percent}%."
+
+
+def change_volume(by: int) -> str:
+    return set_volume(round(_endpoint().GetMasterVolumeLevelScalar() * 100) + by)
+
+
+def mute(on: bool) -> str:
+    _endpoint().SetMute(on, None)
+    return "Muted." if on else "Sound is on."
+
+
+def media(action: str) -> str:
+    _press(KEYS[action])
+    return {"play": "OK.", "next": "Next one.", "previous": "Going back.", "stop": "Stopped."}[
+        action]
+
+
+def _powershell(script: str) -> str:
+    _require_windows()
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW, text=True,
+    )
+    if done.returncode:
+        raise ControlError((done.stderr or "Windows refused.").strip().splitlines()[0][:200])
+    return done.stdout.strip()
+
+
+def set_brightness(percent: int | None = None, by: int = 0) -> str:
+    try:
+        if percent is None:
+            now = _powershell(
+                "(Get-CimInstance -Namespace root/WMI WmiMonitorBrightness -ErrorAction Stop)"
+                ".CurrentBrightness"
+            )
+            percent = int(now.split()[0]) + by
+        percent = max(5, min(100, int(percent)))
+        _powershell(
+            "$ErrorActionPreference='Stop';"
+            "Invoke-CimMethod -InputObject (Get-CimInstance -Namespace root/WMI "
+            "WmiMonitorBrightnessMethods) -MethodName WmiSetBrightness "
+            f"-Arguments @{{Timeout=[uint32]1;Brightness=[byte]{percent}}}"
+        )
+    except (ControlError, IndexError, ValueError) as error:
+        raise ControlError("This screen's brightness cannot be changed from here.") from error
+    return f"Brightness is at {percent}%."
+
+
+def lock() -> str:
+    _require_windows()
+    ctypes.windll.user32.LockWorkStation()
+    return "Locked."
+
+
+def locked() -> bool:
+    """True on the lock screen. Someone else could be talking to the laptop then."""
+    if not IS_WINDOWS:
+        return False
+    user32 = ctypes.windll.user32
+    user32.OpenInputDesktop.restype = ctypes.c_void_p
+    desktop = user32.OpenInputDesktop(0, False, 0x0100)
+    if desktop:
+        user32.CloseDesktop(ctypes.c_void_p(desktop))
+    return not desktop
+
+
+def idle_seconds() -> float:
+    """How long since the user last touched the keyboard or mouse."""
+    if not IS_WINDOWS:
+        return 0
+
+    class Last(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("time", ctypes.c_uint)]
+    last = Last(ctypes.sizeof(Last))
+    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last))
+    return ((ctypes.windll.kernel32.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000
+
+
+def power(action: str) -> str:
+    _require_windows()
+    if action == "sleep":
+        ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
+        return "Good night."
+    flag = {"shut down": "/s", "restart": "/r"}[action]
+    subprocess.run(["shutdown", flag, "/t", "20"], check=True)
+    return f"The laptop will {action} in 20 seconds. Say \"cancel shutdown\" to stop it."
+
+
+def cancel_shutdown() -> str:
+    _require_windows()
+    done = subprocess.run(["shutdown", "/a"], capture_output=True)
+    return "Cancelled." if done.returncode == 0 else "Nothing was shutting down."
+
+
+def screenshot(folder: Path, window: str = "") -> str:
+    """The whole screen, or one program's window."""
+    from PIL import ImageGrab
+
+    area, name = None, "Screenshot"
+    if window:
+        handle, title, _ = find_window(window)
+        bring_forward(handle)
+        time.sleep(0.4)
+        from ctypes import wintypes
+
+        frame = wintypes.RECT()
+        # The visible frame. GetWindowRect would include an invisible border.
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            handle, 9, ctypes.byref(frame), ctypes.sizeof(frame))
+        area = (frame.left, frame.top, frame.right, frame.bottom)
+        name = re.sub(r"[^\w -]+", "", title)[:40].strip() or name
+
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"{name} {datetime.now():%Y-%m-%d %H%M%S}.png"
+    ImageGrab.grab(area, all_screens=True).save(file)
+    return f"Saved {file}"
+
+
+def open_settings(name: str) -> str:
+    _require_windows()
+    page = SETTINGS.get(name.lower().strip(), "")
+    os.startfile(f"ms-settings:{page}")
+    return f"Opened {name} settings." if page else "Opened Settings."
+
+
+def dark_mode(on: bool) -> str:
+    _require_windows()
+    import winreg
+
+    path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
+        for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0 if on else 1)
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 2, 500, None)
+    return "Dark mode is on." if on else "Light mode is on."
+
+
+def copy_files(files: list[Path]) -> None:
+    """Put files on the clipboard, like Ctrl+C in Explorer."""
+    paths = ",".join("'" + str(f).replace("'", "''") + "'" for f in files)
+    _powershell(f"Set-Clipboard -LiteralPath {paths}")
+
+
+def clipboard() -> str:
+    text = _powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw")
+    return text or "There is no text on the clipboard."
+
+
+# Windows on the desktop
+
+
+def windows_open() -> list[tuple[int, str, str]]:
+    """Every normal window, front to back, as (handle, title, program)."""
+    if not IS_WINDOWS:
+        return []
+    from ctypes import wintypes
+
+    import psutil
+
+    user32, dwm, found = ctypes.windll.user32, ctypes.windll.dwmapi, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(handle, _):
+        if not user32.IsWindowVisible(handle) or user32.GetWindow(handle, 4):
+            return True
+        hidden = ctypes.c_int()
+        dwm.DwmGetWindowAttribute(handle, 14, ctypes.byref(hidden), 4)  # cloaked store apps
+        title = ctypes.create_unicode_buffer(300)
+        user32.GetWindowTextW(handle, title, 300)
+        if hidden.value or not title.value or title.value in NOT_WINDOWS:
+            return True
+        process = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(process))
+        try:
+            name = psutil.Process(process.value).name()
+        except psutil.Error:
+            name = ""
+        found.append((handle, title.value, name))
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+def find_window(name: str) -> tuple[int, str, str]:
+    """The window that best fits a spoken name such as "chrome" or "arduino"."""
+    wanted = re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
+    best, score = None, 0
+    everything = windows_open()
+    aliases = {"edge": "msedge", "vs code": "code", "word": "winword", "files": "explorer",
+               "file explorer": "explorer", "powerpoint": "powerpnt", "calculator": "calculator"}
+    for window in everything:
+        title, program = window[1].lower(), window[2].lower().removesuffix(".exe")
+        points = 0
+        if program == aliases.get(wanted, wanted):
+            points = 4
+        elif wanted and wanted in title:
+            points = 3
+        elif wanted and wanted.replace(" ", "") in program:
+            points = 2
+        elif wanted and all(w in title or w in program for w in wanted.split()):
+            points = 1
+        if points > score:
+            best, score = window, points
+    if best is None:
+        names = ", ".join(sorted({w[1][:40] for w in everything})) or "none"
+        raise ControlError(f"No open window matches {name}. Open windows: {names}")
+    return best
+
+
+def bring_forward(handle: int) -> None:
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(handle):
+        user32.ShowWindow(handle, 9)
+    _press(0xE8)  # Windows only lets the program with the last key press switch windows
+    user32.SetForegroundWindow(handle)
+    time.sleep(0.15)
+
+
+def arrange(name: str, how: str) -> str:
+    """how: switch, close, minimise, maximise, left or right."""
+    _require_windows()
+    user32 = ctypes.windll.user32
+    if name in ("", "this", "it", "window", "this window", "the window"):
+        everything = windows_open()
+        if not everything:
+            raise ControlError("No window is open.")
+        window = everything[0]
+    else:
+        window = find_window(name)
+    handle, title, _ = window
+    if how == "close":
+        user32.PostMessageW(handle, 0x10, 0, 0)  # the same as clicking X, so it can ask to save
+        return f"Closed {title}."
+    if how == "minimise":
+        user32.ShowWindow(handle, 6)
+        return f"Minimised {title}."
+    bring_forward(handle)
+    if how == "maximise":
+        user32.ShowWindow(handle, 3)
+    elif how in ("left", "right"):
+        from ctypes import wintypes
+
+        area = wintypes.RECT()
+        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
+        width = (area.right - area.left) // 2
+        user32.ShowWindow(handle, 9)
+        left = area.left + (width if how == "right" else 0)
+        user32.MoveWindow(handle, left, area.top, width, area.bottom - area.top, True)
+    return f"{title} is in front." if how == "switch" else f"Done: {title}."
+
+
+def show_desktop() -> str:
+    _require_windows()
+    user32 = ctypes.windll.user32
+    for code, up in ((0x5B, 0), (0x44, 0), (0x44, 2), (0x5B, 2)):
+        user32.keybd_event(code, 0, up, 0)
+    return "Here is your desktop."

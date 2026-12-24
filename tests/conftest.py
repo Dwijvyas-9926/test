@@ -101,7 +101,8 @@ def ai(server):
         return 200, "text/event-stream", data.encode()
 
     server.pages["/v1/chat/completions"] = chat
-    return SimpleNamespace(replies=replies, seen=server.seen, url=f"{server.url}/v1")
+    return SimpleNamespace(
+        replies=replies, seen=server.seen, url=f"{server.url}/v1", server=server)
 
 
 @pytest.fixture

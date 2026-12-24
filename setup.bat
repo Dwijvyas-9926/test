@@ -6,6 +6,7 @@ where py >nul 2>nul || (
     pause
     exit /b 1
 )
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"name='pythonw.exe'\" | Where-Object { $_.CommandLine -like '*-m benchmate*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
 if not exist .venv py -3 -m venv .venv || goto failed
 echo Installing Benchmate. The first time takes a few minutes.
 .venv\Scripts\python -m pip install --quiet --disable-pip-version-check -e . || goto failed

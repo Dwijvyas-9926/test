@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
-from . import sites
+from . import sites, system, windows
 from .browser import BrowserError
+from .companion import parse_when
+from .desktop import IMPORT_KEYS, SAFE_FIELD, needs_care, needs_yes
+from .fusion import FORMATS
 from .mail import MailError
 from .research import research
 from .schedule import ScheduleError
-from .tools import Approval, Plan, Tool, ToolError
+from .system import ControlError
+from .tools import Approval, Plan, Tool, ToolError, site_name
 from .web import MAX_DOWNLOAD, WebError, fetch, save_table
 
 if TYPE_CHECKING:
@@ -24,7 +29,7 @@ def _guard(action):
     def run():
         try:
             return action()
-        except (WebError, MailError, BrowserError, ScheduleError) as error:
+        except (WebError, MailError, BrowserError, ScheduleError, ControlError) as error:
             raise ToolError(str(error)) from error
         except FileExistsError as error:
             raise ToolError("A file with that name already exists.") from error
@@ -103,6 +108,25 @@ def build(brain: Brain) -> list[Tool]:
             return f"Downloaded {target} ({len(body) // 1024} KB, {kind})."
         return Plan(_guard(run), Approval("Download this file?", f"{url}\n  -> {target}"))
 
+    # Working in pages and programs. The user agrees to each site or program once. After that,
+    # ordinary clicks just happen, and anything that sends, buys, deletes or confirms still asks.
+
+    def press_approval(label, place):
+        if not needs_yes(label):
+            return None
+        return Approval(
+            f"Press this in {place}?", label, always_ask=True, careful=needs_care(label),
+            spoken=f"Press {label}?",
+        )
+
+    def type_approval(label, text, enter, place):
+        sends = enter and not SAFE_FIELD.search(label)
+        return Approval(
+            f"Type this into {place}" + (" and press Enter?" if enter else "?"),
+            f"{label}:\n{text}", typed="" if sends else text, always_ask=sends,
+            spoken=f'Type "{text[:80]}"' + (" and send it?" if sends else "?"),
+        )
+
     # Inside web pages
 
     def plan_visit(url):
@@ -115,7 +139,10 @@ def build(brain: Brain) -> list[Tool]:
             raise ToolError(str(error)) from error
         return Plan(
             _guard(lambda: brain.browser.open(url)),
-            Approval("Let Benchmate open and use this page?", url, f"site:{host}"),
+            Approval(
+                "Let Benchmate open and use this page?", url, f"site:{host}",
+                named=site_name(url), spoken=f"Can I open and use {host}?",
+            ),
         )
 
     def plan_click(number):
@@ -124,9 +151,7 @@ def build(brain: Brain) -> list[Tool]:
         except BrowserError as error:
             raise ToolError(str(error)) from error
         run = _guard(lambda: brain.browser.click(number))
-        if item["kind"] == "link":
-            return Plan(run)
-        return Plan(run, Approval("Click this on the page?", item["label"]))
+        return Plan(run, press_approval(item["label"], "the page"))
 
     def plan_type(number, text, press_enter=False):
         try:
@@ -137,10 +162,9 @@ def build(brain: Brain) -> list[Tool]:
             raise ToolError("Passwords are for the user to type. Ask them to sign in themselves.")
         if item["kind"] != "field":
             raise ToolError(f"Item {number} is a {item['kind']}, not a text field.")
-        after = "\n\nThen press Enter." if press_enter else ""
         return Plan(
             _guard(lambda: brain.browser.type(number, text, press_enter)),
-            Approval("Type this into the page?", f"{item['label']}:\n{text}{after}"),
+            type_approval(item["label"], text, press_enter, "the page"),
         )
 
     # Email and websites
@@ -163,6 +187,190 @@ def build(brain: Brain) -> list[Tool]:
                 f"To: {to}\nSubject: {subject}\n\n{text}",
             ),
         )
+
+    def plan_send(to, subject, text, attach=""):
+        file = None
+        if attach:
+            file = policy.check(attach)
+            if not file.is_file() or file.stat().st_size > 20 * 2**20:
+                raise ToolError(f"{file} is missing or too large to email (20 MB).")
+        try:
+            address = brain.mail.find_address(to)
+        except MailError as error:
+            raise ToolError(str(error)) from error
+        added = f"\nAttached: {file}" if file else ""
+        return Plan(
+            _guard(lambda: brain.mail.send(address, subject, text, file)),
+            Approval(
+                "Send this email?", f"To: {address}\nSubject: {subject}{added}\n\n{text}",
+                always_ask=True, spoken=f"Send this to {address}? Subject: {subject}. {text[:200]}",
+            ),
+        )
+
+    def plan_whatsapp(person, text="", files=()):
+        attached = [policy.check(f) for f in files]
+        missing = [str(f) for f in attached if not f.is_file()]
+        if missing:
+            raise ToolError(f"These files do not exist: {', '.join(missing)}")
+        if not text and not attached:
+            raise ToolError("Give a text, files or both.")
+        try:
+            title = brain.open_whatsapp(person)
+        except ControlError as error:
+            raise ToolError(str(error)) from error
+
+        def run():
+            brain.desktop.send_chat(title, text, attached)
+            return f"Sent to {title}."
+        listed = "".join(f"\nFile: {f}" for f in attached)
+        what = " and ".join(
+            ([f'"{text[:200]}"'] if text else []) + [f.name for f in attached]
+        )
+        return Plan(_guard(run), Approval(
+            "Send this on WhatsApp?", f"To: {title}{listed}" + (f"\n\n{text}" if text else ""),
+            always_ask=True, spoken=f"Send {what} to {title}?",
+        ))
+
+    # Inside programs, and the laptop itself
+
+    def plan_use(name):
+        try:
+            window = brain.desktop.find(name)
+        except ControlError as error:
+            if "off-limits" in str(error):
+                raise ToolError(str(error)) from error
+            window = None
+        program = window[2] if window else name.lower()
+
+        def run():
+            found = window
+            if found is None:
+                brain.toolbox.plan("start_app", {"name": name}).run()
+                found = brain.wait_for_window(name)
+            return brain.desktop.use(found)
+        return Plan(_guard(run), Approval(
+            "Let Benchmate work in this program?", window[1] if window else name,
+            f"work:{program}", named=f"{name} {window[1] if window else ''}",
+            spoken=f"Can I work in {name}?",
+        ))
+
+    def app_item(number):
+        try:
+            return brain.desktop.label(number)
+        except ControlError as error:
+            raise ToolError(str(error)) from error
+
+    def plan_app_click(number):
+        item = app_item(number)
+        return Plan(
+            _guard(lambda: brain.desktop.click(number)),
+            press_approval(item["label"], "the program"),
+        )
+
+    def plan_app_type(number, text, press_enter=False):
+        item = app_item(number)
+        if item["kind"] == "password":
+            raise ToolError("Passwords are for the user to type. Ask them to do it themselves.")
+        if item["kind"] != "field":
+            raise ToolError(f"Item {number} is a {item['kind']}, not a text field.")
+        return Plan(
+            _guard(lambda: brain.desktop.type(number, text, press_enter)),
+            type_approval(item["label"], text, press_enter, "the program"),
+        )
+
+    def plan_app_keys(keys):
+        risky = re.search(r"enter|return|del|f4|space", keys, re.I)
+        return Plan(
+            _guard(lambda: brain.desktop.press(keys)),
+            Approval("Press these keys in the program?", keys, always_ask=True,
+                     spoken=f"Press {keys}?") if risky else None,
+        )
+
+    def plan_open_in(path, app):
+        file = policy.check(path)
+        if not file.is_file():
+            raise ToolError(f"{file} is not a file.")
+        program = brain.toolbox.program(app)
+        if not program:
+            raise ToolError(f"No installed program matches {app}.")
+        exe = re.split(r"[\\/]", program["Target"])[-1].lower()
+
+        def run():
+            running = [w for w in system.windows_open() if w[2].lower() == exe]
+            if not running:
+                windows.start_with_file(program["Target"], file)
+                return f"Opening {file.name} in {program['Name']}."
+            keys = IMPORT_KEYS.get(exe.removesuffix(".exe"), "ctrl+o")
+            try:
+                return brain.desktop.open_file(running[0], file, keys)
+            except ControlError:  # no such dialog: most programs take the file this way too
+                windows.start_with_file(program["Target"], file)
+                return f"Opening {file.name} in {program['Name']}."
+        return Plan(_guard(run), Approval(
+            "Open this file in this program?", f"{file}\n{program['Name']}",
+            f"work:{exe}", named=program["Name"],
+            spoken=f"Open {file.name} in {program['Name']}?",
+        ))
+
+    def do_fusion(action, design="", format="step"):
+        if action == "list_open":
+            return "\n".join(brain.fusion.open_designs(brain.stopped)) or "Nothing is open."
+        design = re.sub(r"\b(design|model|file|the)\b", "", design, flags=re.I).strip()
+        if action == "picture":
+            return f"Saved {brain.fusion.picture(design, brain.stopped)}"
+        return f"Saved {brain.fusion.export(design, format, brain.stopped)}"
+
+    def plan_control(action, value=0, name=""):
+        actions = {
+            "volume": lambda: system.set_volume(value),
+            "brightness": lambda: system.set_brightness(value),
+            "mute": lambda: system.mute(True), "unmute": lambda: system.mute(False),
+            "play_pause": lambda: system.media("play"), "next": lambda: system.media("next"),
+            "previous": lambda: system.media("previous"), "lock": system.lock,
+            "sleep": lambda: system.power("sleep"), "shut_down": lambda: system.power("shut down"),
+            "restart": lambda: system.power("restart"),
+            "dark_mode": lambda: system.dark_mode(True),
+            "light_mode": lambda: system.dark_mode(False),
+            "screenshot": lambda: system.screenshot(
+                brain.config.output_dir / "Screenshots", name),
+            "read_clipboard": system.clipboard,
+        }
+        if action in ("shut_down", "restart"):
+            word = action.replace("_", " ")
+            return Plan(_guard(actions[action]), Approval(
+                f"{word.capitalize()} the laptop?", "Unsaved work in open programs may be lost.",
+                always_ask=True, spoken=f"{word.capitalize()} the laptop? Save your work first.",
+            ))
+        return Plan(_guard(actions[action]))
+
+    def arrange(action, name=""):
+        if action == "list":
+            return "\n".join(f"{t} ({p})" for _, t, p in system.windows_open()) or "None."
+        return system.arrange(name, action)
+
+    def plan_command(command):
+        from pathlib import Path
+        return Plan(
+            _guard(lambda: windows.run_command(command, Path.home())),
+            Approval(
+                "Run this command?", command, always_ask=True, careful=True,
+                spoken="I need to run a command. Please check it on screen.",
+            ),
+        )
+
+    def todo(action, text=""):
+        if action == "add":
+            return brain.companion.add_todo(text)
+        if action == "finish":
+            return brain.companion.finish_todo(text) or "That is not on the list."
+        return brain.companion.describe_todos()
+
+    def remind(when, text):
+        found = parse_when(when if re.match(r"\s*(in|at|on|tomorrow|tonight|today)\b", when, re.I)
+                           else f"at {when}")
+        if not found:
+            raise ToolError("Say when like 'in 20 minutes', 'at 17:30' or 'tomorrow at 9'.")
+        return brain.companion.remind(found[0], text)
 
     def check_websites():
         if not brain.config.websites:
@@ -243,7 +451,99 @@ def build(brain: Brain) -> list[Tool]:
             ["number"], read_email, "mail",
         ),
         Tool(
-            "draft_email", "Save an email draft for the user to check and send.",
+            "send_email",
+            "Send an email. The user checks it first. `to` may be a name they have email from. "
+            "`attach` is the full path of a file to send with it.",
+            {"to": TEXT, "subject": TEXT, "text": TEXT, "attach": TEXT},
+            ["to", "subject", "text"], plan_send, "mail",
+        ),
+        Tool(
+            "send_whatsapp",
+            "Send a WhatsApp message to a contact, with files if needed. The user checks it first.",
+            {"person": TEXT, "text": TEXT, "files": {
+                "type": "array", "items": TEXT, "description": "Full paths."}},
+            ["person"], plan_whatsapp, "mail",
+        ),
+        simple(
+            "fusion",
+            "Autodesk Fusion 360: export a design to a file, or take a clean picture of it. Finds "
+            "the design by name, open or not. Returns the path of the new file.",
+            {"action": {"type": "string", "enum": ["export", "picture", "list_open"]},
+             "design": {"type": "string", "description": "Leave out for the one in front."},
+             "format": {"type": "string", "enum": list(FORMATS)}}, ["action"], do_fusion,
+            "desktop", True,
+        ),
+        Tool(
+            "use_app",
+            "Work inside a program or the user's own browser (chrome, edge): brings it up, "
+            "starting it if needed, and lists what can be clicked and typed into, with numbers.",
+            {"name": TEXT}, ["name"], plan_use, "desktop",
+        ),
+        simple(
+            "app_look", "See the program chosen with use_app again.", {}, [],
+            lambda: brain.desktop.read(), "desktop",
+        ),
+        Tool(
+            "app_click", "Click a numbered item in the program.", {"number": NUMBER}, ["number"],
+            plan_app_click, "desktop",
+        ),
+        Tool(
+            "app_type", "Fill in a numbered field in the program.",
+            {"number": NUMBER, "text": TEXT, "press_enter": {"type": "boolean"}},
+            ["number", "text"], plan_app_type, "desktop",
+        ),
+        Tool(
+            "app_keys", "Press a shortcut in the program, like ctrl+s.", {"keys": TEXT}, ["keys"],
+            plan_app_keys, "desktop",
+        ),
+        simple(
+            "app_scroll", "Scroll the program.",
+            {"direction": {"type": "string", "enum": ["down", "up"]}}, ["direction"],
+            lambda direction: brain.desktop.scroll(direction == "down"), "desktop",
+        ),
+        Tool(
+            "open_file_in_app",
+            "Load a file into a program: an STL into Bambu Studio, a sketch into Arduino IDE.",
+            {"path": path, "app": TEXT}, ["path", "app"], plan_open_in, "desktop", True,
+        ),
+        Tool(
+            "control_laptop",
+            "Change the laptop itself. Volume and brightness take a value 0-100. Screenshot takes "
+            "the name of a program to picture only its window, and returns the file's path.",
+            {"action": {"type": "string", "enum": [
+                "volume", "brightness", "mute", "unmute", "play_pause", "next", "previous",
+                "lock", "sleep", "shut_down", "restart", "dark_mode", "light_mode", "screenshot",
+                "read_clipboard",
+            ]}, "value": NUMBER, "name": TEXT}, ["action"], plan_control, "desktop", True,
+        ),
+        simple(
+            "windows", "List open windows, or arrange one.",
+            {"action": {"type": "string", "enum": [
+                "list", "switch", "close", "minimise", "maximise", "left", "right",
+            ]}, "name": TEXT}, ["action"], arrange, "desktop", True,
+        ),
+        Tool(
+            "run_command",
+            "Run one PowerShell command, only when no other tool can do it. The user reads and "
+            "approves it.",
+            {"command": TEXT}, ["command"], plan_command, "desktop",
+        ),
+        simple(
+            "todo", "The user's to-do list. For add, include any due date in the text.",
+            {"action": {"type": "string", "enum": ["add", "finish", "list"]}, "text": TEXT},
+            ["action"], todo, "brain",
+        ),
+        simple(
+            "remind", "Remind the user once.",
+            {"when": {"type": "string", "description": "Like 'in 20 minutes', 'tomorrow at 9'."},
+             "text": TEXT}, ["when", "text"], remind, "brain",
+        ),
+        simple(
+            "note", "Save a note for the user.", {"text": TEXT}, ["text"],
+            lambda text: brain.companion.add_note(text), "brain",
+        ),
+        Tool(
+            "draft_email", "Save an email draft without sending it.",
             {"to": TEXT, "subject": TEXT, "text": TEXT}, ["to", "subject", "text"], plan_draft,
             "mail",
         ),
@@ -285,7 +585,8 @@ def build(brain: Brain) -> list[Tool]:
         Tool(
             "remember", "Keep a lasting fact about the user or their work.", {"text": TEXT},
             ["text"], lambda text: Plan(
-                lambda: brain.memory.remember(text), Approval("Remember this?", text)
+                lambda: brain.memory.remember(text),
+                Approval("Remember this?", text, typed=text)
             ), "brain",
         ),
         simple(

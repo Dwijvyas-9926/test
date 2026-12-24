@@ -16,7 +16,70 @@ jobs:
         env:
           BENCHMATE_TEST_BROWSER: edge
 
-  # Real search engines and a real model. The internet has bad days, so this never blocks.
+  # The real window, and real programs worked by the same code that works yours.
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python evals/window.py
+        timeout-minutes: 8
+      - run: python evals/desktop.py
+        if: always()
+        timeout-minutes: 8
+
+  # A whole spoken conversation with the real voice files.
+  voice:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Roaming\Benchmate\models
+          key: voice-${{ hashFiles('benchmate/models.json') }}
+      - run: python -m benchmate.models
+      - run: python evals/talk.py
+
+  # Somebody else's program can change or fail to install, so this never blocks.
+  bambu:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Install Bambu Studio, and software 3D because test machines have no graphics card
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R bambulab/BambuStudio -p "*win*.exe" -D bambu
+          Get-ChildItem bambu
+          $setup = Get-ChildItem bambu\*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          gh release download -R pal1000/mesa-dist-win -p "*release-msvc.7z" -D mesa
+          7z x (Get-ChildItem mesa\*.7z).FullName -omesa -y | Out-Null
+          $place = "C:\Program Files\Bambu Studio"
+          Copy-Item mesa\x64\opengl32.dll, mesa\x64\libgallium_wgl.dll $place
+          Get-ChildItem $place\*.exe
+      - shell: pwsh
+        run: |
+          "solid t`nfacet normal 0 0 1`nouter loop`nvertex 0 0 0`nvertex 20 0 0`nvertex 0 20 0`nendloop`nendfacet`nfacet normal 0 -1 0`nouter loop`nvertex 0 0 0`nvertex 0 0 20`nvertex 20 0 0`nendloop`nendfacet`nfacet normal -1 0 0`nouter loop`nvertex 0 0 0`nvertex 0 20 0`nvertex 0 0 20`nendloop`nendfacet`nfacet normal 1 1 1`nouter loop`nvertex 20 0 0`nvertex 0 0 20`nvertex 0 20 0`nendloop`nendfacet`nendsolid t" | Out-File -Encoding ascii test.stl
+          python evals/desktop.py --program "C:\Program Files\Bambu Studio\bambu-studio.exe" --keys ctrl+i --file "$PWD\test.stl"
+
+  # Real search engines and a real model. The internet has bad days, so these never block.
   web:
     runs-on: windows-latest
     continue-on-error: true
@@ -32,13 +95,13 @@ jobs:
   model:
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .[dev] pillow
+      - run: pip install -e .[dev]
       - name: Install Ollama
         timeout-minutes: 8
         shell: pwsh
@@ -51,22 +114,19 @@ jobs:
           Start-Sleep 30
           & $exe --version
       - run: python -m benchmate.local_ai --yes
-      - name: Run setup.bat like a user, and see the app start
+      - name: Run setup.bat like a user, twice, and see the app start
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: |
-          cmd /c "setup.bat < NUL"
-          Start-Sleep 20
-          Get-CimInstance Win32_Process -Filter "name='pythonw.exe'" | Select-Object CommandLine | Format-List
-          if (-not (Get-Process pythonw -ErrorAction SilentlyContinue)) { throw "not running" }
+          foreach ($i in 1..2) {
+            cmd /c "setup.bat < NUL"
+            Start-Sleep 20
+            $running = @(Get-CimInstance Win32_Process -Filter "name='pythonw.exe'")
+            $running | Select-Object CommandLine | Format-List
+            if (-not $running) { throw "not running" }
+          }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Benchmate.lnk")) { throw "no shortcut" }
           Get-Content "$env:APPDATA\Benchmate\config.json"
           Stop-Process -Name pythonw
         continue-on-error: true
-      - run: python evals/window.py
-        continue-on-error: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: window
-          path: "*.png"
       - run: python evals/pick_tool.py --url http://localhost:11434/v1 --model benchmate

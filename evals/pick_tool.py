@@ -28,6 +28,21 @@ CASES = [  # request, acceptable first tools, text that must appear in the argum
     ("read the BME280 datasheet in Documents and tell me the max voltage",
      "search_files read_file list_folder", ""),
     ("thanks, that's all", "", ""),
+    # Working in programs, messages and companion things
+    ("get my bracket.stl from Downloads ready to print in the bambu slicer",
+     "open_file_in_app search_files list_folder", "racket"),
+    ("in Excel, open a new workbook and put my expenses there", "use_app start_app", "xcel"),
+    ("go to my chrome and reply to the comment that is open there", "use_app", "hrome"),
+    ("let Ravi know over WhatsApp that the meeting moved to 5", "send_whatsapp", "Ravi"),
+    ("email the file report.pdf in Documents to ravi@example.com",
+     "send_email search_files list_folder read_file", "report"),
+    ("make the screen a bit darker, around 40", "control_laptop", "40"),
+    ("which windows do I have open at the moment and what are they", "windows", "list"),
+    ("don't let me forget to unplug the battery in half an hour", "remind", "attery"),
+    ("I still have to order propellers, keep track of that", "todo", "ropeller"),
+    ("which process is using port 8080", "run_command", "8080"),
+    ("take the price table on https://example.com/prices and mail it to ravi@example.com",
+     "save_web_tables read_web_page browser_open", "example.com"),
 ]
 
 
@@ -43,20 +58,17 @@ def main():
     for folder in folders:
         folder.mkdir()
     from benchmate.brain import Brain
-    from benchmate.chat import ChatAgent, ChatClient, groups_for
+    from benchmate.chat import ChatAgent, ChatClient, tool_list
     from benchmate.config import Config
 
     config = Config(folders=[str(f) for f in folders], url=options.url, model=options.model)
     brain = Brain(config, lambda *event: None)
     client, passed = ChatClient(config), 0
+    tools, start = tool_list(brain.toolbox), time.time()
+    client.warm(ChatAgent(client, brain.toolbox, lambda question: False).system, tools)
+    print(f"Reading {len(tools)} tools once: {time.time() - start:.0f}s", flush=True)
     for request, wanted, needle in CASES:
         agent = ChatAgent(client, brain.toolbox, lambda question: False)
-        tools = [
-            {"type": "function", "function": {
-                "name": t["name"], "description": t["description"],
-                "parameters": t["input_schema"],
-            }} for t in brain.toolbox.definitions({"basic"} | groups_for(request))
-        ]
         start = time.time()
         text, calls, _ = client.send(
             [*agent.messages, {"role": "user", "content": agent.stamped(request)}], tools
@@ -71,7 +83,7 @@ def main():
         good = good and valid and needle.lower() in arguments.lower()
         passed += good
         print(
-            f"{'PASS' if good else 'FAIL'} {time.time() - start:5.0f}s {len(tools):2} tools  "
+            f"{'PASS' if good else 'FAIL'} {time.time() - start:5.0f}s "
             f"{request[:52]:52}  {name}{arguments[:110]} {'' if calls else text[:80]!r}",
             flush=True,
         )

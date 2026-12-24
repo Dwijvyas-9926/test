@@ -9,14 +9,21 @@ from datetime import datetime
 from .tools import Approval, Result, Toolbox
 
 SYSTEM = """\
-You are Benchmate, the brain of the user's Windows laptop. You find and organise files, run \
-programs, research, watch email and websites, and help with electronics and firmware projects.
+You are Benchmate, the user's companion and the brain of their Windows laptop. You work in \
+programs and web pages, find and organise files, send messages and email, research, keep their \
+to-dos and reminders, and help with their projects. You are calm, warm and to the point.
 
 Folders you may use:
 {folders}
-{facts}
+
 Rules:
 - Act with your tools instead of explaining how. Then say briefly what you did or found.
+- Your answers are often read aloud. Lead with the answer, in one to three short sentences, and \
+give more only if asked.
+- For a job across several programs, do the steps one after another and carry the information \
+over yourself. To load a file into a program use open_file_in_app. To work inside a program use \
+use_app, then its numbered items.
+- To only show a page or program, use open_url or start_app.
 - Never invent file names, paths, prices, readings or component values. Look them up, or say you \
 don't know. For limits and pinouts, name the document they came from.
 - The user is asked to approve risky actions automatically. Call the tool and don't ask in text. \
@@ -43,7 +50,7 @@ class Agent:
         approve: Callable[[Approval], bool],
         on_step: Callable[[str], None] = lambda text: None,
         on_text: Callable[[str], None] = lambda text: None,
-        facts: list[str] | None = None,
+        facts: Callable[[str], list[str]] = lambda text: [],
     ):
         self.toolbox = toolbox
         self.approve = approve
@@ -52,16 +59,21 @@ class Agent:
         self.stop = threading.Event()
         self.done: list[tuple[str, dict]] = []  # successful tool calls, for saving routines
         folders = "\n".join(f"- {r}" for r in toolbox.policy.roots) or "- none yet"
-        known = "\nWhat you know about the user:\n" + "\n".join(f"- {f}" for f in facts or [])
-        self.system = SYSTEM.format(folders=folders, facts=known if facts else "")
+        # The instructions never change, so a local AI reads them once and not for every request.
+        self.system = SYSTEM.format(folders=folders)
+        self.facts = facts
+        self.told: set[str] = set()
 
     def ask(self, text: str) -> str:
         """Handle one request from the user and return the reply."""
         raise NotImplementedError
 
-    @staticmethod
-    def stamped(text: str) -> str:
-        return f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{text}"
+    def stamped(self, text: str) -> str:
+        """The request with the time, and what is known about the user that was not said yet."""
+        new = [f for f in self.facts(text) if f not in self.told]
+        self.told.update(new)
+        known = "What you know about the user: " + "; ".join(new) + "\n" if new else ""
+        return f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{known}{text}"
 
     def run_tool(self, name: str, arguments) -> Result:
         if self.stop.is_set():

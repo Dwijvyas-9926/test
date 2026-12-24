@@ -19,23 +19,37 @@ from .agent import Agent, AgentError
 from .config import Config
 
 GROUP_WORDS = {
+    "desktop": r"apps?|program|window|click|type|press|button|chrome|edge|firefox|excel|word"
+               r"|powerpoint|notepad|studio|import|load|volume|brightness|mute|play|pause|lock"
+               r"|sleep|shut|restart|screen|clipboard|copy|paste|command|terminal|open|settings"
+               r"|minimi|maximi|close|switch|spotify",
     "web": r"search|web|online|research|price|cost|latest|news|page|https?:|download|internet|buy"
            r"|compare|datasheet|find out|look up|who|when did|what is|table|best",
     "browser": r"browser|click|log ?in|sign ?in|fill",
-    "mail": r"e-?mails?|mail|inbox|reply|draft|unread|gmail",
+    "mail": r"e-?mails?|mail|inbox|reply|draft|unread|gmail|whats ?app|messag|text|tell|send",
     "project": r"project|work(s|ed|ing)|chang|broke|firmware|sketch|serial|sensor|board|esp32"
                r"|arduino|com\d|record|readings?|last good|restore|site|portfolio",
     "brain": r"every|daily|schedul|remind|routine|morning|automat|remember|forget|recall|know"
-             r"|last (time|week|month)|earlier|before|yesterday",
+             r"|last (time|week|month)|earlier|before|yesterday|to-?dos?|list|note|task|tomorrow",
 }
+
+
+class Unavailable(AgentError):
+    """Offline, overloaded or over the free limit: another AI could still answer."""
 
 
 class ChatClient:
     """Streams one reply at a time from a /chat/completions endpoint."""
 
-    def __init__(self, config: Config, key: str = ""):
+    def __init__(
+        self, config: Config, key: str = "", backup: ChatClient | None = None,
+        on_switch: Callable[[str], None] = lambda text: None,
+    ):
         self.config = config
         self.key = key
+        self.backup = backup  # takes over when this one is offline or out of its free limit
+        self.on_switch = on_switch
+        self.warm_for: tuple | None = None  # what the local AI has already read
         # A laptop runs one reply at a time. Tasks beyond that wait their turn.
         self.gate = threading.Semaphore(1 if config.is_local else 3)
 
@@ -45,21 +59,64 @@ class ChatClient:
         stop: threading.Event | None = None, limit: int = 0,
     ) -> tuple[str, list[dict], str]:
         """Returns the text, the tool calls and the finish reason."""
+        small = self.config.is_local or self.config.provider == "groq"
         body = {
             "model": self.config.model_name, "messages": messages, "stream": True,
-            "temperature": 0.2, "max_tokens": limit or (2048 if self.config.is_local else 8192),
+            "temperature": 0.2, "max_tokens": limit or (2048 if small else 8192),
         }
         if tools:
             body["tools"] = tools
         if self.config.is_local:
             body["reasoning_effort"] = "none"  # thinking aloud takes minutes on a laptop
+        elif "gpt-oss" in self.config.model_name:
+            body["reasoning_effort"] = "low"
         while not self.gate.acquire(timeout=0.2):
             if stop and stop.is_set():
                 return "", [], "stopped"
         try:
-            return self._collect(self._open(body, stop), on_text, stop)
+            if self.config.is_local and not tools:
+                self.warm_for = None  # this pushes the instructions out of its memory
+            response = self._open(body, stop)
+            return self._collect(response, on_text, stop)
+        except Unavailable as error:
+            if self.backup is None or (stop and stop.is_set()):
+                raise
+            self.on_switch(f"{error} Using {self.backup.config.model_name} instead.")
         finally:
             self.gate.release()
+        return self.backup.send(messages, tools, on_text, stop, limit)
+
+    def warm(self, system: str, tools: list[dict]) -> None:
+        """Let the local AI read its instructions ahead of time. That takes most of a minute on a
+        laptop, and afterwards each request only costs its own few words."""
+        if self.warm_for == (system, len(tools)):
+            self._keep_loaded()
+            return
+        if not self.gate.acquire(blocking=False):
+            return  # busy with a request, which warms it up as well
+        try:
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": "hi"}]
+            body = {
+                "model": self.config.model_name, "messages": messages, "tools": tools,
+                "stream": True, "max_tokens": 1, "reasoning_effort": "none", "temperature": 0.2,
+            }
+            self._collect(self._open(body, None), lambda text: None, None)
+            self.warm_for = (system, len(tools))
+        finally:
+            self.gate.release()
+        self._keep_loaded()
+
+    def _keep_loaded(self) -> None:
+        """Ollama forgets a model after five quiet minutes. Ask it to stay for half an hour."""
+        root = self.config.base_url.removesuffix("/v1")
+        body = json.dumps({"model": self.config.model_name, "keep_alive": "30m"}).encode()
+        request = urllib.request.Request(
+            f"{root}/api/generate", body, {"Content-Type": "application/json"}
+        )
+        try:
+            urllib.request.urlopen(request, timeout=60).close()
+        except OSError:
+            pass  # another local server than Ollama
 
     def ask(self, prompt: str, stop: threading.Event | None = None) -> str:
         # Small models sometimes ramble on for minutes, so cut them off.
@@ -79,20 +136,22 @@ class ChatClient:
         request = urllib.request.Request(
             f"{self.config.base_url}/chat/completions", json.dumps(body).encode(), headers
         )
+        patience = 4 if self.backup else 60
         for attempt in range(4):
             try:
-                return urllib.request.urlopen(request, timeout=600)
+                return urllib.request.urlopen(request, timeout=600 if self.config.is_local else 60)
             except urllib.error.HTTPError as error:
                 detail = _error_text(error)
                 if error.code in (429, 500, 502, 503) and attempt < 3:
                     wait = _wait_time(error, attempt)
-                    if wait <= 60:
+                    if wait <= patience:
                         if (stop or threading.Event()).wait(wait):
                             raise AgentError("Stopped.") from error
                         continue
-                raise AgentError(self._explain(error.code, detail)) from error
+                kind = Unavailable if error.code in (413, 429, 500, 502, 503) else AgentError
+                raise kind(self._explain(error.code, detail)) from error
             except (OSError, http.client.HTTPException) as error:
-                raise AgentError(self._unreachable()) from error
+                raise Unavailable(self._unreachable()) from error
         raise AssertionError("unreachable")
 
     def _explain(self, code: int, detail: str) -> str:
@@ -142,12 +201,13 @@ class ChatClient:
 
 
 class ChatAgent(Agent):
-    max_steps = 15
+    max_steps = 25
 
     def __init__(self, client: ChatClient, toolbox, approve, **options):
         super().__init__(toolbox, approve, **options)
         self.client = client
-        self.max_history = 28_000 if client.config.is_local else 200_000
+        # Groq's free plan refuses requests above 8,000 tokens.
+        self.max_history = {"local": 28_000, "groq": 12_000}.get(client.config.provider, 200_000)
         self.messages: list[dict] = [{"role": "system", "content": self.system}]
         self.groups = {"basic"}
 
@@ -164,12 +224,10 @@ class ChatAgent(Agent):
             raise
 
     def _loop(self) -> str:
-        groups = None if not self.client.config.is_local else self.groups
-        tools = [
-            {"type": "function", "function": {
-                "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
-            }} for t in self.toolbox.definitions(groups)
-        ]
+        # The local AI always gets the same full list, because it remembers what it has read and a
+        # changed list would cost half a minute. Groq reads instantly but limits the size.
+        tools = tool_list(self.toolbox, self.groups if self.client.config.provider == "groq"
+                          else None)
         repeated: dict[str, int] = {}
         for step in range(self.max_steps):
             self._trim()
@@ -241,11 +299,19 @@ class ChatAgent(Agent):
             del self.messages[1:later[0]]
 
 
+def tool_list(toolbox, groups: set[str] | None = None) -> list[dict]:
+    return [
+        {"type": "function", "function": {
+            "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
+        }} for t in toolbox.definitions(groups)
+    ]
+
+
 def groups_for(text: str) -> set[str]:
     found = {
         group for group, words in GROUP_WORDS.items() if re.search(rf"\b({words})", text, re.I)
     }
-    return found or {"web"}
+    return found or {"web", "desktop"}
 
 
 def _merge(calls: dict, part: dict) -> None:

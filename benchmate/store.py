@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS jobs(
 CREATE TABLE IF NOT EXISTS snapshots(
     id INTEGER PRIMARY KEY, project TEXT, time REAL, kind TEXT, note TEXT,
     files TEXT, versions TEXT, serial TEXT);
+CREATE TABLE IF NOT EXISTS todos(
+    id INTEGER PRIMARY KEY, text TEXT, due REAL, done REAL, time REAL);
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT, time REAL);
+CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, at REAL, text TEXT);
+CREATE TABLE IF NOT EXISTS activity(
+    id INTEGER PRIMARY KEY, program TEXT, title TEXT, since REAL, until REAL);
 CREATE INDEX IF NOT EXISTS by_project ON snapshots(project, id);
 """
 

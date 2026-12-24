@@ -1,0 +1,154 @@
+"""A whole spoken conversation with the real voice models: wake word, hearing, acting, answering.
+
+A synthetic person speaks into a pretend microphone in real time. Needs the voice files
+(python -m benchmate.models). No sound device is used. Not part of pytest.
+"""
+
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from benchmate import models
+
+home = Path(tempfile.mkdtemp()).resolve()
+voice_files = models.folder()
+os.environ["BENCHMATE_HOME"] = str(home / "data")
+(home / "Documents").mkdir()
+(home / "Documents" / "bracket.stl").write_text("solid")
+
+from benchmate import brain as brain_module  # noqa: E402
+from benchmate.app import App  # noqa: E402
+from benchmate.config import Config  # noqa: E402
+from benchmate.tools import Approval, Plan  # noqa: E402
+from benchmate.voice import BLOCK, RATE, Microphone, Speaker, Voice  # noqa: E402
+
+brain_module.vault.get = lambda name: ""
+
+
+class Room(Microphone):
+    """Quiet noise, and whatever the synthetic person says, at the speed of real time."""
+
+    def __init__(self):
+        super().__init__()
+        self.pending, self.running, self.said_at = [], False, 0.0
+        self.noise = np.random.default_rng(1)
+
+    def start(self):
+        self.running = True
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self):
+        self.running = False
+
+    def _run(self):
+        due = time.monotonic()
+        while self.running:
+            block = self.noise.normal(0, 0.002, BLOCK).astype(np.float32)
+            if self.pending:
+                block += self.pending.pop(0)
+                if not self.pending:
+                    self.said_at = time.monotonic()
+            self.blocks.put(block)
+            due += BLOCK / RATE
+            time.sleep(max(0, due - time.monotonic()))
+
+    def hear(self, sound, rate):
+        n = int(len(sound) * RATE / rate)
+        sound = np.interp(np.arange(n) * rate / RATE, np.arange(len(sound)), sound)
+        sound = np.pad(sound, (0, -len(sound) % BLOCK)).astype(np.float32)
+        self.pending += list(sound.reshape(-1, BLOCK))
+
+
+class Ear:
+    """Takes as long as speaking would, and notes when each sentence began."""
+
+    def __init__(self):
+        self.began = []
+
+    def play(self, sound, rate, stopped, level):
+        self.began.append(time.monotonic())
+        end = time.monotonic() + len(sound) / rate
+        while time.monotonic() < end and not stopped():
+            level(0.2)
+            time.sleep(0.02)
+
+
+room, ear, events = Room(), Ear(), []
+config = Config(folders=[str(home / "Documents")], url="http://127.0.0.1:9/v1", name="Sam")
+app = App(config, lambda e: events.append(e) if e["kind"] != "level" else None,
+          make_voice=lambda *a, **k: Voice(*a, **k, microphone=room, loudspeaker=ear))
+models.ready = lambda: False  # start the voice here, not in the background
+app.brain.toolbox.tools["send_whatsapp"].plan = lambda **given: Plan(
+    lambda: f"Sent to {given['person']}.",
+    Approval("Send this on WhatsApp?", str(given), always_ask=True, spoken="Send it?"))
+models.folder = lambda: voice_files
+began = time.time()
+app.start()
+app._start_voice()
+if not app.voice:
+    sys.exit(f"The voice did not start: {app.voice_note}")
+print(f"voice ready in {time.time() - began:.1f}s")
+person = Speaker(voice_files / "voice", "Nora", 1.0)
+failed = 0
+
+
+def until(done, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if done():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def talk(words, expect, seconds=25, kind="reply"):
+    """Say something and check what comes back. Prints how long the silence before it was."""
+    global failed
+    # Polite: wait until it has finished talking.
+    until(lambda: app.voice.state in ("listening", "asleep") and not app.voice.busy_speaking, 20)
+    time.sleep(0.6)
+    mark, spoken = len(events), len(ear.began)
+    if app.voice.state == "asleep" and "Jarvis" not in words:
+        print("      (it had stopped listening)")
+        words = "Hey Jarvis, " + words
+    room.hear(*person.sound(words))
+    until(lambda: not room.pending, 30)
+    fine = until(lambda: any(
+        e["kind"] == kind and expect.lower() in str(e).lower() for e in events[mark:]), seconds)
+    until(lambda: len(ear.began) > spoken, 6)
+    wait = f"{ear.began[spoken] - room.said_at:.1f}s" if len(ear.began) > spoken else "no answer"
+    heard = [e["text"] for e in events[mark:] if e["kind"] == "partial" and e["text"]]
+    failed += not fine
+    print(f"{'PASS' if fine else 'FAIL'} {wait:>9}  said {words!r}, heard {heard[-1:]}")
+    if not fine:
+        print("     ", [e for e in events[mark:] if e["kind"] not in ("partial",)][-6:])
+
+
+def quiet():
+    until(lambda: app.voice.state == "asleep" and not app.voice.busy_speaking, 30)
+
+
+talk("Hey Jarvis, what is fifteen percent of eight hundred?", "120")
+talk("Add order propellers to my list.", "propellers")
+talk("Remind me in twenty minutes to check the print.", "check the print")
+talk("Message Ravi on WhatsApp saying I will be ten minutes late.", "send", kind="approval")
+talk("Yes, send it.", "Sent to Ravi")
+talk("Thank you.", "asleep", kind="voice")
+quiet()
+mark = len(events)
+room.hear(*person.sound("So I told them the lecture was moved to Friday, open the window please."))
+until(lambda: not room.pending, 20)
+time.sleep(3)
+ignored = not any(e["kind"] in ("wake", "busy") for e in events[mark:])
+failed += not ignored
+print("PASS" if ignored else "FAIL", "          ignored talk that was not for it")
+talk("Hey Jarvis.", "listening", kind="voice")
+talk("What is on my list?", "propellers")
+quiet()
+app.close()
+sys.exit(1 if failed else 0)

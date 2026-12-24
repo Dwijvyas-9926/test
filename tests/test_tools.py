@@ -78,12 +78,18 @@ def test_only_web_addresses_open(toolbox, url):
 
 
 def test_start_app_matching(toolbox, monkeypatch):
-    apps = [{"Name": n, "AppID": n} for n in ("Arduino IDE", "Word", "WordPad")]
+    names = ("Arduino IDE", "Word", "WordPad", "Bambu Studio", "Uninstall Bambu Studio",
+             "MATLAB R2025a", "MATLAB R2025b")
+    apps = [{"Name": n, "AppID": n} for n in names]
     monkeypatch.setattr(windows, "list_apps", lambda: apps)
     assert "Arduino IDE" in toolbox.plan("start_app", {"name": "arduino"}).approval.detail
     assert toolbox.plan("start_app", {"name": "word"}).approval.detail == "Word\nWord"
+    for heard in ("bamboo studio", "Bambu studio", "bamboostudio"):  # as speech comes back
+        assert toolbox.plan("start_app", {"name": heard}).approval.named == "Bambu Studio"
     with pytest.raises(ToolError, match="Several"):
-        toolbox.plan("start_app", {"name": "wor"})
+        toolbox.plan("start_app", {"name": "matlab"})
+    with pytest.raises(ToolError, match="No Start menu"):
+        toolbox.plan("start_app", {"name": "photoshop"})
 
 
 def test_bad_model_input_is_rejected(toolbox):

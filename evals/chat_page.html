@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>WhatsApp</title><style>
+body{margin:0;font:16px sans-serif;display:grid;grid-template-columns:300px 1fr;height:100vh}
+aside{border-right:1px solid #ccc;padding:10px}main{display:grid;grid-template-rows:50px 1fr 60px}
+input{width:90%;padding:8px}li{list-style:none;padding:12px;cursor:pointer}ul{padding:0}
+header{padding:12px;background:#eee}[contenteditable]{border:1px solid #888;padding:10px;margin:8px}
+</style></head><body><aside><input id="find" type="text" aria-label="Search or start a new chat">
+<ul id="chats"></ul></aside><main id="main"></main><script>
+// Built like WhatsApp: search, a list of chats, a header with the name, and a message box.
+const people=["Ravi Kumar","Ravina","Mum","Project group"],find=document.getElementById("find");
+const make=(t,p={},...c)=>{const n=document.createElement(t);Object.assign(n,p);n.append(...c);return n};
+function list(){chats.replaceChildren(...people.filter(p=>p.toLowerCase().includes(find.value.toLowerCase()))
+ .map(p=>{const b=make("li",{textContent:p,onclick:()=>open_(p)});b.setAttribute("role","listitem");b.tabIndex=0;return b}))}
+function open_(p){const log=make("div",{id:"log"}),box=make("div",{contentEditable:"plaintext-only"});
+ box.setAttribute("role","textbox");box.setAttribute("aria-label","Type a message");
+ box.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(box.textContent){log.append(make("p",{textContent:"SENT "+box.textContent}));box.textContent=""}}};
+ box.onpaste=e=>{const f=[...e.clipboardData.files];if(f.length){e.preventDefault();
+  log.append(make("div",{id:"pre"},...f.map(x=>make("p",{textContent:"PREVIEW "+x.name})),
+  make("button",{textContent:"Send",onclick:()=>{document.getElementById("pre").remove();f.forEach(x=>log.append(make("p",{textContent:"SENTFILE "+x.name})))}})))}};
+ main.replaceChildren(make("header",{},make("span",{textContent:p})),log,box);box.focus()}
+find.oninput=list;list();</script></body></html>
