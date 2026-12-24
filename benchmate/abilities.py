@@ -6,7 +6,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from . import sites, system, windows
+from . import clips, sites, system, windows
 from .browser import BrowserError
 from .companion import parse_when
 from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
@@ -332,6 +332,15 @@ def build(brain: Brain) -> list[Tool]:
             spoken=f"Put it into {app}?",
         ))
 
+    def do_clipboard(action, text="", files=()):
+        if action == "write":
+            clips.write(text)
+            return "It is on the clipboard."
+        if action == "files":
+            system.copy_files([policy.check(f) for f in files])
+            return f"{len(files)} on the clipboard."
+        return brain.clips.describe(text) if action == "history" else brain.clipboard_text()
+
     def do_journal(action, text="", project=""):
         if action == "log":
             return brain.log(text, project)
@@ -394,7 +403,7 @@ def build(brain: Brain) -> list[Tool]:
             "light_mode": lambda: system.dark_mode(False),
             "screenshot": lambda: system.screenshot(
                 brain.config.output_dir / "Screenshots", name),
-            "read_clipboard": system.clipboard,
+            "read_clipboard": brain.clipboard_text,  # for older routines
         }
         if action in ("shut_down", "restart"):
             word = action.replace("_", " ")
@@ -574,8 +583,15 @@ def build(brain: Brain) -> list[Tool]:
             {"action": {"type": "string", "enum": [
                 "volume", "brightness", "mute", "unmute", "play_pause", "next", "previous",
                 "lock", "sleep", "shut_down", "restart", "dark_mode", "light_mode", "screenshot",
-                "read_clipboard",
             ]}, "value": NUMBER, "name": TEXT}, ["action"], plan_control, "desktop", True,
+        ),
+        simple(
+            "clipboard",
+            "Read the clipboard (also the text in a copied picture), write text to it, put files "
+            "on it, or list what was copied earlier.",
+            {"action": {"type": "string", "enum": ["read", "write", "files", "history"]},
+             "text": TEXT, "files": {"type": "array", "items": TEXT}}, ["action"], do_clipboard,
+            "desktop",
         ),
         simple(
             "windows", "List open windows, or arrange one.",

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import psutil
 
-from . import abilities, commands, local_ai, schedule, sites, system, vault, windows
+from . import abilities, clips, commands, local_ai, schedule, seeing, sites, system, vault, windows
 from .actionlog import ActionLog
 from .agent import Agent, AgentError
 from .browser import Browser
@@ -29,6 +29,7 @@ from .chats import Message
 from .companion import Companion, said
 from .config import Config, data_dir
 from .desktop import Desktop
+from .filing import Filing
 from .fusion import Fusion
 from .index import Index
 from .journal import Journal, SpeechNotes
@@ -44,6 +45,7 @@ from .system import ControlError
 from .teach import Teacher, describe
 from .tools import Approval, Toolbox, ToolError
 from .web import Web
+from .windows import IS_WINDOWS
 
 HELP = """\
 Ask for anything in your own words, by voice or typed. These also work instantly, without AI:
@@ -60,6 +62,8 @@ remind me in 20 minutes to X, timer 5 minutes\treminders
 add X to my list, my list, done with X\tto-dos
 note X, find notes about X\tnotes
 where was I, what did I do today\tpick up again
+copy your answer / what did I copy earlier / paste the second one\tthe clipboard, now and before
+move all PDFs from Downloads to Lab / move these to D drive / undo the move\tfiles
 focus 25\thold all notices while you work
 tell me when it's done\twatch a print, compile or download and speak up
 watch me / done, call it NAME\tshow a job once, then run it by its name
@@ -116,6 +120,9 @@ class Brain:
         self.lesson: list[tuple[str, dict]] = []
         self.speech_notes: SpeechNotes | None = None
         self.hear_everything = None  # set by the app while the voice is on
+        self.clips = clips.History()
+        self.filing = Filing(self)
+        self.last_reply = ""
         self.schedule = Schedule(self.store)
         self.policy = Policy(config)
         self.index = Index(home / "index.db", self.policy)
@@ -182,6 +189,7 @@ class Brain:
                     if learned:
                         self.step(f"I'll remember that {learned}")
                     reply = self._think(task, text)
+                self.last_reply = reply
                 self.memory.add_history(text, reply)
                 self.emit("reply", task.id, reply)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
@@ -439,6 +447,45 @@ class Brain:
         self.step(f"opening WhatsApp: {person}")
         return self.desktop.open_chat(self._whatsapp(), person)
 
+    def clipboard_text(self) -> str:
+        """What is copied right now, in words. The text in a picture is read from it."""
+        clip = clips.read()
+        if clip.kind != "picture":
+            return str(clip)
+        self.step("reading the picture")
+        text = "\n".join(line for line, _ in seeing.read(clips.picture()))
+        return text or f"{clip} I see no text in it."
+
+    def save_clipboard(self) -> str:
+        clip = clips.read()
+        if clip.kind == "empty":
+            return str(clip)
+        folder = self.config.output_dir / "Clipboard"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"Copied {datetime.now():%Y-%m-%d %H%M%S}"
+        if clip.kind == "picture":
+            path = path.with_suffix(".png")
+            clips.picture().convert("RGB").save(path)
+        else:
+            path = path.with_suffix(".txt")
+            path.write_text(str(clip), encoding="utf-8")
+        return f"Saved {path}"
+
+    def paste_earlier(self, number: int) -> str:
+        """Put something that was copied before into the program in front."""
+        clip = self.clips.get(number)
+        if clip.kind == "picture":
+            raise ToolError("Pictures from earlier are not kept. Copy it again.")
+        self.desktop.use_front()
+        self.desktop.write_here(str(clip))
+        return f"Pasted: {str(clip)[:80]}"
+
+    def copy_reply(self) -> str:
+        if not self.last_reply:
+            return "There is no answer to copy yet."
+        clips.write(self.last_reply)
+        return "Copied."
+
     def read_chat(self, person: str, count: int = 5) -> str:
         """The latest messages of a WhatsApp chat, read without coming to the front."""
         title, found = self._chat(person)
@@ -461,7 +508,7 @@ class Brain:
         window = self.writing_window(target) if target else None  # fail before reading the chat
         title, message = self.last_from(person)
         if not window:
-            self.desktop.copy(message.text)
+            clips.write(message.text)
             return f"Copied the message from {title} ({message.time}): {message.text}"
         self.step(f"writing in {window[1][:50]}")
         with self.desktop.quietly():
@@ -854,6 +901,8 @@ class Brain:
             ("projects", 30, self._watch_projects), ("laptop", 120, self._watch_laptop),
             ("websites", 1800, self._watch_websites), ("reminders", 3, self._watch_reminders),
             ("warm", 240, self.warm_up),
+            *([("clipboard", 1, self.clips.look)] if self.config.clipboard_history
+              and IS_WINDOWS else []),
             *([("timeline", 20, self._watch_window)] if self.config.timeline else []),
         ):
             threading.Thread(

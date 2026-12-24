@@ -1,0 +1,267 @@
+"""Moving, copying and renaming files from plain words, without AI. Every move can be undone."""
+
+from __future__ import annotations
+
+import os
+import re
+from difflib import get_close_matches
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from . import system
+from .policy import Denied
+from .tools import KINDS, Approval, ToolError
+
+if TYPE_CHECKING:
+    from .brain import Brain
+
+COMMAND = re.compile(
+    r"(?P<verb>move|shift|transfer|copy|cut) (?P<what>.+?)(?: from (?P<source>.+?))?"
+    r" (?:in ?to|to|inside|in) (?P<target>.+)", re.I)
+THESE = re.compile(r"(?:this|these|it|them|that|those|(?:the )?selected|(?:the |my )?selection)"
+                   r"(?: (?:files?|folders?|items?|ones?|things?))?", re.I)
+NEWEST = re.compile(r"(?:the |my )?(?:last|latest|newest|most recent)(?: (?P<count>\d+))?"
+                    r"(?: downloaded)? (?P<kind>[\w .]+?)(?: i downloaded)?", re.I)
+ALL = re.compile(r"(?:all|every)(?: of)?(?: the| my)?(?: (?P<kind>[\w .]+?))?|everything", re.I)
+WORDS = {
+    "photos": "Pictures", "images": "Pictures", "pictures": "Pictures", "videos": "Audio and video",
+    "songs": "Audio and video", "music": "Audio and video", "documents": "Documents",
+    "docs": "Documents", "designs": "Designs", "cad": "Designs", "models": "Designs",
+    "code": "Code", "zips": "Archives", "archives": "Archives", "installers": "Installers",
+    "excel": ".xls .xlsx .csv", "word": ".doc .docx", "powerpoint": ".ppt .pptx",
+}
+SYSTEM = re.compile(r"[a-z]:\\(?:windows|program files(?: \(x86\))?|programdata|\$recycle\.bin"
+                    r"|system volume information)(?:\\|$)", re.I)
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name.lower())
+
+
+def _place_name(text: str) -> str:
+    text = re.sub(r"^(?:the|my|a) ", "", text.strip(" .\"'"), flags=re.I)
+    return re.sub(r" (?:folder|directory)$", "", text, flags=re.I).strip(" \"'")
+
+
+def endings(kind: str) -> set[str] | None:
+    """The file endings "pdfs", "stl files" or "photos" stand for. Empty means every file."""
+    kind = re.sub(r"\b(?:files?|folders?|items?|things|downloads?)\b", "", kind.lower()).strip(" .")
+    if not kind:
+        return set()
+    for word in (kind, kind + "s"):
+        if word in WORDS:
+            return set(KINDS.get(WORDS[word], WORDS[word]).split())
+    known = {e for group in KINDS.values() for e in group.split()}
+    for word in (kind, kind.removesuffix("s")):
+        if f".{word}" in known:
+            return {f".{word}"}
+    return None
+
+
+class Filing:
+    def __init__(self, brain: Brain):
+        self.brain = brain
+
+    # Finding what was meant
+
+    def place(self, text: str) -> Path:
+        """The folder with this name. A place outside the approved folders needs a yes first."""
+        name, roots = _place_name(text), self.brain.policy.roots
+        for root in roots:
+            if _plain(root.name) == _plain(name):
+                return root
+        if match := re.fullmatch(r"([a-z])(?: drive|:)[\\/]?", name, re.I):
+            return self._allowed(Path(f"{match[1].upper()}:\\"))
+        if re.fullmatch(r"(?:usb|pen|thumb|flash|external)(?: ?(?:drive|stick|disk))?", name, re.I):
+            drives = system.removable_drives()
+            if len(drives) != 1:
+                raise ToolError("I see no USB drive." if not drives else
+                                "Which drive? " + ", ".join(drives))
+            return self._allowed(Path(drives[0]))
+        if re.search(r"[\\/]", name):
+            path = self._allowed(Path(name))
+            if path.is_file():
+                raise ToolError(f"{path} is a file, not a folder.")
+            return path
+        parts = re.split(r" (?:in|inside|of|under)(?: (?:the|my))? ", name, maxsplit=1, flags=re.I)
+        if len(parts) == 2:
+            parent = self.place(parts[1])
+            for item in parent.iterdir():
+                if item.is_dir() and _plain(item.name) == _plain(_place_name(parts[0])):
+                    return item
+            raise ToolError(f"There is no {_place_name(parts[0])} folder in {parent}.")
+        near = [p for r in roots if r.is_dir() for p in r.iterdir()
+                if p.is_dir() and _plain(p.name) == _plain(name)]
+        found = near or [p for p in map(Path, self.brain.index.folders(name))
+                         if _plain(p.name) == _plain(name)]
+        return self._one(found, f"I know no folder called {name}.")
+
+    def things(self, text: str, source: Path | None) -> list[Path]:
+        """The files and folders that "test.stl", "all pdfs" or "these" stand for."""
+        text = text.strip(" .\"'")
+        if THESE.fullmatch(text) and not source:
+            chosen = [self.brain.policy.check_change(p) for p in system.selected_files()]
+            if not chosen:
+                raise ToolError("Nothing is selected in File Explorer.")
+            return chosen
+        if match := ALL.fullmatch(text):
+            wanted = endings(match["kind"] or "")
+            if wanted is not None:
+                if not source:
+                    raise ToolError("From which folder? Say \"move all PDFs from Downloads to...\"")
+                return self._inside(source, wanted, bool(match["kind"]))
+        if match := NEWEST.fullmatch(text):
+            wanted = endings(match["kind"])
+            if wanted is not None:
+                folder = source or self.place("Downloads")
+                files = sorted(self._inside(folder, wanted, True),
+                               key=lambda p: p.stat().st_mtime, reverse=True)
+                return files[:int(match["count"] or 1)]
+        out = []
+        for part in re.split(r", (?:and )?| and ", text):
+            out.append(self._thing(part, source))
+        return out
+
+    def _inside(self, folder: Path, wanted: set[str], files_only: bool) -> list[Path]:
+        out = []
+        for item in sorted(folder.iterdir()):
+            try:
+                self.brain.policy.check_change(item)
+            except Denied:
+                continue
+            if (item.is_file() or not files_only) and (
+                    not wanted or item.suffix.lower() in wanted):
+                out.append(item)
+        if not out:
+            raise ToolError(f"There is nothing like that in {folder}.")
+        return out
+
+    def _thing(self, text: str, source: Path | None) -> Path:
+        folder_meant = bool(re.search(r" (?:folder|directory)$", text, re.I))
+        name = re.sub(r" (?:file|model|document)$", "", _place_name(text), flags=re.I)
+        policy = self.brain.policy
+        if re.search(r"[\\/]", name):
+            path = policy.check_change(name)
+            if path.exists():
+                return path
+            raise ToolError(f"{path} does not exist.")
+
+        def fits(path: Path) -> bool:
+            return _plain(name) in (_plain(path.name), _plain(path.stem)) and (
+                path.is_dir() if folder_meant else True)
+        found = []
+        for folder in [source] if source else policy.roots:
+            if folder.is_dir():
+                found += [p for p in folder.iterdir() if fits(p)]
+        if not found and source:
+            for here, folders, files in os.walk(source):
+                found += [Path(here, n) for n in folders + files if fits(Path(here, n))]
+                if len(Path(here).relative_to(source).parts) >= 3:
+                    folders.clear()
+        if not found and not source:
+            index = self.brain.index
+            files = [] if folder_meant else [r["path"] for r in index.search(name, 40)]
+            found = [p for p in map(Path, [*index.folders(name), *files]) if fits(p) and p.exists()]
+        if not found and source:
+            names = {p.stem.lower(): p for p in source.iterdir()}
+            close = get_close_matches(Path(name).stem.lower(), names, 1, 0.75)
+            found = [names[close[0]]] if close else []
+        return policy.check_change(self._one(found, f"I can't find {name}."))
+
+    @staticmethod
+    def _one(found: list[Path], missing: str) -> Path:
+        found = list(dict.fromkeys(found))
+        if not found:
+            raise ToolError(missing)
+        if len(found) > 1:
+            raise ToolError("Which one? Say it with \"from\" and its folder.\n"
+                            + "\n".join(map(str, found[:10])))
+        return found[0]
+
+    def _allowed(self, path: Path) -> Path:
+        policy = self.brain.policy
+        try:
+            return policy.check(path)
+        except Denied as error:
+            if "outside the approved folders" not in str(error):
+                raise
+        if not path.is_absolute() or not path.is_dir():
+            raise ToolError(f"{path} is not there.")
+        path = path.resolve()
+        if SYSTEM.match(f"{path}\\") or str(path).lower() == "c:\\":
+            raise ToolError(f"{path} belongs to Windows, so I stay out of it.")
+        if not self.brain.approve(Approval(
+            "Let me use this folder from now on?", str(path), always_ask=True, careful=True,
+            spoken=f"I have not used {path.name or path} before. Please allow it on screen.",
+        )):
+            raise ToolError("Then I'll leave it alone.")
+        self.brain.config.folders.append(str(path))
+        self.brain.config.save()
+        policy.roots.append(path)
+        return policy.check(path)
+
+    # Doing it
+
+    def move(self, match: re.Match) -> str:
+        copy = match["verb"].lower() == "copy"
+        source = self.place(match["source"]) if match["source"] else None
+        things = self.things(match["what"], source)
+        if re.fullmatch(r"(?:the |my )?clipboard", match["target"], re.I):
+            system.copy_files(things)
+            return f"{len(things)} on the clipboard. Paste where you need it."
+        target = self.place(match["target"])
+        moves, taken = [], set()
+        for item in things:
+            if item.parent == target and not copy:
+                continue
+            place = self._free(target / item.name, taken)
+            taken.add(place)
+            moves.append({"source": str(item), "destination": str(place)})
+        if not moves:
+            return f"Already in {target}."
+        self.brain.tool("move_files", {"moves": moves, "copy": copy})
+        what = things[0].name if len(moves) == 1 else f"{len(moves)} items"
+        renamed = [Path(m["destination"]).name for m in moves
+                   if Path(m["destination"]).name != Path(m["source"]).name]
+        return f"{'Copied' if copy else 'Moved'} {what} to {target}." + (
+            f" The name was taken, so it is now {', '.join(renamed[:5])}." if renamed else "") + (
+            "" if copy else " Say \"undo the move\" to put it back.")
+
+    @staticmethod
+    def _free(path: Path, taken: set[Path]) -> Path:
+        first, number = path, 2
+        while path.exists() or path in taken:
+            path = first.with_name(f"{first.stem} ({number}){first.suffix}")
+            number += 1
+        return path
+
+    def rename(self, old: str, new: str) -> str:
+        item = self.things(old, None)[0]
+        new = new.strip(" \"'")
+        if re.search(r'[\\/:*?"<>|]', new):
+            raise ToolError("A name cannot contain \\ / : * ? \" < > or |.")
+        if item.is_file() and not re.search(r"\.\w{1,6}$", new):
+            new += item.suffix
+        self.brain.tool("move_files", {"moves": [
+            {"source": str(item), "destination": str(item.with_name(new))}]})
+        return f"{item.name} is now {new}."
+
+    def new_folder(self, name: str, where: str) -> str:
+        folder = self.place(where) / re.sub(r'[\\/:*?"<>|]', "", name).strip()
+        folder = self.brain.policy.check_change(folder)
+        if folder.exists():
+            return f"{folder} is already there."
+        folder.mkdir()
+        return f"Made {folder}."
+
+    def undo(self) -> str:
+        pairs = self.brain.toolbox.moved
+        if not pairs:
+            return "I haven't moved anything since I started."
+        self.brain.toolbox.moved = []
+        back = [{"source": str(new), "destination": str(old)} for old, new in pairs if new.exists()]
+        if not back:
+            raise ToolError("Those files are no longer where I put them.")
+        self.brain.tool("move_files", {"moves": back})
+        self.brain.toolbox.moved = []
+        return f"Put {len(back)} back where {'it was' if len(back) == 1 else 'they were'}."

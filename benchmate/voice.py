@@ -12,6 +12,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -95,6 +96,32 @@ class Transcriber:
         stream.accept_waveform(RATE, np.concatenate([quiet, sound, quiet]))
         self.model.decode_stream(stream)
         return stream.result.text.strip()
+
+
+class Ahead:
+    """Works out words while the microphone keeps being read. One at a time, never queueing."""
+
+    def __init__(self, transcriber: Transcriber):
+        self.transcriber = transcriber
+        self.pool = ThreadPoolExecutor(1, "words")
+        self.job = None
+        self.covers = 0  # how much of the sound the running job includes
+        self.took = 0.0
+
+    def start(self, sound: list[np.ndarray]) -> None:
+        def work(blocks=tuple(sound)):
+            began = time.monotonic()
+            text = self.transcriber.text(np.concatenate(blocks))
+            self.took = time.monotonic() - began
+            return text
+        self.covers = len(sound)
+        self.job = self.pool.submit(work)
+
+    def take(self, wait: bool = False) -> str | None:
+        if self.job is None or not (wait or self.job.done()):
+            return None
+        job, self.job = self.job, None
+        return job.result()
 
 
 class SpeechDetector:
@@ -337,9 +364,9 @@ class Voice:
         sound = list(self._recent)  # "Hey Jarvis, open..." is often said in one breath
         for block in sound:
             self.detector.speech(block)
-        began = last_speech = last_partial = time.monotonic()
+        began = last_partial = time.monotonic()
         spoke, heard, silent = False, 0.0, 0.0
-        early = ""  # the words so far, worked out during the pause and not after it
+        ahead, early, speech_end = Ahead(self.transcriber), None, 0
         while not self._closing.is_set() and not self.muted:
             block = self._next()
             now = time.monotonic()
@@ -351,25 +378,34 @@ class Voice:
             heard += len(block) / RATE
             self.on_level(min(1.0, float(np.sqrt(np.mean(block ** 2))) * 8))
             if self.detector.speech(block):
-                spoke, silent, last_speech, early = True, 0.0, now, ""
+                spoke, silent, speech_end, early = True, 0.0, len(sound), None
             else:
                 silent += len(block) / RATE
-            if spoke and not early and silent >= 0.35 and self.microphone.blocks.qsize() < 3:
-                early = self.clean(self.transcriber.text(np.concatenate(sound))) or " "
-                if self.quick(early):
-                    break
-            if spoke and now - last_partial > 0.6 and last_speech == now:
-                last_partial = now
-                self.on_partial(self.clean(self.transcriber.text(np.concatenate(sound))))
+            if (words := ahead.take()) is not None:
+                words = self.clean(words)
+                if ahead.covers >= speech_end + 2:  # everything said so far, and the pause
+                    early = words
+                    if self.quick(early):
+                        break
+                else:
+                    self.on_partial(words)
+            if spoke and ahead.job is None:
+                pause = silent >= 0.3 and early is None
+                if pause or not silent and now - last_partial > 0.6 and ahead.took < 0.5:
+                    last_partial = now
+                    ahead.start(sound)
             if (spoke and silent > PAUSE) or heard > LONGEST:
                 break
             if not spoke and heard > self._until:
                 break
         self._recent.clear()
         self.wake.reset()
-        if spoke and not early:
+        if spoke and early is None and ahead.job and ahead.covers >= speech_end + 2:
+            early = self.clean(ahead.take(wait=True))
+        if spoke and early is None:
             early = self.clean(self.transcriber.text(np.concatenate(sound)))
-        text = early.strip()
+        ahead.pool.shutdown(wait=False)
+        text = (early or "").strip()
         self._called = False
         if text:
             self._set("thinking")

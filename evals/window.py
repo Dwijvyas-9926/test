@@ -19,7 +19,32 @@ os.environ["BENCHMATE_HOME"] = str(home)
 config = {"folders": [str(home / "Documents")], "voice": False, "name": "Sam"}
 (home / "config.json").write_text(json.dumps(config))
 user32, failed = ctypes.windll.user32, 0
-START = [sys.executable, "-m", "benchmate"]
+PORT = 9333
+START = [sys.executable, "-c", "import webview; webview.settings['REMOTE_DEBUGGING_PORT'] = "
+         f"{PORT}; from benchmate.ui import main; main()"]
+
+
+def look_inside():
+    """What the page itself says went wrong."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as play:
+        try:
+            for page in play.chromium.connect_over_cdp(
+                    f"http://127.0.0.1:{PORT}", timeout=15000).contexts[0].pages:
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda error: print("PAGE ERROR", error))
+                print("PAGE", page.url, page.evaluate(
+                    """async () => {
+                    const late = new Promise(r => setTimeout(() => r("no answer"), 4000));
+                    let hello; try { hello = await Promise.race([
+                      window.pywebview.api.ask("hello", []), late]);
+                    } catch (e) { hello = String(e); }
+                    return [document.documentElement.dataset.view, document.visibilityState,
+                      Object.keys(window.pywebview?.api || {}), hello,
+                      document.querySelector("#page")?.innerText.slice(0, 200)]; }"""), flush=True)
+        except Exception as error:
+            print("LOOK", type(error).__name__, str(error)[:600], flush=True)
+
 
 
 def until(done, seconds=60):
@@ -52,7 +77,12 @@ time.sleep(5)
 picture("first run")
 desktop = Desktop()
 print(desktop.use((main, "Benchmate", "python.exe")))
-desktop.click(desktop.named("private and free"))
+try:
+    desktop.click(desktop.named("private and free"))
+except Exception:
+    look_inside()
+    app.terminate()
+    raise
 picture("first run, private")
 desktop.click(desktop.named("Start"))
 time.sleep(2)

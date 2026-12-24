@@ -190,6 +190,7 @@ class Toolbox:
         self.log = log
         self.memory = memory
         self.read_chars = read_chars
+        self.moved: list[tuple[Path, Path]] = []  # the last move, so it can be undone
         self._apps: list[dict] | None = None
         self._programs: list[dict] | None = None
         path = {"type": "string", "description": "Full path."}
@@ -243,9 +244,9 @@ class Toolbox:
             ),
             Tool(
                 "move_files",
-                "Move or rename files and folders. Missing folders are created and nothing is "
-                "ever overwritten. Put every move of one job in one call, so the user approves "
-                "them together.",
+                "Move, rename or copy files and folders. Missing folders are created and "
+                "nothing is ever overwritten. Put every move of one job in one call, so the "
+                "user approves them together.",
                 {"moves": {"type": "array", "items": {
                     "type": "object",
                     "properties": {
@@ -255,7 +256,7 @@ class Toolbox:
                         },
                     },
                     "required": ["source", "destination"],
-                }}},
+                }}, "copy": {"type": "boolean", "description": "Keep the originals."}},
                 ["moves"], self._move,
             ),
             Tool(
@@ -459,7 +460,7 @@ class Toolbox:
             named=site_name(url), spoken=f"Open {parts.hostname}?",
         ))
 
-    def _move(self, moves: list[dict]) -> Plan:
+    def _move(self, moves: list[dict], copy: bool = False) -> Plan:
         if not moves:
             raise ToolError("No moves were given.")
         pairs = [
@@ -481,13 +482,18 @@ class Toolbox:
             if destination.exists():
                 raise ToolError(f"{destination} already exists.")
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if copy:
+                (shutil.copytree if source.is_dir() else shutil.copy2)(source, destination)
+                return
             shutil.move(source, destination)
-        return Plan(
-            lambda: self._each("Moved", pairs, move, lambda p: str(p[0])),
-            Approval(
-                f"Move {len(pairs)} item(s)?", "\n\n".join(f"{s}\n  -> {d}" for s, d in pairs)
-            ),
-        )
+            self.moved.append(pair)
+
+        def run():
+            if not copy:
+                self.moved = []
+            return self._each("Copied" if copy else "Moved", pairs, move, lambda p: str(p[0]))
+        listed = "\n\n".join(f"{s}\n  -> {d}" for s, d in pairs)
+        return Plan(run, Approval(f"{'Copy' if copy else 'Move'} {len(pairs)} item(s)?", listed))
 
     def _sort(self, path: str, older_than_days: int = 0) -> Plan:
         folder = self.policy.check(path)

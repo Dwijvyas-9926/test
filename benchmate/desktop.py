@@ -15,7 +15,7 @@ from collections.abc import Callable
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 
-from . import seeing, system
+from . import clips, seeing, system
 from .chats import Message, Piece, messages
 from .system import ControlError
 from .windows import IS_WINDOWS
@@ -214,7 +214,10 @@ class Desktop:
             words = [self._root(ui).Name, *(i["label"] + _holds(i) for i in items), *self._texts]
             if len(" ".join(words)) < 400:  # it draws its own window, so read the picture
                 with contextlib.suppress(ImportError, OSError, ControlError):
-                    words += [text for text, _ in seeing.read(seeing.window(handle))]
+                    seen = [text for text, _ in seeing.read(seeing.window(handle))]
+                    if not seen:  # a browser stops drawing a window that is fully covered
+                        return ""
+                    words += seen
             return "\n".join(words)
         return self._call(job)
 
@@ -255,10 +258,8 @@ class Desktop:
                 control.SetFocus()
             if ignored:
                 # Many programs ignore the direct way, so paste as a person would.
-                old = ui.GetClipboardText()
-                ui.SetClipboardText(text)
-                control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.2)
-                ui.SetClipboardText(old)
+                with clips.borrowed(text):
+                    control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
             if enter:
                 control.SendKeys("{Enter}", waitTime=0.8)
             time.sleep(0.3)
@@ -386,7 +387,13 @@ class Desktop:
         """Open the chat without coming to the front, if the program allows it."""
         with contextlib.suppress(ControlError):
             return self._chat_title(ui, person, 1)
-        for row in self._chat_rows(ui, person)[:1]:
+        rows = self._chat_rows(ui, person)
+        if not rows:  # not in the list on screen, so search without taking the keyboard
+            with contextlib.suppress(Exception):
+                self._field(ui, r"search", 1).GetValuePattern().SetValue(person)
+                time.sleep(1.5)
+                rows = self._chat_rows(ui, person)
+        for row in rows[:1]:
             box = row.BoundingRectangle
             for way in (lambda: self._invoke(ui, row), lambda: system.click_behind(
                     self._window[0], (box.left + box.right) // 2, (box.top + box.bottom) // 2)):
@@ -445,11 +452,9 @@ class Desktop:
             # Something is written there already, or it only accepts pasting.
             self._front(ui)
             field.SetFocus()
-            old = ui.GetClipboardText()
-            ui.SetClipboardText(text)
-            field.SendKeys("{Ctrl}{End}" + ("{Shift}{Enter}" if before else "") + "{Ctrl}v",
-                           waitTime=0.5)
-            ui.SetClipboardText(old)
+            with clips.borrowed(text):
+                field.SendKeys("{Ctrl}{End}" + ("{Shift}{Enter}" if before else "") + "{Ctrl}v",
+                               waitTime=0.5)
             if pattern and wanted not in " ".join((pattern.Value or "").split()):
                 raise ControlError(f"{window[1]} did not take the text.")
             return f"Put it in {window[1]}. It is not sent."
@@ -466,9 +471,6 @@ class Desktop:
             time.sleep(1)
         raise ControlError("I could not find a place to write in that window.")
 
-    def copy(self, text: str) -> None:
-        self._call(lambda ui: ui.SetClipboardText(text))
-
     def send_chat(self, title: str, text: str, files: list[Path] | None = None) -> None:
         def job(ui):
             self._front(ui)
@@ -480,10 +482,11 @@ class Desktop:
                 box.SendKeys("{Enter}", waitTime=0.6)
             if files:
                 box = self._field(ui, r"^type |message")
-                system.copy_files(files)
-                box.SetFocus()
-                box.SendKeys("{Ctrl}v", waitTime=0.5)
-                self._send_attached(ui, len(files))
+                with clips.borrowed():
+                    system.copy_files(files)
+                    box.SetFocus()
+                    box.SendKeys("{Ctrl}v", waitTime=0.5)
+                    self._send_attached(ui, len(files))
         self._call(job)
 
     def _send_attached(self, ui, count: int) -> None:
@@ -511,12 +514,10 @@ class Desktop:
         raise ControlError("I could not find where to type. Is it signed in and fully loaded?")
 
     def _paste(self, ui, control, text: str) -> None:
-        old = ui.GetClipboardText()
-        ui.SetClipboardText(text)
-        control.SetFocus()
-        time.sleep(0.2)
-        control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
-        ui.SetClipboardText(old)
+        with clips.borrowed(text):
+            control.SetFocus()
+            time.sleep(0.2)
+            control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
 
     def _chat_title(self, ui, person: str, tries: int = 3) -> str:
         """The name shown above the open conversation. A message is never sent without it."""
@@ -545,10 +546,8 @@ class Desktop:
             target = ui.GetFocusedControl()
             if target is not None and target.ControlTypeName == "EditControl" and target.IsPassword:
                 raise ControlError("I won't type into a password field.")
-            old = ui.GetClipboardText()
-            ui.SetClipboardText(text)
-            ui.SendKeys("{Ctrl}v", waitTime=0.2)
-            ui.SetClipboardText(old)
+            with clips.borrowed(text):
+                ui.SendKeys("{Ctrl}v", waitTime=0.3)
         self._call(job)
 
     # Inside the desktop thread

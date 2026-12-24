@@ -2,6 +2,8 @@ name: test
 on: [push, pull_request]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: "1"
 jobs:
   test:
     runs-on: windows-latest
@@ -64,11 +66,11 @@ jobs:
         shell: pwsh
         run: |
           winget install --id Bambulab.Bambustudio --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
-          C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-mesa"
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa"
           $place = "C:\Program Files\Bambu Studio"
-          Copy-Item C:\msys64\mingw64\bin\opengl32.dll $place
-          Get-ChildItem C:\msys64\mingw64\bin\libgallium*.dll | Copy-Item -Destination $place
-          "C:\msys64\mingw64\bin" | Out-File -Append $env:GITHUB_PATH
+          Copy-Item C:\msys64\ucrt64\bin\opengl32.dll $place
+          Get-ChildItem C:\msys64\ucrt64\bin\libgallium*.dll | Copy-Item -Destination $place
+          "C:\msys64\ucrt64\bin" | Out-File -Append $env:GITHUB_PATH
           Get-ChildItem $place\*.exe
       - shell: pwsh
         run: |

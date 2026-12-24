@@ -240,9 +240,22 @@ def copy_files(files: list[Path]) -> None:
     _powershell(f"Set-Clipboard -LiteralPath {paths}")
 
 
-def clipboard() -> str:
-    text = _powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw")
-    return text or "There is no text on the clipboard."
+def selected_files() -> list[str]:
+    """What is selected in the File Explorer window nearest to the front."""
+    for handle, _, program in windows_open():
+        if program.lower() == "explorer.exe":
+            out = _powershell(
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+                "(New-Object -ComObject Shell.Application).Windows() | "
+                f"Where-Object HWND -eq {handle} | "
+                "ForEach-Object { $_.Document.SelectedItems() } | ForEach-Object Path")
+            return [line.strip() for line in out.splitlines() if line.strip()]
+    return []
+
+
+def removable_drives() -> list[str]:
+    import psutil
+    return [p.mountpoint for p in psutil.disk_partitions() if "removable" in p.opts]
 
 
 # Windows on the desktop

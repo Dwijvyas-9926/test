@@ -59,6 +59,7 @@ class Config:
     voice_name: str = "Adam"
     voice_speed: float = 1.1
     follow_up: bool = True  # keep listening for a moment after an answer
+    clipboard_history: bool = True  # what was copied lately, only in memory
     timeline: bool = False  # remember which windows were in front, only on this laptop
     ready: bool = False  # the first-run questions were answered
 

@@ -36,6 +36,7 @@ SAME_CONVERSATION = 15 * 60
 MAX_TURNS = 8  # without the wake word, so a TV in the room cannot keep it talking
 SETTINGS = (
     "name", "wake_words", "voice", "voice_name", "voice_speed", "follow_up", "timeline",
+    "clipboard_history",
     "provider", "model", "url", "folders", "blocked_folders", "projects", "websites",
     "email_address", "email_server", "hotkey", "web", "browser",
 )
@@ -203,6 +204,7 @@ class App:
             "allowed": [k for (k,) in brain.store.rows("SELECT key FROM allowed ORDER BY key")],
             "today": companion.day(), "laptop": brain.laptop_status(),
             "timeline": self.config.timeline,
+            "clipboard_history": self.config.clipboard_history,
         }
 
     def change(self, what: str, value) -> object:

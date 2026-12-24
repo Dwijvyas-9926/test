@@ -163,6 +163,39 @@ for start in ("another chat is open", "the window is minimised"):
     check("nothing came to the front", lambda: need(str(fronts == {second[0]}), "True"))
     print(fronts, second[0], chat[0], writing[0])
 
+# The clipboard keeps what the user had on it, whatever Benchmate pastes meanwhile
+from PIL import Image  # noqa: E402
+
+from benchmate import clips, seeing  # noqa: E402
+
+history = clips.History()
+clips.write("copied by the user\nsecond line")
+history.look()
+desktop.use(second)
+desktop.write_here("borrowed")
+history.look()
+check("text survives a paste", lambda: need(clips.read().text, "copied by the user"))
+check("history leaves out borrowed text", lambda: need(
+    history.describe() if len(history.items) == 1 else "too many", "1. copied by the user"))
+system.copy_files([drawing, photo])
+desktop.write_here("borrowed")
+check("copied files survive a paste", lambda: need(clips.read(), drawing.name))
+system._powershell("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows."
+                   "Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('" + str(photo)
+                   + "'))")
+desktop.write_here("borrowed")
+check("a copied picture survives a paste", lambda: need(
+    clips.read(), "%d by %d" % Image.open(photo).size))
+check("read the text in a copied picture", lambda: need(
+    " ".join(t for t, _ in seeing.read(clips.picture())), "2300"))
+clips.write("a password", private=True)
+history.look()
+check("private copies are not remembered", lambda: need(str(len(history.items)), "1"))
+subprocess.Popen(["explorer.exe", "/select,", str(drawing)])
+time.sleep(5)
+check("files selected in Explorer", lambda: need(system.selected_files(), drawing.name))
+print("INFO drives", system.removable_drives())
+
 art = Path(__file__).with_name("drawn_page.html").resolve().as_uri()
 subprocess.Popen([windows._browser_path("edge"), f"--app={art}", "--no-first-run",
                   f"--user-data-dir={folder / 'edge'}", "--window-size=900,600"])
@@ -171,7 +204,8 @@ time.sleep(3)
 print(check("read text from the screen", lambda: need(desktop.use(drawn), "Slice plate")))
 picture("drawn")
 check("click text on the screen", lambda: desktop.click(desktop.named("slice plate")))
-desktop.use(window("whatsapp"))  # covers it, at least in part
+system.arrange("slicer test", "right")
+system.arrange("assistant test", "left")  # in front, with the other one beside it
 watch = Watch(desktop.peek(drawn[0]))
 check("notice when it is done", lambda: need(wait(
     lambda: watch.look(desktop.peek(drawn[0])), threading.Event(), 1, 0.02), "Slicing complete"))
