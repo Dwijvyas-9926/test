@@ -34,7 +34,7 @@ def make(kind: str, design: Path, folder: Path) -> dict:
     if done.returncode or not lines:
         why = done.stderr.decode("utf-8", errors="replace").strip().splitlines()
         if any("No module named 'OCP" in line for line in why):
-            raise CadError("The CAD part of Benchmate is not installed. Run setup.bat again.")
+            raise CadError("The CAD part of Benchmate is missing. Please install Benchmate again.")
         raise CadError(why[-1].split(": ", 1)[-1] if why else "The CAD kernel stopped.")
     return json.loads(lines[-1])
 

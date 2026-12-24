@@ -111,6 +111,7 @@ class App:
         self._checking = False
         self.newer = ""
         self._downloading = False
+        self._installing = False
         self._next_aloud = False
         self._voice_lock = threading.Lock()
         self.greeted = threading.Event()  # the page is there and has asked for its contents
@@ -137,7 +138,7 @@ class App:
         "hello", "ask", "stop", "answer", "pick", "listen", "hush", "mute", "lists", "change",
         "settings", "save_settings", "test_ai", "get_voice", "save_routine", "pick_folder",
         "open_data", "connect_claude", "finish_setup", "try_voice", "open_link", "open_window",
-        "update", "save_key", "test_microphone",
+        "update", "save_key", "test_microphone", "get_ai",
     )
 
     def call(self, name: str, arguments: list) -> object:
@@ -395,6 +396,7 @@ class App:
             "email_ready": bool(vault.get("email")), "startup": windows.starts_with_windows(),
             "leaves": leaving.rules(self.config), "left": self.brain.leaving.today(),
             "voices": list(VOICES), "microphones": microphones(), "local_ai": local_ai.is_running(),
+            "local_ready": local_ai.is_ready(), "local_size": local_ai.what_fits()[1],
         }
 
     def save_settings(self, given: dict) -> str:
@@ -510,6 +512,25 @@ class App:
                 self.send({"kind": "download", "error": f"The download stopped: {error}"})
             finally:
                 self._downloading = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def get_ai(self) -> None:
+        """Install the AI that runs on this laptop, in the background."""
+        if self._installing:
+            return
+        self._installing = True
+
+        def tell(what: str, part: float | None) -> None:
+            self.send({"kind": "install", "what": what, "part": part})
+
+        def work():
+            try:
+                local_ai.install(tell)
+                self.send({"kind": "install", "done": True})
+            except local_ai.NotInstalled as error:
+                self.send({"kind": "install", "error": str(error)})
+            finally:
+                self._installing = False
         threading.Thread(target=work, daemon=True).start()
 
     def _start_voice(self) -> None:

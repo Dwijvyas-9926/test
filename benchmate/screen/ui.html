@@ -425,6 +425,7 @@ const on = {
   changed() { count(); if (["today", "memory", "routines"].includes(state.page)) show(state.page); },
   async settings() { state.hello = await call("hello"); paintVoice(); },
   download(e) { state.download = e; paintDownload(); },
+  install(e) { state.install = e; paintInstall(); },
   taking_notes(e) { state.notes = e.on; paintVoice(); },
   hotkey(e) { state.hello.hotkey = e.keys; paintVoice(); },
   stop_key(e) { state.hello.stop_key = e.keys; },
@@ -601,6 +602,7 @@ function aiChoice(s, few) {
     if (p[3]) rest.append(el("div", { className: "field" }, el("label", { htmlFor: "key", textContent: "Key" }), key,
       el("small", { textContent: s.keys[p[0]] ? "Your key is saved, and hidden. Paste a new one only to replace it." : "Kept in Windows' own password store." }),
       el("button", { type: "button", className: "link", textContent: "Get a free key".replace("free ", p[0] === "claude" ? "" : "free "), style: "justify-self:start", on: { click: () => call("open_link", p[3]) } })));
+    if (p[0] === "local") { state.localReady ??= s.local_ready; state.localSize = s.local_size; rest.append(el("div", { id: "install" })); setTimeout(paintInstall); }
     rest.append(el("div", { className: "field" }, el("button", { type: "button", className: "button", textContent: "Test it", style: "justify-self:start", on: { click: async ev => {
       ev.target.disabled = true; result.textContent = "Asking it to say hello...";
       try { if (await keep()) { result.textContent = "Asking it to say hello..."; const said = await call("test_ai", s.provider, ""); result.textContent = said.startsWith("It works") ? `${said} Now click ${few ? "Start" : "Save"} to use it.` : said; } } finally { ev.target.disabled = false; }
@@ -648,6 +650,16 @@ function paintDownload() {
     bar.style.width = `${d.part * 100}%`; $("p", box).textContent = `Downloading the voice, ${Math.floor(d.part * 100)}%. You can carry on.`; return; }
   box.replaceChildren(el("p", { className: "lead", textContent: d?.error || "Hearing and speaking run on this laptop, so no sound leaves it. One download of about 800 MB (430 MB on laptops with little memory)." }),
     el("div", { className: "addrow" }, el("button", { type: "button", className: "button", textContent: d?.error ? "Try again" : "Download the voice", on: { click: () => { state.download = { part: 0 }; paintDownload(); call("get_voice"); } } })));
+}
+function paintInstall() {
+  const box = $("#install"); if (!box) return;
+  const d = state.install; if (d?.done) state.localReady = true;
+  if (state.localReady) { box.replaceChildren(el("p", { className: "lead", role: "status", textContent: "The AI is on this laptop." })); return; }
+  if (d && !d.error) { let bar = $(".meter i", box); if (!bar) box.replaceChildren(el("p", { className: "lead", role: "status" }), el("div", { className: "meter" }, bar = el("i")));
+    const part = d.part; bar.parentNode.hidden = part == null; bar.style.width = `${(part ?? 0) * 100}%`;
+    $("p", box).textContent = `${d.what}${part == null ? "..." : `, ${Math.floor(part * 100)}%`}. You can carry on.`; return; }
+  box.replaceChildren(el("p", { className: "lead", role: "status", textContent: d?.error || `Not installed yet. This installs Ollama, a free program that runs the AI, and downloads ${state.localSize}. It takes about ten minutes on a fast connection.` }),
+    el("div", { className: "addrow" }, el("button", { type: "button", className: "button", textContent: d?.error ? "Try again" : `Install the AI (${state.localSize})`, on: { click: () => { state.install = { what: "Starting", part: null }; paintInstall(); call("get_ai"); } } })));
 }
 async function settingsPage() {
   const s = await call("settings"), ai = aiChoice(s), mail = el("input", { type: "password", autocomplete: "off", placeholder: s.email_ready ? SAVED : "" }), result = el("span", { className: "lead", role: "status" });

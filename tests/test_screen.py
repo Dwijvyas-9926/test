@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import threading
 
 import pytest
 
@@ -243,4 +244,39 @@ def test_links_can_be_seen_and_cut(screen):
     app.page.click("#view li:has-text('Bambu Studio and Wing v3') button")
     app.pump(1)
     assert "Bambu Studio and Wing v3" not in app.page.inner_text("#view")
+    app.close()
+
+
+def test_the_ai_is_installed_with_one_click(screen, monkeypatch):
+    from benchmate import local_ai
+    asked, there = [], threading.Event()
+    monkeypatch.setattr(local_ai, "is_running", lambda: False)
+    monkeypatch.setattr(local_ai, "is_ready", lambda: False)
+    monkeypatch.setattr(local_ai, "what_fits", lambda: ("qwen3.5:4b", "3.4 GB"))
+
+    def install(tell):
+        asked.append(True)
+        if len(asked) == 1:
+            tell("Installing Ollama, the program that runs it", None)
+            raise local_ai.NotInstalled("The download stopped: no space left.")
+        tell("Downloading the AI, 3.4 GB", .42)
+        there.wait(30)
+    monkeypatch.setattr(local_ai, "install", install)
+    app = screen(voice=False)
+    page = app.page
+    assert page.locator("#install").count() == 0  # Groq is chosen, so there is nothing to install
+    page.check(".setup input[name=ai] >> nth=1")
+    page.wait_for_selector("#install button")
+    assert "3.4 GB" in page.inner_text("#install") and not asked  # nothing without the click
+    page.click("#install button")
+    app.pump(1)
+    assert "no space left" in page.inner_text("#install")
+    page.click("#install button:text-is('Try again')")
+    app.pump(1)
+    assert "42%" in page.inner_text("#install")
+    if picture := os.environ.get("BENCHMATE_PICTURE"):
+        page.screenshot(path=picture)
+    there.set()
+    app.pump(1)
+    assert "on this laptop" in page.inner_text("#install")
     app.close()

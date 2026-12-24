@@ -293,7 +293,7 @@ class ChatClient:
             return f"{self.config.provider} refused the key. Check it in Settings. ({detail})"
         if code == 404:
             if self.config.is_local:
-                return "The AI model is not installed. Run setup.bat again."
+                return "The AI is not installed. Click Install in Settings > AI."
             return f"{self.config.provider} has no model {self.config.model_name}. ({detail})"
         if code == 429:
             return "The free limit is used up for now. Wait, or switch AI in Settings."
@@ -301,7 +301,8 @@ class ChatClient:
 
     def _unreachable(self) -> str:
         if self.config.is_local:
-            return "The AI on this laptop is not running. Start Ollama, or run setup.bat again."
+            return ("The AI on this laptop is not running. Start Ollama, or click Install in "
+                    "Settings > AI.")
         return f"Could not reach {self.config.provider}. Check your internet connection."
 
     def _answer(self, body: dict, on_text, stop) -> tuple[str, list[dict], str]:

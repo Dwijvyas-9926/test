@@ -1,0 +1,59 @@
+# Makes the one file that installs Benchmate, and tries it on a clean machine. A tag such as v0.4.0
+# also puts it on the Releases page.
+name: installer
+on:
+  push:
+    branches: [v0.3, installer]
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: "1"
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Inno Setup, if it is not here yet
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BenchmateSetup
+          path: dist/BenchmateSetup.exe
+          compression-level: 0
+          retention-days: 5
+  try:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: BenchmateSetup
+          path: dist
+      - run: python evals/installer.py dist/BenchmateSetup.exe
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: BenchmateSetup
+          path: dist
+      - run: |
+          (cd dist && sha256sum BenchmateSetup.exe > BenchmateSetup.exe.sha256)
+          gh release create "$GITHUB_REF_NAME" dist/BenchmateSetup.exe dist/BenchmateSetup.exe.sha256 --title "Benchmate ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,5 @@
-"""Takes Benchmate off this laptop: python -m benchmate.remove (remove.bat runs it)."""
+"""Takes Benchmate off this laptop: python -m benchmate.remove. Windows' own list of programs and
+remove.bat run it. With --quiet it asks nothing and keeps the memory, unless --forget is there."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from . import vault, windows
@@ -16,6 +18,8 @@ from .local_ai import find_ollama
 
 
 def yes(question: str) -> bool:
+    if "--quiet" in sys.argv:
+        return "--forget" in sys.argv
     try:
         return input(f"{question} (y/N) ").strip().lower().startswith("y")
     except EOFError:
@@ -48,7 +52,8 @@ def main() -> None:
         print(f"Deleted {folder}" if not folder.exists() else f"Please delete {folder} yourself.")
     if (ollama := find_ollama()) and yes("Also delete its AI model? Ollama itself stays."):
         subprocess.run([ollama, "rm", "benchmate"], check=False)
-    print("\nYour files in Documents\\Benchmate stay. You can now delete this folder.")
+    print("\nYour files in Documents\\Benchmate stay."
+          + ("" if "--quiet" in sys.argv else " You can now delete this folder."))
 
 
 if __name__ == "__main__":
