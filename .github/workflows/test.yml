@@ -155,7 +155,7 @@ jobs:
   firmware:
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -168,7 +168,7 @@ jobs:
           Expand-Archive cli.zip -DestinationPath ..\arduino
           ..\arduino\arduino-cli.exe core update-index
           ..\arduino\arduino-cli.exe core install arduino:avr
-      - run: python evals/firmware.py ..\arduino
+      - run: python evals/firmware.py ..\arduino --esp32
 
   # Real search engines and a real model. The internet has bad days, so these never block.
   web:

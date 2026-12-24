@@ -68,9 +68,10 @@ class SerialLogger:
         self.folder = folder
         self.on_crash = on_crash
         self.recent: deque[str] = deque(maxlen=300)
-        self.port = ""
+        self.port, self.baud = "", 0
         self.log: Path | None = None
         self._stop = threading.Event()
+        self._connection = None
         self._thread: threading.Thread | None = None
 
     @property
@@ -89,7 +90,7 @@ class SerialLogger:
         stamp = datetime.now().strftime("%Y-%m-%d %H.%M.%S")
         self.log = self.folder / f"{stamp} {re.sub(r'[^A-Za-z0-9]+', '-', port).strip('-')}.txt"
         self.log.touch()
-        self.port = port
+        self.port, self.baud, self._connection = port, baud, connection
         self.recent.clear()
         self._stop.clear()
         self._thread = threading.Thread(
@@ -107,6 +108,13 @@ class SerialLogger:
         table = table_from_log(self.log)
         return f"Stopped. Saved {self.log}" + (f" and the readings in {table}." if table else ".")
 
+    def send(self, text: str) -> None:
+        try:
+            self._connection.write(f"{text}\n".encode())
+        except (serial.SerialException, OSError, AttributeError) as error:
+            raise ValueError(f"{self.port} does not take it. Is the board still plugged in? "
+                             f"({error})") from error
+
     @staticmethod
     def _open(port: str, baud: int):
         connection = serial.serial_for_url(port, baud, timeout=0.5, do_not_open=True)
@@ -116,17 +124,21 @@ class SerialLogger:
 
     def _record(self, connection, baud: int) -> None:
         pending = b""
-        last_crash = 0.0
+        last_crash, waiting = 0.0, ""
         with self.log.open("a", encoding="utf-8") as log:
             while not self._stop.is_set():
                 try:
                     pending += connection.read(max(1, connection.in_waiting))
                 except (serial.SerialException, OSError):
                     connection.close()
-                    connection = self._reconnect(baud)
+                    connection = self._connection = self._reconnect(baud)
                     if connection is None:
                         break
                     continue
+                # Its registers and calls come right after, and only then it can be explained
+                if waiting and time.monotonic() - last_crash > 1.5:
+                    self.on_crash(waiting)
+                    waiting = ""
                 *lines, pending = pending.split(b"\n")
                 if len(pending) > 4096:  # wrong baud rate gives endless noise without line ends
                     lines, pending = [pending], b""
@@ -137,10 +149,11 @@ class SerialLogger:
                     log.write(f"{stamp}  {line}\n")
                     crashed = any(sign in line.lower() for sign in CRASHES)
                     if crashed and time.monotonic() - last_crash > 60:
-                        last_crash = time.monotonic()
-                        self.on_crash(line)
+                        last_crash, waiting = time.monotonic(), line
                 if lines:
                     log.flush()
+        if waiting:
+            self.on_crash(waiting)
         if connection:
             connection.close()
 

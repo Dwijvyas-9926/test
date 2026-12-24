@@ -3,7 +3,11 @@
     python evals/firmware.py <folder with arduino-cli>
 """
 
+import hashlib
+import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -15,7 +19,7 @@ os.environ["PATH"] = str(Path(sys.argv[1]).resolve()) + os.pathsep + os.environ[
 
 from benchmate.brain import Brain  # noqa: E402
 from benchmate.config import Config  # noqa: E402
-from benchmate.workshop import firmware  # noqa: E402
+from benchmate.workshop import crashes, firmware, monitor  # noqa: E402
 
 BLINK = """const int ledPin = 13;
 void setup() {
@@ -28,8 +32,16 @@ void loop() {
   delay(500);
 }
 """
+CRASHER = """float *latest;
+__attribute__((noinline))
+float readSensor() {
+  return *latest * 2;
+}
+void setup() { Serial.begin(115200); }
+void loop() { Serial.println(readSensor()); }
+"""
 SKETCHES = {
-    "blink": BLINK, "misspelt": BLINK.replace("pinMode(ledPin", "pinMode(ledPn"),
+    "crasher": CRASHER, "blink": BLINK, "misspelt": BLINK.replace("pinMode(ledPin", "pinMode(ledPn"),
     "no_semicolon": BLINK.replace("delay(500);", "delay(500)", 1),
     "no_library": "#include <DHT.h>\n" + BLINK, "no_loop": "void setup() {}\n",
     "too_big": "const char x[40000] PROGMEM = {1};\nvoid setup() { Serial.begin(9600); for (long "
@@ -45,6 +57,7 @@ for name, code in SKETCHES.items():
     (documents / name / f"{name}.ino").write_text(code)
 (documents / "loose.ino").write_text(BLINK)  # not in a folder of its own
 WANTED["loose"] = ["loose compiles for Arduino Uno"]
+WANTED["crasher"] = ["crasher compiles for Arduino Uno"]
 
 said = []
 brain = Brain(Config(folders=[str(documents)]), lambda kind, task, value: said.append(
@@ -68,6 +81,68 @@ print("again:", end=" ")
 began = time.monotonic()
 brain.bench.find("compile blink")()
 print(f"{time.monotonic() - began:.1f}s")
+
+
+def names(sketch: str) -> dict[str, tuple[Path, int]]:
+    """Where the functions of a compiled sketch are, from the tool next to addr2line."""
+    folder = Path(brain.bench.sketches.parent) / "firmware"
+    elf = max(folder.rglob(f"{sketch}.ino.elf"), key=lambda p: p.stat().st_mtime)
+    tool = crashes.finder(elf, monitor.data_folders())
+    print("  ", elf.name, "is read by", tool)
+    listed = subprocess.run([str(tool).replace("addr2line", "nm"), "-C", str(elf)],
+                            capture_output=True, text=True).stdout
+    return {m[2]: (elf, int(m[1], 16)) for m in re.finditer(
+        r"^([0-9a-f]+) [Tt] (\w+)(?:\(.*\))?$", listed, re.M)}
+
+
+def check(name: str, function: str, line: int) -> None:
+    """The line of a crash in that function."""
+    global wrong
+    try:
+        elf, at = names(name)[function]
+        frames = crashes.where(elf, [at & 0xffffff if at > 0x800000 and at < 0x900000 else at],
+                               crashes.finder(elf, monitor.data_folders()))
+        file = crashes.own_file(frames[0], documents / name / f"{name}.ino")
+        fine = (frames[0].function, frames[0].line, file and file.name) == (
+            function, line, f"{name}.ino")
+        print("ok  " if fine else "FAIL", "line of", function, frames, file)
+    except Exception as error:
+        fine = False
+        print("FAIL line of", function, type(error).__name__, error)
+    wrong += not fine
+
+
+brain.bench.find("compile crasher for the uno")()
+check("crasher", "readSensor", 3)
+if "--esp32" in sys.argv:  # Arduino's own core for the Nano ESP32, if all of it is on its server
+    index = json.loads((Path(os.environ["LOCALAPPDATA"]) / "Arduino15" / "package_index.json"
+                        ).read_text(encoding="utf-8"))
+    own = next(p for p in index["packages"] if p["name"] == "arduino")
+    core = [p for p in own["platforms"] if p["architecture"] == "esp32"][-1]
+    needs = {(t["packager"], t["name"], t["version"]) for t in core["toolsDependencies"]}
+    links = [core["url"]] + [s["url"] for p in index["packages"] for t in p["tools"]
+                             if (p["name"], t["name"], t["version"]) in needs
+                             for s in t["systems"] if "mingw32" in s["host"]]
+    elsewhere = [u for u in links if "//downloads.arduino.cc/" not in u]
+    print("esp32 core", core["version"], "elsewhere:", elsewhere)
+    if not elsewhere:
+        subprocess.run([str(firmware.arduino()), "core", "install", "arduino:esp32"], check=True)
+        began = time.monotonic()
+        print(brain.bench.find("compile crasher for the nano esp32")())
+        print(f"{time.monotonic() - began:.0f}s")
+        check("crasher", "readSensor", 3)
+        elf, at = names("crasher")["readSensor"]
+        sketch = documents / "crasher" / "crasher.ino"
+        brain.bench.monitor.put(firmware.Built(sketch, "", "", elf.parent), "COM5")
+        brain.serial.port = "COM5"
+        sha = hashlib.sha256(elf.read_bytes()).hexdigest()[:16]
+        brain.serial.recent.extend([
+            "Guru Meditation Error: Core  1 panic'ed (LoadProhibited). Exception was unhandled.",
+            "EXCVADDR: 0x00000000", f"Backtrace: {at + 3:#x}:0x3fceb2a0",
+            f"ELF file SHA256: {sha}"])
+        answer = brain.bench.find("why did my board crash")()
+        print(answer)
+        wrong += "of crasher.ino, in readSensor()" not in answer
 try:  # there is no board on this machine
     answer = brain.bench.find("upload blink to the uno")()
 except Exception as error:

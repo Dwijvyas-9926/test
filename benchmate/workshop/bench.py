@@ -26,6 +26,7 @@ from .asked import Change, Wish
 from .boards import Board
 from .enclosure import Case
 from .linked import Linked, Made
+from .monitor import Monitor
 from .quantities import neat
 
 if TYPE_CHECKING:
@@ -60,6 +61,7 @@ class Bench:
         self.sketches = home / "sketches.json"  # which board each sketch is for
         self.sketch: tuple[float, Path | None] = (0.0, None)  # the one compiled last
         self.told: set[tuple] = set()
+        self.monitor = Monitor(self, home)
 
     @property
     def stock(self) -> stock.Stock:
@@ -77,6 +79,8 @@ class Bench:
         with contextlib.suppress(Unclear), self.brain.only_looking():
             if not self._meant(wish, text):
                 return None
+        if wish.do in ("listen", "hears", "quiet", "crashed", "send"):
+            return self._run(getattr(self.monitor, wish.do), wish)
         return self._run({"stock": self._open_stock}.get(wish.do) or getattr(
             self, wish.do.rstrip("?")), wish)
 
@@ -107,6 +111,13 @@ class Bench:
         """Whether there is what this is about. "Make it bigger" may be about anything."""
         if wish.do == "design":
             return bool(wish.board or self._board(wish.name) or ELECTRONIC.search(wish.name))
+        if wish.do == "send":  # not a report to the board of the club
+            return self.monitor.is_there() and not re.search(
+                r"\b(?:file|report|mail|letter|document|photo|picture|message)\b", wish.name, re.I)
+        if wish.do == "crashed":
+            # "Why does my ESP32 restart" has usual causes. What it said itself is better
+            return self.monitor.is_down() or not wish.name and bool(re.search(
+                r"\b(?:board|arduino|esp|backtrace|guru|stack)", text, re.I))
         if wish.do == "change":
             named = re.search(rf"\b(?:{asked.BOX}|lid|walls?|vents?|board)\b|{asked.CONNECTOR}",
                               text, re.I)
@@ -631,6 +642,7 @@ class Bench:
         self.brain.step(f"writing {built.name} to the board on {port}")
         try:
             firmware.upload(built, port)
+            self.monitor.put(built, port)
         finally:
             if listening:
                 self.brain.serial.start(port)

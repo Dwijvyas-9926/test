@@ -73,7 +73,7 @@ from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
 from .web import Web, WebError, fetch
 from .windows import IS_WINDOWS
-from .workshop import formulas, labels
+from .workshop import crashes, formulas, labels
 from .workshop import tools as workshop_tools
 from .workshop.bench import Bench
 
@@ -1654,9 +1654,9 @@ class Brain:
         return [line.partition("  ")[2] for line in lines]
 
     def _board_crashed(self, line: str) -> None:
-        self.notice(
-            f"Your board just crashed: {line.strip()[:150]}\nType \"what changed\" to look."
-        )
+        found = crashes.read(self.serial_tail())
+        self.notice(f"Your board just crashed. {found.why if found else line.strip()[:150]} Say "
+                    "\"why did it crash\" for the line and what to do.")
 
     # Status
 

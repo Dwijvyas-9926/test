@@ -399,11 +399,13 @@ STOCK = r"(?:parts|stock|inventory|components|drawers?|parts list|parts box)"
 CODE = (r"(?:(?:arduino |platformio )?(?:sketch|firmware|code|program)|arduino file"
         r"|platformio project)")
 BOARD = r"(?:board|arduino|esp ?\d+\w*|microcontroller|controller|nano|uno|mega|pico|nodemcu)"
+SERIAL = (r"(?:serial(?: (?:port|monitor|output|console|log|data|line))?|uart"
+          r"(?: output| log)?)")
 ONTO = (r"(?: (?:to|on|onto|in|into) (?:the |my |an? )?"
         rf"(?P<place>com ?\d+|(?:[\w.-]+ ){{0,3}}{BOARD}))")
 ASKED: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, pattern in (
-    ("flash", rf"(?:(?:compile|build) (?:it )?and )?(?:upload|flash|burn|put|load) (?:the |my "
-              rf"|this )?(?P<name>it|(?:[\w.-]+ ){{0,3}}{CODE}){ONTO}"),
+    ("flash", rf"(?:(?:compile|build) (?:it )?and )?(?:upload|flash|burn|put|load|send) (?:the "
+              rf"|my |this )?(?P<name>it|(?:[\w.-]+ ){{0,3}}{CODE}){ONTO}"),
     ("flash", rf"(?:(?:compile|build) (?:it )?and )?(?:upload|flash|burn) (?:the |my |this )?"
               rf"(?P<name>(?:[\w.-]+ ){{0,3}}{CODE})"),
     ("flash", rf"(?:compile and )?(?:upload|flash|burn) (?P<name>.+?){ONTO}"),
@@ -415,6 +417,24 @@ ASKED: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, pat
                 r"|mistakes))?"),
     ("compile", rf"(?:does|will) (?:the |my |this )?(?P<name>(?:[\w.-]+ ){{0,3}}{CODE}) (?:compile"
                 r"|build)"),
+    ("listen", rf"(?:record|log|open|start|watch|monitor|listen to)(?: recording| logging)? (?:the "
+               rf"|my |a )?{SERIAL}(?: (?:on|of|from|at) (?:the |my )?(?P<place>com ?\d+|{BOARD}))?"
+               r"(?: (?:at|with) (?P<count>\d{4,7})(?: baud)?)?"),
+    ("listen", rf"(?:listen to|monitor|record) (?:the |my )?(?P<place>{BOARD}|com ?\d+)(?: (?:at"
+               r"|with) (?P<count>\d{4,7})(?: baud)?)?"),
+    ("hears", rf"(?:what (?:does|did|is) (?:the |my )?{BOARD} (?:say|saying|said|print|printing"
+              rf"|send|sending)|(?:read|show|check)(?: me)? (?:the |my )?{SERIAL}|what(?:'s| is) "
+              rf"(?:on|in) (?:the |my )?{SERIAL})(?: (?:now|right now))?"),
+    ("quiet", rf"(?:stop|end|close)(?: recording| logging| watching| listening to)? (?:the |my )?"
+              rf"(?:{SERIAL}|{BOARD})"),
+    ("crashed", rf"(?:why|where|in which line) (?:did|does|has|is) (?:it|(?:the |my )?{BOARD}) "
+                r"(?:just )?(?:crash(?:ed|ing)?|panic|reboot|hang)(?: just now| again)?"
+                r"|(?:explain|decode|what was|what does) (?:the |this |that |my )?(?:last )?"
+                r"(?:crash|backtrace|guru meditation(?: error)?|stack ?trace|exception)"
+                r"(?: mean)?(?: of (?:the |my )?board)?"),
+    ("crashed", rf"why (?:does|is|did) (?:the |my )?(?P<name>{BOARD}) (?:keep |always "
+                r"|constantly )?(?:restart|reset|reboot|crash)(?:ing|s|ed)?"),
+    ("send", rf"(?:send|write|type) (?P<name>.+) (?:to|over|on) (?:the |my )?(?:{BOARD}|{SERIAL})"),
     ("plugged", r"(?:which|what) (?:(?:com|serial|usb) ?ports?|boards?) (?:is|are)(?: there"
                 r"| connected| plugged in| available| my .+ (?:on|at|connected to))"),
     ("plugged", rf"(?:is|are) (?:the |my |an? |any )?{BOARD}s? (?:connected|plugged in)"),
