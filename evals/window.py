@@ -75,12 +75,14 @@ main = until(lambda: shown("Benchmate"))
 check(f"the window opens ({time.time() - began:.1f}s)", main)
 desktop = Desktop()
 desktop.use((main, "Benchmate", "python.exe"))
-ready = until(lambda: "private and free" in desktop.read().lower(), 40)
+ready = until(lambda: "get you set up" in desktop.read(), 40)
 check(f"the first page is there ({time.time() - began:.1f}s)", ready)
 time.sleep(1)
 picture("first run")
-print(desktop.read())
 try:
+    for _ in range(4):
+        if "private and free" not in desktop.read().lower():
+            desktop.scroll(True)
     desktop.click(desktop.named("private and free"))
 except Exception:
     look_inside()

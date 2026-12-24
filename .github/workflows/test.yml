@@ -33,6 +33,9 @@ jobs:
       - run: python evals/desktop.py
         if: always()
         timeout-minutes: 8
+      - run: python evals/pill.py
+        if: always()
+        timeout-minutes: 3
       - name: Remove it again
         if: always()
         shell: cmd

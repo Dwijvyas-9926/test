@@ -21,8 +21,22 @@ from .app import App
 from .config import Config, data_dir
 
 SCREEN = Path(__file__).with_name("screen")
-BAR = (470, 176)
-SHOWS_BAR = {"wake", "approval", "reminder", "notice"}
+BAR = (470, 176)  # with something to read
+PILL = (420, 64)  # only listening
+SHOWS_BAR = {"approval", "reminder", "notice"}
+GROWS_BAR = {"reply", "error", "text"}  # if it is on screen already
+
+
+def background() -> str:
+    """The page's own colour for the moment before it is drawn, so nothing flashes."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\"
+                            "CurrentVersion\\Themes\\Personalize") as key:
+            light = winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
+    except OSError:
+        light = True
+    return "#F8F9F7" if light else "#181D1A"
 
 
 def page(view: str) -> str:
@@ -59,7 +73,7 @@ class Screen:
     def __init__(self, webview, title: str, view: str, call, **options):
         self.events: queue.Queue = queue.Queue()
         self.window = webview.create_window(
-            title, html=page(view), js_api=Bridge(call), background_color="#F8F9F7",
+            title, html=page(view), js_api=Bridge(call), background_color=background(),
             text_select=True, **options,
         )
         threading.Thread(target=self._send, daemon=True, name=f"{view}-events").start()
@@ -88,11 +102,13 @@ class Shell:
         self.quitting = False
         self.tray = None
         self.idle_since = time.time()
+        self.small, self.shown = True, False
+        self._moving = threading.Lock()
         self.app = App(config, self.send)
         self.app.shell = self
         user32 = ctypes.windll.user32
         user32.SetProcessDPIAware()
-        scale = user32.GetDpiForSystem() / 96
+        self.scale = scale = user32.GetDpiForSystem() / 96
         width, height = (user32.GetSystemMetrics(i) / scale for i in (0, 1))
         self.main = Screen(
             webview, "Benchmate", "main", self.app.call, width=int(min(1080, width * 0.94)),
@@ -102,7 +118,7 @@ class Shell:
         self.main.window.events.closing += self._closing
         self.bar = Screen(
             webview, "Benchmate bar", "bar", self.app.call, width=BAR[0], height=BAR[1],
-            min_size=(200, 80), hidden=True, frameless=True, on_top=True, focus=False,
+            min_size=(200, 60), hidden=True, frameless=True, on_top=True, focus=False,
             resizable=False,
         )
 
@@ -131,32 +147,73 @@ class Shell:
     def send(self, event: dict) -> None:
         self.main.events.put(event)
         self.bar.events.put(event)
-        if event["kind"] in SHOWS_BAR and not self.in_front():
+        kind = event["kind"]
+        if kind == "wake" or kind == "partial" and event.get("text"):
+            self.show_bar(small=True)  # wherever the user is, also in the main window
+        elif not self.in_front() and (kind in SHOWS_BAR or kind in GROWS_BAR and self.shown):
             self.show_bar()
 
     def in_front(self) -> bool:
         user32 = ctypes.windll.user32
         return user32.GetForegroundWindow() == self.main.handle
 
-    def show_bar(self) -> None:
-        """Bottom centre, above the taskbar, without taking the keyboard from what you do."""
-        from ctypes import wintypes
-
+    def show_bar(self, small: bool = False) -> None:
         self.idle_since = time.time()
-        user32, area, box = ctypes.windll.user32, wintypes.RECT(), wintypes.RECT()
-        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
-        user32.GetWindowRect(self.bar.handle, ctypes.byref(box))
-        x = (area.left + area.right - (box.right - box.left)) // 2
-        y = area.bottom - (box.bottom - box.top) - 16
-        # Always on top, no resize, do not activate, show.
-        user32.SetWindowPos(wintypes.HWND(self.bar.handle), wintypes.HWND(-1), x, y, 0, 0, 0x0051)
+        if self.shown and self.small == small or not self.bar.handle:
+            return
+        if self.small != small:
+            self.bar.events.put({"kind": "bar", "small": small})
+        slide, self.small, self.shown = not self.shown, small, True
+        threading.Thread(target=self._slide, args=(True, slide), daemon=True).start()
 
     def hide_bar(self) -> None:
-        ctypes.windll.user32.ShowWindowAsync(self.bar.handle, 0)
+        if self.shown:
+            self.shown = False
+            threading.Thread(target=self._slide, args=(False, True), daemon=True).start()
+
+    def _slide(self, up: bool, move: bool) -> None:
+        """Bottom centre of the screen in use, above the taskbar and all windows. It never takes
+        the keyboard from what the user does."""
+        from ctypes import wintypes
+
+        user32, handle = ctypes.windll.user32, wintypes.HWND(self.bar.handle)
+        with self._moving:
+            if up:
+                # Rounded corners, where Windows has them (11).
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    handle, 33, ctypes.byref(ctypes.c_int(2)), 4)
+            x, y, width, height = self._place()
+            for step in range(1 if not move else 9):
+                if up != self.shown:
+                    return  # it was asked for, or sent away, in the meantime
+                part = 1 if not move else (step + 1) / 9
+                part = 1 - (1 - part) ** 3 if up else 1 - part ** 2
+                # Above everything, not activated, shown, without waiting for the window.
+                user32.SetWindowPos(handle, wintypes.HWND(-1), x,
+                                    y + int((1 - part) * (height + 16)), width, height, 0x4050)
+                time.sleep(0.014)
+            if not up:
+                user32.ShowWindowAsync(handle, 0)
+
+    def _place(self) -> tuple[int, int, int, int]:
+        from ctypes import wintypes
+
+        class Monitor(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT),
+                        ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+        user32, info = ctypes.windll.user32, Monitor()
+        info.size = ctypes.sizeof(info)
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        front = wintypes.HWND(user32.GetForegroundWindow())
+        user32.GetMonitorInfoW(
+            ctypes.c_void_p(user32.MonitorFromWindow(front, 1)), ctypes.byref(info))
+        width, height = (int(n * self.scale) for n in (PILL if self.small else BAR))
+        area = info.work
+        return (area.left + area.right - width) // 2, area.bottom - height - 16, width, height
 
     def _hide_bar_when_done(self) -> None:
         while not self.quitting:
-            time.sleep(0.5)
+            time.sleep(0.3)
             voice, brain = self.app.voice, self.app.brain
             active = voice and voice.state in ("listening", "speaking", "thinking")
             working = any(t.id in self.app.spoken for t in list(brain.tasks.values()) if t.busy)
@@ -164,7 +221,9 @@ class Shell:
                 continue
             if active or working or self.app.questions:
                 self.idle_since = time.time()
-            if self.in_front() or time.time() - self.idle_since > 7:
+            # The main window shows answers itself. A pill that heard nothing goes away soon.
+            if self.in_front() and not self.small or \
+                    time.time() - self.idle_since > (0.8 if self.small else 7):
                 self.hide_bar()
 
     # Things the page asks of the windows
@@ -193,8 +252,7 @@ class Shell:
             self.open_window()
             return
         self.app.listen()
-        if not self.in_front():
-            self.show_bar()
+        self.show_bar(small=True)
 
     def _closing(self) -> bool | None:
         if self.quitting:

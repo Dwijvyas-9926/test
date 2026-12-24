@@ -452,6 +452,8 @@ class Brain:
 
     def clipboard_text(self) -> str:
         """What is copied right now, in words. The text in a picture is read from it."""
+        if clips.is_private():
+            raise ToolError("That copy is marked private, so I won't read it.")
         clip = clips.read()
         if clip.kind != "picture":
             return str(clip)

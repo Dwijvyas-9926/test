@@ -30,7 +30,7 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 
 ## What sets it apart
 
-**It works behind you.** End a request with "in the background" and it reads and fills windows without bringing them to the front. If a program only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
+**It works behind you.** End a request with "in the background" and it reads and fills windows while yours stays in front. If a program pushes itself forward, Benchmate puts yours back at once. If one only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
 
 **Watch me.** Say "watch me", do a job once, then "done, call it weekly backup". It remembers the buttons by name, not by position, and repeats the job when you say "weekly backup". Password fields are never recorded.
 
@@ -50,7 +50,7 @@ You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloa
 2. Double-click `setup.bat`.
 3. In the window that opens, pick your AI and your voice.
 
-It then starts with Windows and listens for its name. `Ctrl+Alt+Space` also works. New versions install from inside the app.
+It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. `Ctrl+Alt+Space` also works. New versions install from inside the app.
 
 **Coming from an older version?** Run the new `setup.bat`, check that it works, then delete the old folder. Your memory, routines and settings are kept in `%APPDATA%\Benchmate`, so nothing is lost.
 

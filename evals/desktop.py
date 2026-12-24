@@ -17,7 +17,7 @@ from pathlib import Path
 
 from show import picture
 
-from benchmate import system, windows
+from benchmate import clips, seeing, system, windows
 from benchmate.desktop import ControlError, Desktop
 from benchmate.patience import Watch, wait
 from benchmate.teach import Teacher
@@ -69,8 +69,12 @@ if options.program:
     found = check("find the program", lambda: window(name, 5))
     print(check("read it", lambda: desktop.use(found)))
     check("import the file", lambda: desktop.open_file(found, Path(options.file), options.keys))
-    time.sleep(6)
+    time.sleep(8)
     picture("file imported")
+    said = str(desktop.use(window(name, 5)))
+    print(said)
+    check("the file is in the program", lambda: need(
+        said + " ".join(t for t, _ in seeing.screen((0, 0, 1024, 768))), Path(options.file).stem))
     sys.exit(1 if failed else 0)
 
 (folder / "hello.txt").write_text("Words from a file.")
@@ -132,12 +136,13 @@ def edge(name, size="900,600"):
 edge("writing_page.html")
 writing = check("find the page to write in", lambda: window("Assistant test"))
 time.sleep(3)
-fronts, over = set(), threading.Event()
+fronts, over = [], threading.Event()
 
 
 def watch_the_front():
-    while not over.wait(0.02):
-        fronts.add(system.in_front())
+    while not over.wait(0.005):
+        if system.in_front() not in (0, None, second[0]):
+            fronts.append(time.perf_counter())
 
 
 forward = system.bring_forward
@@ -171,13 +176,12 @@ for start in ("another chat is open", "the window is minimised"):
                 desktop.peek(writing[0]), "The page has: Use 2300 KV"))
     over.set()
     system.bring_forward = forward
-    check("nothing came to the front", lambda: need(str(fronts == {second[0]}), "True"))
-    print(fronts, second[0], chat[0], writing[0])
+    flash = sum(b - a for a, b in zip(fronts, fronts[1:], strict=False) if b - a < 0.05)
+    check(f"the user's window stayed in front ({flash * 1000:.0f} ms away from it)",
+          lambda: need(str(flash < 0.4), "True"))
 
 # The clipboard keeps what the user had on it, whatever Benchmate pastes meanwhile
 from PIL import Image  # noqa: E402
-
-from benchmate import clips, seeing  # noqa: E402
 
 history = clips.History()
 clips.write("copied by the user\nsecond line")
@@ -209,6 +213,7 @@ desktop.use(folder_window)
 check("select a file by name", lambda: need(
     desktop.click(desktop.named(drawing.name)), "AVION"))
 check("files selected in Explorer", lambda: need(system.selected_files(), drawing.name))
+system.arrange(folder_window[1], "close")
 print("INFO drives", system.removable_drives())
 
 art = Path(__file__).with_name("drawn_page.html").resolve().as_uri()

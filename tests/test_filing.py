@@ -93,3 +93,12 @@ def test_clipboard_history(make_brain, monkeypatch):
     brain.run("what is 15% of 800")
     brain.run("copy your answer")
     assert "120" in pasted[-1]
+
+
+def test_the_ai_needs_the_user_to_mention_the_clipboard(make_brain, monkeypatch):
+    brain, asked = make_brain(), []
+    brain.clips.add(clips.Clip("text", "my address"))
+    monkeypatch.setattr(brain, "approve", lambda request: asked.append(request.title) or False)
+    assert "my address" not in brain.toolbox.execute(
+        "clipboard", {"action": "history"}, brain.approve).text
+    assert asked == ["Look at what you copied?"]

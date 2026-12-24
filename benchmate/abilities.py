@@ -332,6 +332,13 @@ def build(brain: Brain) -> list[Tool]:
             spoken=f"Put it into {app}?",
         ))
 
+    def plan_clipboard(action, **given):
+        # What was copied can be anything, so a web page must not be able to talk the AI into it.
+        return Plan(_guard(lambda: do_clipboard(action, **given)), Approval(
+            "Look at what you copied?", "Everything copied lately" if action == "history" else
+            "Your clipboard", named="clipboard copied copy paste",
+        ) if action in ("read", "history") else None)
+
     def do_clipboard(action, text="", files=()):
         if action == "write":
             clips.write(text)
@@ -585,12 +592,12 @@ def build(brain: Brain) -> list[Tool]:
                 "lock", "sleep", "shut_down", "restart", "dark_mode", "light_mode", "screenshot",
             ]}, "value": NUMBER, "name": TEXT}, ["action"], plan_control, "desktop", True,
         ),
-        simple(
+        Tool(
             "clipboard",
             "Read the clipboard (also the text in a copied picture), write text to it, put files "
             "on it, or list what was copied earlier.",
             {"action": {"type": "string", "enum": ["read", "write", "files", "history"]},
-             "text": TEXT, "files": {"type": "array", "items": TEXT}}, ["action"], do_clipboard,
+             "text": TEXT, "files": {"type": "array", "items": TEXT}}, ["action"], plan_clipboard,
             "desktop",
         ),
         simple(

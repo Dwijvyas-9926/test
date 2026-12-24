@@ -102,6 +102,25 @@ def test_first_run_then_every_page(screen):
     app.close()
 
 
+def test_the_wake_phrase_shows_a_small_listening_pill(screen, ai):
+    app = screen("bar", ready=True)
+    page = app.page
+    page.set_viewport_size({"width": 340, "height": 64})
+    app.send({"kind": "wake"})
+    app.pump(0.4)
+    assert page.inner_text(".words") == "Listening"
+    ring = "getComputedStyle(document.querySelector('#mic'), '::before').animationName"
+    assert page.evaluate(ring) == "ring"
+    app.send({"kind": "partial", "text": "copy the last message from Ravi on WhatsApp"})
+    app.pump(0.4)
+    hidden = "(b => b.scrollWidth - b.clientWidth - b.scrollLeft)(document.querySelector('.words'))"
+    assert abs(page.evaluate(hidden)) < 2  # the newest words are the ones on view
+    app.send({"kind": "voice", "state": "asleep"})
+    app.pump(0.4)
+    assert page.evaluate(ring) == "none"
+    app.close()
+
+
 def test_the_small_bar_shows_what_is_said_and_asked(screen, ai):
     app = screen("bar", ready=True)
     ai.replies.append("It is a sensor.")

@@ -94,7 +94,7 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; }
 
 /* Lists and settings */
 .page h1 { font-size: 27px; font-weight: 580; letter-spacing: -.02em; }
-.page h2.head { font-size: 17px; font-weight: 620; margin: 34px 0 4px; }
+h2.head { font-size: 17px; font-weight: 620; margin: 34px 0 4px; }
 .lead { color: var(--muted); margin-top: 6px; max-width: 60ch; white-space: pre-wrap; }
 .list { list-style: none; border-top: 1px solid var(--line); margin-top: 10px; }
 .list li { display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -135,6 +135,16 @@ body.bar { background: var(--surface); overflow: hidden; }
 .barbox .scope { grid-template-columns: 40px minmax(0, 1fr); gap: 12px; }
 .barbox .mic { width: 40px; height: 40px; } .barbox .trace { height: 40px; }
 .barbox .words { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15.5px; line-height: 1.42; padding-top: 6px; }
+/* Listening, wherever the user is: one line, with a ring that pulses */
+.small .barbox { grid-template: 1fr / 38px minmax(0, 1fr) 92px; gap: 0 14px; align-items: center; padding: 0 18px 0 14px; }
+.small .barbox .scope { display: contents; } .small .barbox .trace { order: 2; height: 34px; }
+.small .barbox .mic { width: 38px; height: 38px; position: relative; } .small .barbox .mic svg { width: 18px; height: 18px; }
+.small .barbox .words { order: 1; padding: 0; white-space: nowrap; overflow: hidden; font-size: 16px; font-weight: 520; }
+.small .barbox .words.cut { mask-image: linear-gradient(90deg, transparent, #000 26px); }
+.small #approvals { display: none; }
+.small [data-voice="listening"] .mic::before, .small [data-voice="listening"] .mic::after { content: ""; position: absolute; inset: -1px; border-radius: 50%; border: 2px solid var(--accent); animation: ring 1.7s cubic-bezier(.2,.6,.35,1) infinite; }
+.small .barbox .mic::after { animation-delay: .85s !important; }
+@keyframes ring { from { transform: scale(1); opacity: .75; } to { transform: scale(1.62); opacity: 0; } }
 .barbox .approval { margin: 6px 0 0; border: 0; padding: 0; background: none; }
 .barbox .approval pre { max-height: 118px; margin: 6px 0 8px; }
 
@@ -318,10 +328,15 @@ const on = {
   withdraw(e) { state.questions.delete(e.id); paintQuestions(); },
   answered(e) { state.questions.delete(e.id); paintQuestions(); },
   status(e) { state.status = e.text; paintStatus(); },
-  voice(e) { state.voice = e.state; if (e.note != null) state.hello.voice_note = e.note; if (e.state === "asleep") state.partial = ""; paintVoice(); if (isBar) words(state.shown || ""); },
+  voice(e) { state.voice = e.state; if (e.note != null) state.hello.voice_note = e.note; if (e.state === "asleep") state.partial = ""; paintVoice(); if (isBar) words(state.shown || "", state.mine); },
   partial(e) { state.partial = e.text; paintVoice(); if (isBar && e.text) words(e.text, true); },
   level(e) { state.level = Math.max(state.level, e.value); },
-  wake() { state.partial = ""; if (isBar) words(""); },
+  wake() {
+    state.partial = ""; if (!isBar) return;
+    state.voice = "listening"; paintVoice(); words("");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) $("#mic").animate([{ transform: "scale(.55)" }, { transform: "scale(1.12)", offset: .6 }, { transform: "scale(1)" }], { duration: 340, easing: "ease-out" });
+  },
+  bar(e) { document.body.classList.toggle("small", e.small); words(state.shown || "", state.mine); },
   changed() { if (["today", "memory", "routines"].includes(state.page)) show(state.page); },
   async settings() { state.hello = await call("hello"); paintVoice(); },
   download(e) { state.download = e; paintDownload(); },
@@ -517,16 +532,16 @@ async function firstRun() {
 
 /* The small bar */
 function buildBar() {
-  document.body.className = "bar";
+  document.body.className = "bar small";
   document.body.replaceChildren(el("div", { className: "barbox", "data-voice": "off" },
     el("div", { className: "scope" }, $("#mic"), el("div", { className: "trace" }, canvas)),
     el("div", { className: "words", "aria-live": "polite", title: "Open Benchmate", on: { click: () => call("open_window") } }), el("div", { id: "approvals" })));
 }
 function words(text, mine) {
   if (!isBar) return;
-  state.shown = text; const box = $(".words");
-  box.textContent = text || (state.voice === "listening" ? "Listening" : ""); box.style.color = mine ? "var(--muted)" : "";
-  box.scrollTop = mine ? 0 : box.scrollTop;
+  state.shown = text; state.mine = mine; const box = $(".words"), small = document.body.classList.contains("small");
+  box.textContent = text || { listening: "Listening", thinking: "Working" }[state.voice] || ""; box.style.color = mine && !small ? "var(--muted)" : "";
+  box.scrollLeft = small && mine ? box.scrollWidth : 0; box.classList.toggle("cut", box.scrollLeft > 0); if (mine) box.scrollTop = 0;
 }
 
 async function begin(given) {

@@ -125,6 +125,14 @@ def _of_place(name: str) -> property:
                     lambda self, value: setattr(self._place(), name, value))
 
 
+def _parents(control) -> list[int]:
+    out = []
+    while control and len(out) < 12:
+        out.append(control.NativeWindowHandle)
+        control = control.GetParentControl()
+    return out
+
+
 class Desktop:
     """Everything runs on one thread, because Windows ties this interface to the thread using it."""
 
@@ -326,9 +334,7 @@ class Desktop:
             dialog = root.WindowControl(searchDepth=2, ClassName="#32770")
             if not dialog.Exists(8, 0.3):
                 raise ControlError(f"{window[1]} did not show an Open window for {keys}.")
-            name = dialog.EditControl(AutomationId="1148")
-            if not name.Exists(3):
-                raise ControlError("I could not find the file name box.")
+            name = self._file_name_box(ui, dialog)
             name.GetValuePattern().SetValue(str(file))
             name.SendKeys("{Enter}", waitTime=0.5)
             for _ in range(20):
@@ -337,6 +343,23 @@ class Desktop:
                 time.sleep(0.2)
             raise ControlError(f"{window[1]} did not accept {file.name}.")
         return self._call(job)
+
+    @staticmethod
+    def _file_name_box(ui, dialog):
+        """Open dialogs come in several builds, and all of them start in the file name box."""
+        until = time.time() + 6
+        while time.time() < until:
+            for box in (dialog.EditControl(AutomationId="1148"),
+                        dialog.ComboBoxControl(AutomationId="1148").EditControl(),
+                        dialog.EditControl(RegexName="(?i)file name")):
+                if box.Exists(0.3, 0.1):
+                    return box
+            here = ui.GetFocusedControl()
+            if here and here.ControlTypeName == "EditControl" and (
+                    here.GetTopLevelControl().NativeWindowHandle == dialog.NativeWindowHandle
+                    or dialog.NativeWindowHandle in _parents(here)):
+                return here
+        raise ControlError("I could not find the file name box.")
 
     # Messages, in WhatsApp or any chat program built the same way
 
@@ -389,7 +412,7 @@ class Desktop:
             return self._chat_title(ui, person, 1)
         rows = self._chat_rows(ui, person)
         if not rows:  # not in the list on screen, so search without taking the keyboard
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), self._unseen():
                 self._field(ui, r"search", 1).GetValuePattern().SetValue(person)
                 time.sleep(1.5)
                 rows = self._chat_rows(ui, person)
@@ -397,8 +420,9 @@ class Desktop:
             box = row.BoundingRectangle
             for way in (lambda: self._invoke(ui, row), lambda: system.click_behind(
                     self._window[0], (box.left + box.right) // 2, (box.top + box.bottom) // 2)):
-                way()
-                time.sleep(1.2)
+                with self._unseen():
+                    way()
+                    time.sleep(1.2)
                 with contextlib.suppress(ControlError):
                     return self._chat_title(ui, person, 1)
         return self._search_chat(ui, person)
@@ -445,8 +469,9 @@ class Desktop:
                 before = ""  # only the grey hint
             wanted = " ".join(text.split())
             if pattern and not pattern.IsReadOnly and not before:
-                pattern.SetValue(text)
-                time.sleep(0.5)
+                with self._unseen():
+                    pattern.SetValue(text)
+                    time.sleep(0.5)
                 if wanted in " ".join((pattern.Value or "").split()):
                     return f"Put it in {window[1]}. It is not sent."
             # Something is written there already, or it only accepts pasting.
@@ -560,6 +585,32 @@ class Desktop:
             raise ControlError("That window was closed.")
         return root
 
+    @contextlib.contextmanager
+    def _unseen(self):
+        """Some programs, browsers above all, come forward when they are used from behind.
+        Do it in a pause of the user's typing, and give the front back at once."""
+        front, target = system.in_front(), self._window[0]
+        if not self.quiet or self._borrowed or front == target:
+            yield
+            return
+        end = time.time() + 5
+        while system.idle_seconds() < 0.6 and time.time() < end:
+            time.sleep(0.1)
+        over = threading.Event()
+
+        def keep():
+            while not over.wait(0.01):
+                if system.in_front() == target:
+                    system.bring_forward(front)
+        guard = threading.Thread(target=keep, daemon=True, name="front")
+        guard.start()
+        try:
+            yield
+            time.sleep(0.3)
+        finally:
+            over.set()
+            guard.join()
+
     def _front(self, ui):
         root = self._root(ui)
         if self.quiet and not self._borrowed and system.in_front() != self._window[0]:
@@ -609,7 +660,8 @@ class Desktop:
         ):
             found = control.GetPattern(pattern)
             if found:
-                getattr(found, action)()
+                with self._unseen():
+                    getattr(found, action)()
                 return True
         return False
 
