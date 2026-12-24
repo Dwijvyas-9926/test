@@ -33,6 +33,7 @@ from . import (
     seeing,
     sites,
     state,
+    stopping,
     system,
     vault,
     windows,
@@ -180,6 +181,7 @@ class Brain:
         self.schedule = Schedule(self.store)
         self.policy = Policy(config)
         self.index = Index(home / "index.db", self.policy)
+        self.index.busy = self.working
         self.web = Web()
         for url in config.websites:
             self.web.learn(url)
@@ -194,6 +196,7 @@ class Brain:
             self.policy, self.index, home / "backups", ActionLog(home / "actions.jsonl"),
             self.memory, read_chars=6000 if config.provider in ("local", "groq") else 40_000,
         )
+        self.toolbox.programs_file = home / "programs.json"
         self.toolbox.add(abilities.build(self))
         self.toolbox.choose = self.choose
         self.toolbox.met = self.names.met
@@ -212,6 +215,7 @@ class Brain:
         self._ai = None
         self._ai_lock = threading.Lock()
         self._closing = threading.Event()
+        self._indexed = False
         self.told: dict[str, float] = {}  # when each warning was last given
         with contextlib.suppress(OSError, ValueError):  # nothing yet, or damaged
             self.told = dict(json.loads((data_dir() / "told.json").read_text(encoding="utf-8")))
@@ -241,8 +245,11 @@ class Brain:
         if task.agent:
             task.agent.stop.set()
 
+    def working(self) -> bool:
+        return any(t.busy for t in list(self.tasks.values()))
+
     def _work(self, task: Task, text: str) -> None:
-        with task.lock:
+        with task.lock, stopping.by(task.stop):
             self._here.task = task
             try:
                 if corrected := self.names.correction(text, self.last_request):
@@ -289,6 +296,10 @@ class Brain:
                     self.last_request != said)
                 self.memory.add_history(self.last_request if meant else text, reply)
                 self.emit("reply", task.id, reply)
+            except stopping.Stopped as end:
+                self.last_reply = str(end)
+                self.memory.add_history(text, str(end))
+                self.emit("reply", task.id, str(end))
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
                 self.memory.add_history(text, f"{FAILED}{error}")
                 self.emit("reply" if str(error) == LEFT else "error", task.id, str(error))
@@ -303,12 +314,11 @@ class Brain:
         """Do it the way that worked before, without asking the AI. None if there is none."""
         out, way = [], self.memory.known_way(text)
         for tool, arguments in way:
-            if self.stopped():
-                return "\n".join([*out, "Stopped."])
             if tool not in self.toolbox.tools:
                 return None
             self.step(tool.replace("_", " "))
-            result = self.toolbox.execute(tool, arguments, self.approve)
+            with self.telling(out):
+                result = self.toolbox.execute(tool, arguments, self.approve)
             if result.outcome == "declined":
                 return "\n".join([*out, "Okay, I left it."])
             if not result.ok:  # something changed since then
@@ -320,6 +330,16 @@ class Brain:
         if out:
             self._habit(text, way)
         return "\n".join(out) or None
+
+    @staticmethod
+    @contextlib.contextmanager
+    def telling(out: list[str]):
+        """Someone who stops a job of several steps is told what was done before."""
+        try:
+            stopping.check()
+            yield
+        except stopping.Stopped as end:
+            raise stopping.Stopped("\n".join([*out, str(end)])) from end
 
     def _habit(self, text: str, steps: list[tuple[str, dict]]) -> None:
         if self.memory.note_habit(text, steps):
@@ -425,8 +445,10 @@ class Brain:
             return "Okay, I left them."
         for window in there:
             system.arrange("", "close", window)
-        time.sleep(1.5)
-        left = system.windows_open()
+        for _ in range(30):
+            stopping.sleep(0.05)
+            if not (left := system.windows_open()):
+                break
         return "Closed them all." if not left else (
             f"Closed {len(there) - len(left)}. Still open, probably asking whether to save: "
             + ", ".join(w[1][:40] for w in left[:4]) + ".")
@@ -561,9 +583,11 @@ class Brain:
             return True
         question = Question(request, task.id if task else 0)
         self.emit("approval", question.task_id, question)
-        while not question.answered.wait(0.2):
+        while not question.answered.wait(stopping.LOOK):
             if self._closing.is_set() or self.stopped():
                 self.emit("withdraw", question.task_id, question)
+                if self.stopped():
+                    raise stopping.Stopped
                 return False
         if question.always and request.remember:
             self.memory.allow(request.remember)
@@ -605,10 +629,10 @@ class Brain:
         task = self._current()
         choice.task_id = task.id if task else 0
         self.emit("choice", choice.task_id, choice)
-        while not choice.answered.wait(0.2):
+        while not choice.answered.wait(stopping.LOOK):
             if self._closing.is_set() or self.stopped():
                 self.emit("withdraw", choice.task_id, choice)
-                raise ToolError("Stopped.")
+                raise stopping.Stopped
         return choice
 
     @contextlib.contextmanager
@@ -947,7 +971,8 @@ class Brain:
                 with self.only_looking():
                     plan = self.toolbox.plan("start_app", {"name": plain})
                 new = "new " if ANOTHER.match(plain) else ""
-                return lambda: self.open_app(plan.approval.named, new)
+                named = plan.approval.named if plan.approval else plain  # open already
+                return lambda: self.open_app(named, new)
             except Unclear:
                 several = True
             except (ToolError, OSError):
@@ -986,9 +1011,9 @@ class Brain:
             try:
                 return self.desktop.find(name)
             except ControlError:
-                if time.time() > end or self.stopped():
+                if time.time() > end:
                     raise
-                time.sleep(0.5)
+                stopping.sleep(0.1)
 
     def _start_fusion(self) -> None:
         for name in ("Autodesk Fusion", "Autodesk Fusion 360"):
@@ -1122,8 +1147,8 @@ class Brain:
         if new and there:
             self.toolbox.plan("start_app", {"name": f"new {app}"}).run()
             window, end = None, time.time() + 15
-            while not window and time.time() < end and not self.stopped():
-                time.sleep(0.2)
+            while not window and time.time() < end:
+                stopping.sleep(0.1)
                 old = {w[0] for w in there}
                 window = next((w for w in system.windows_of(app) if w[0] not in old), None)
             if window is None:
@@ -1489,10 +1514,9 @@ class Brain:
             return "Your routines: " + ", ".join(names)
         out = []
         for tool, arguments in json.loads(rows[0][0]):
-            if self.stopped():
-                return "\n".join([*out, "Stopped."])
             self.step(f"{tool.replace('_', ' ')}")
-            result = self.toolbox.execute(tool, arguments, self.approve, trusted=True)
+            with self.telling(out):
+                result = self.toolbox.execute(tool, arguments, self.approve, trusted=True)
             out.append(result.text)
             if not result.ok:
                 raise ToolError(
@@ -1610,15 +1634,21 @@ class Brain:
 
     def _repeat(self, job: Callable, seconds: float) -> None:
         while not self._closing.is_set():
+            while seconds >= 30 and self.working() and not self._closing.is_set():
+                self._closing.wait(0.25)  # what the user asked for comes first
+            begun = time.monotonic()
             try:
                 job()
             except Exception as error:  # keep watching even if one round fails
                 if not self._closing.is_set():
                     self.emit("status", 0, f"{job.__name__.strip('_')}: {error}")
-            self._closing.wait(seconds)
+            # On a slow or full laptop this may take minutes. It may never take most of the time.
+            self._closing.wait(max(seconds, 10 * (time.monotonic() - begun)))
 
     def _refresh_index(self) -> None:
-        self.emit("status", 0, "Updating file search...")
+        if not self._indexed:
+            self.emit("status", 0, "Getting to know your files. You can use everything meanwhile.")
+        self._indexed = True
         self.emit("status", 0, f"{self.index.refresh():,} files searchable")
 
     def _run_due(self) -> None:

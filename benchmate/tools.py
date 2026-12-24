@@ -7,6 +7,7 @@ approval, nothing happens until the user accepts exactly what the approval shows
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 
 from send2trash import send2trash
 
-from . import documents, system, windows
+from . import documents, stopping, system, windows
 from .actionlog import ActionLog
 from .index import Index
 from .memory import Memory
@@ -205,6 +206,7 @@ class Toolbox:
         self.memory = memory
         self.read_chars = read_chars
         self.moved: list[tuple[Path, Path]] = []  # the last move, so it can be undone
+        self.programs_file: Path | None = None  # keeps the two lists below between starts
         self._apps: list[dict] | None = None
         self._programs: list[dict] | None = None
         self.met: Callable | None = None  # told about people the user wrote to
@@ -323,6 +325,9 @@ class Toolbox:
                     self.met(str(arguments.get("person", "")))
         except ToolError as error:
             outcome, text = "refused or failed", str(error) + self._hint(arguments)
+        except stopping.Stopped:
+            self.log.write(name, "stopped", arguments if isinstance(arguments, dict) else {})
+            raise
         except Exception as error:  # one broken tool must not lose the conversation
             text = f"{type(error).__name__}: {error}"
         details = arguments if isinstance(arguments, dict) else {"input": str(arguments)}
@@ -442,18 +447,36 @@ class Toolbox:
 
     def apps(self) -> list[dict]:
         if self._apps is None:
-            self._apps = windows.list_apps()
+            self._apps = self._kept("apps") or stopping.unless(windows.list_apps)
         return self._apps
+
+    def _kept(self, what: str) -> list[dict]:
+        """The list as it was the last time, so that the first request after a start is quick."""
+        try:
+            return json.loads(self.programs_file.read_text(encoding="utf-8"))[what]
+        except (AttributeError, OSError, ValueError, KeyError, TypeError):
+            return []
 
     def look_for_programs(self) -> None:
         """Ahead of time and now and then, so that opening something never waits for it."""
         if windows.IS_WINDOWS:
             self._apps = windows.list_apps()
             self._programs = windows.list_programs()
+            if self.programs_file:
+                self.programs_file.write_text(json.dumps(
+                    {"apps": self._apps, "programs": self._programs}), encoding="utf-8")
 
     def _start_app(self, name: str) -> Plan:
         another = ANOTHER.match(name)
         name = re.sub(r" window$", "", name[another.end():]) if another else name
+        name = re.sub(r"(?<=\w) (?:web )?(?:app|browser|application|program)$", "", name.strip(),
+                      flags=re.I)
+        if not another and (there := system.windows_of(name)):  # needs no list and no yes
+            def show():
+                system.bring_forward(there[0][0])
+                shown = name[:1].upper() + name[1:]
+                return f"{shown} is open already, so I brought it to the front."
+            return Plan(show)
         app = self._which(name, self.apps())
 
         def run():
@@ -481,7 +504,7 @@ class Toolbox:
         """The program file behind a spoken name, as {"Name", "Target"}."""
         if self._programs is None:
             try:
-                self._programs = windows.list_programs()
+                self._programs = self._kept("programs") or stopping.unless(windows.list_programs)
             except (OSError, ValueError, subprocess.SubprocessError):
                 return None
         try:
@@ -531,10 +554,19 @@ class Toolbox:
             if destination.exists():
                 raise ToolError(f"{destination} already exists.")
             destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if copy and source.is_dir():
+                    shutil.copytree(source, destination, copy_function=stopping.copy)
+                elif copy:
+                    stopping.copy(source, destination)
+                else:
+                    shutil.move(source, destination, copy_function=stopping.copy)
+            except stopping.Stopped:  # nothing is taken away before all of it is copied
+                if source.exists() and destination.is_dir():
+                    shutil.rmtree(destination, ignore_errors=True)
+                raise
             if copy:
-                (shutil.copytree if source.is_dir() else shutil.copy2)(source, destination)
                 return
-            shutil.move(source, destination)
             self.moved.append(pair)
 
         def run():
@@ -612,6 +644,7 @@ class Toolbox:
         """Do every item, and report failures one by one instead of stopping halfway."""
         failed = []
         for item in items:
+            stopping.check()
             try:
                 action(item)
             except (OSError, ToolError) as error:

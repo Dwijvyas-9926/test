@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import anthropic
 
+from . import stopping
 from .agent import Agent, AgentError, describe
 from .config import Config
 
@@ -21,10 +22,10 @@ class ClaudeClient:
             # If a safety filter declines the request, the API retries it on another model.
             request |= {"fallbacks": "default", "betas": [FALLBACK_BETA]}
         try:
-            return self.api.beta.messages.create(
+            return stopping.unless(lambda: self.api.beta.messages.create(
                 model=self.config.model_name, max_tokens=16000, thinking={"type": "adaptive"},
                 output_config={"effort": self.config.effort}, **request,
-            )
+            ))
         except anthropic.AuthenticationError as error:
             raise AgentError("The Claude key or sign-in was rejected. See Settings.") from error
         except anthropic.RateLimitError as error:

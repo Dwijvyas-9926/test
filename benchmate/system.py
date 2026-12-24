@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import stopping
 from .windows import IS_WINDOWS, _require_windows
 
 KEYS = {
@@ -104,10 +105,12 @@ def media(action: str) -> str:
 
 def _powershell(script: str) -> str:
     _require_windows()
-    done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW, text=True,
-    )
+    try:
+        done = stopping.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script], 30,
+            creationflags=subprocess.CREATE_NO_WINDOW, text=True)
+    except subprocess.TimeoutExpired:
+        raise ControlError("Windows did not answer in half a minute.") from None
     if done.returncode:
         raise ControlError((done.stderr or "Windows refused.").strip().splitlines()[0][:200])
     return done.stdout.strip()
@@ -210,8 +213,8 @@ def settle(before: int, seconds: float = 6) -> None:
     """Wait until a window that was just opened is in front, so that the next step reaches it."""
     end = time.time() + seconds
     while in_front() in (before, 0) and time.time() < end:
-        time.sleep(0.1)
-    time.sleep(0.4)
+        stopping.sleep(0.05)
+    stopping.sleep(0.25)
 
 
 def cancel_shutdown() -> str:
@@ -230,7 +233,7 @@ def show_behind(handle: int) -> None:
     if user32.IsIconic(handle):
         user32.ShowWindow(handle, 4)
         user32.SetWindowPos(handle, 1, 0, 0, 0, 0, 0x13)  # bottom, same place, no focus
-        time.sleep(0.8)
+        stopping.sleep(0.6)
 
 
 def click_behind(handle: int, x: int, y: int) -> None:
@@ -443,13 +446,23 @@ def fitting(name: str) -> list[tuple[int, str, str]]:
     return best
 
 
+def not_answering(handle: int) -> bool:
+    return bool(IS_WINDOWS and ctypes.windll.user32.IsHungAppWindow(handle))
+
+
 def bring_forward(handle: int, settle: float = 0.15) -> None:
     user32 = ctypes.windll.user32
+    if user32.GetForegroundWindow() == handle and not user32.IsIconic(handle):
+        return
+    # The Async kind never waits for a program that hangs.
     if user32.IsIconic(handle):
-        user32.ShowWindow(handle, 9)
+        user32.ShowWindowAsync(handle, 9)
     _press(0xE8)  # Windows only lets the program with the last key press switch windows
     user32.SetForegroundWindow(handle)
-    time.sleep(settle)
+    end = time.time() + settle
+    while user32.GetForegroundWindow() != handle and time.time() < end:
+        time.sleep(0.01)
+    time.sleep(min(settle, 0.03))
 
 
 def arrange(name: str, how: str, window: tuple[int, str, str] | None = None) -> str:
@@ -470,11 +483,11 @@ def arrange(name: str, how: str, window: tuple[int, str, str] | None = None) -> 
         user32.PostMessageW(handle, 0x10, 0, 0)  # the same as clicking X, so it can ask to save
         return f"Closed {title}."
     if how == "minimise":
-        user32.ShowWindow(handle, 6)
+        user32.ShowWindowAsync(handle, 6)
         return f"Minimised {title}."
     bring_forward(handle)
     if how == "maximise":
-        user32.ShowWindow(handle, 3)
+        user32.ShowWindowAsync(handle, 3)
     elif how in ("left", "right"):
         from ctypes import wintypes
 

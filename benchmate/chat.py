@@ -6,15 +6,21 @@ results cleared away, and a stop when they repeat themselves.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import http.client
 import json
+import queue
 import re
+import socket
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 
+from . import stopping
 from .agent import Agent, AgentError
 from .config import Config
 
@@ -35,8 +41,95 @@ GROUP_WORDS = {
 }
 
 
+# These say themselves what they did. If that was the whole request, the AI need not be asked a
+# second time only to repeat it, which saves half of the time and half of the free limit.
+SAYS_IT_ALL = {
+    "start_app", "open_url", "open_path", "open_settings", "control_laptop", "open_file_in_app",
+    "remind", "note", "schedule", "tell_me_when", "send_email", "send_whatsapp", "draft_email",
+    "write_document", "write_spreadsheet", "make_presentation", "write_text_file", "put_text",
+    "research", "make_folder", "edit_pdf",
+}
+MORE_TO_DO = re.compile(r"\b(?:and|then|after|also|plus|before|when|if|every|each)\b|[,;?]", re.I)
+CORE = ("find_tool", "ask_user", "search_files", "web_search", "app_do")
+HINTS = {  # words that point at one tool, when neither its name nor its description has them
+    "start_app": r"open|start|launch|run", "open_url": r"open|go to|website|site|\.com|youtube",
+    "sort_folder": r"organi[sz]e|tidy|mess|sort|clean", "recycle_files": r"delete|remove|trash",
+    "open_path": r"open|show", "read_file": r"read|datasheet|tell me|what does|say", "app_do":
+    r"click|type|press|fill|scroll|in (?:my |the )?(?:excel|word|chrome|edge|browser|notepad)",
+    "use_app": r"\b(?:in|go to) (?:my |the )?(?:excel|word|chrome|edge|browser|paint)|program|app",
+    "laptop_status": r"space|battery|memory|slow|laptop", "check_email": r"e-?mails?|inbox",
+    "run_command": r"port|process|command|ip address|version", "windows": r"windows?|which|side",
+    "control_laptop": r"dark|bright|volume|loud|screen|screenshot|lock|sleep|shut",
+    "tell_me_when": r"shout|when .* (?:done|finished|ready|through)|let me know",
+    "remind": r"remind|forget|don't let|in (?:an?|half|\d+) (?:hour|min)|tomorrow",
+    "todo": r"to-?do|keep track|still have to|buy|list", "journal": r"log|journal|diary",
+    "send_whatsapp": r"whats ?app|tell|let \w+ know|messag|send", "read_chat": r"messag|whats ?app",
+    "draft_email": r"draft|e-?mail|reply", "send_email": r"e-?mail|mail|send",
+    "write_document": r"word|document|report|letter|pdf|essay|page", "put_text": r"add|write|put|"
+    r"notepad", "write_spreadsheet": r"excel|sheet|table|expenses|total|csv", "make_presentation":
+    r"slides?|presentation|powerpoint|deck", "research": r"re?sea?rch|report|best|compare|which",
+    "read_web_page": r"https?:|page|article", "save_web_tables": r"table", "download_file":
+    r"download", "browser_open": r"book|sign up|form|log ?in", "schedule": r"every|daily|at \d",
+    "record_serial": r"com\d|serial|readings?|board", "what_changed": r"stopped|broke|different",
+    "check_websites": r"website|portfolio|site", "move_files": r"move|rename|copy|live in",
+    "clipboard": r"clipboard|copied|copy|paste", "write_text_file": r"\.\w{2,4}\b|file|code",
+    "open_file_in_app": r"import|load|slicer|studio|print", "fusion": r"fusion|design|export",
+    "recall": r"last|before|earlier|yesterday|did (?:we|i|you)", "edit_file": r"change|replace|add",
+    "convert_to_pdf": r"pdf", "edit_pdf": r"pdf|merge|pages?", "zip_files": r"zip|pack|compress",
+    "list_folder": r"folder|downloads|documents|files", "note": r"note", "remember": r"remember",
+}
+QUIET = 8  # seconds without a word from the AI, before the user is told what it waits for
+FEW = 16  # tools for an AI with a small free limit, where every one of them costs
+
+
 class Unavailable(AgentError):
     """Offline, overloaded or over the free limit: another AI could still answer."""
+
+
+class Line:
+    """The connection to the AI. Stop cuts it, which also ends the work on the other side."""
+
+    def __init__(self):
+        self.socket: socket.socket | None = None
+        self.over = False
+
+    def open(self, request: urllib.request.Request, timeout: float):
+        def noted(kind):
+            def make(*given, **options):
+                connection = kind(*given, **options)
+                connect = connection.connect
+
+                def and_note():
+                    connect()
+                    self._hold(connection.sock)
+                connection.connect = and_note
+                return connection
+            return make
+
+        class Plain(urllib.request.HTTPHandler):
+            def http_open(self, asked):
+                return self.do_open(noted(http.client.HTTPConnection), asked)
+
+        class Secure(urllib.request.HTTPSHandler):
+            def https_open(self, asked):
+                return self.do_open(noted(http.client.HTTPSConnection), asked, context=_trust())
+        return urllib.request.build_opener(Plain, Secure).open(request, timeout=timeout)
+
+    def _hold(self, open_socket: socket.socket) -> None:
+        self.socket = open_socket
+        if self.over:
+            self.cut()
+
+    def cut(self) -> None:
+        self.over = True
+        if self.socket:
+            with contextlib.suppress(OSError, ValueError):
+                self.socket.shutdown(socket.SHUT_RDWR)
+
+
+@functools.cache
+def _trust() -> ssl.SSLContext:
+    return ssl.create_default_context()
 
 
 class ChatClient:
@@ -45,11 +138,13 @@ class ChatClient:
     def __init__(
         self, config: Config, key: str = "", backup: ChatClient | None = None,
         on_switch: Callable[[str], None] = lambda text: None,
+        on_wait: Callable[[str], object] = lambda text: None,
     ):
         self.config = config
         self.key = key
         self.backup = backup  # takes over when this one is offline or out of its free limit
         self.on_switch = on_switch
+        self.on_wait = on_wait  # told when nothing will happen for a while, and why
         self.warm_for: tuple | None = None  # what the local AI has already read
         # A laptop runs one reply at a time. Tasks beyond that wait their turn.
         self.gate = threading.Semaphore(1 if config.is_local else 3)
@@ -71,18 +166,21 @@ class ChatClient:
             body["reasoning_effort"] = "none"  # thinking aloud takes minutes on a laptop
         elif "gpt-oss" in self.config.model_name:
             body["reasoning_effort"] = "low"
-        while not self.gate.acquire(timeout=0.2):
+        while not self.gate.acquire(timeout=stopping.LOOK):
             if stop and stop.is_set():
                 return "", [], "stopped"
         try:
             if self.config.is_local and not tools:
                 self.warm_for = None  # this pushes the instructions out of its memory
-            response = self._open(body, stop)
-            return self._collect(response, on_text, stop)
+            return self._answer(body, on_text, stop)
         except Unavailable as error:
             if self.backup is None or (stop and stop.is_set()):
                 raise
-            self.on_switch(f"{error} Using {self.backup.config.model_name} instead.")
+            if self.backup.config.is_local:
+                self.on_switch(f"{error} Using the AI on this laptop. Its first answer can take "
+                               "a minute or two.")
+            else:
+                self.on_switch(f"{error} Using {self.backup.config.model_name} instead.")
         finally:
             self.gate.release()
         return self.backup.send(messages, tools, on_text, stop, limit)
@@ -101,7 +199,7 @@ class ChatClient:
                 "model": self.config.model_name, "messages": messages, "tools": tools,
                 "stream": True, "max_tokens": 1, "reasoning_effort": "none", "temperature": 0.2,
             }
-            self._collect(self._open(body, None), lambda text: None, None)
+            self._answer(body, lambda text: None, None)
             self.warm_for = (system, len(tools))
         finally:
             self.gate.release()
@@ -126,26 +224,39 @@ class ChatClient:
         text, _, reason = self.send(messages, stop=stop, limit=limit)
         if reason == "length" and "\n" in text:
             text = text[:text.rindex("\n")]
-        if not text and reason != "stopped":
+        if reason == "stopped":
+            raise stopping.Stopped
+        if not text:
             raise AgentError("The AI gave an empty answer. Try again.")
         return text
 
-    def _open(self, body: dict, stop: threading.Event | None):
+    def _patience(self) -> float:
+        """How many seconds to wait for a free limit before the next AI is asked instead."""
+        if self.backup is None:
+            return 60
+        # Starting the AI on the laptop takes longer than most waits, so that comes last.
+        return 35 if self.backup.config.is_local and not self.backup.warm_for else 3
+
+    def _open(self, body: dict, stop: threading.Event | None, line: Line, say: Callable):
         headers = {"Content-Type": "application/json", "User-Agent": "Benchmate"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         request = urllib.request.Request(
             f"{self.config.base_url}/chat/completions", json.dumps(body).encode(), headers
         )
-        patience = 4 if self.backup else 60
+        patience = self._patience()
         for attempt in range(4):
             try:
-                return urllib.request.urlopen(request, timeout=600 if self.config.is_local else 60)
+                return line.open(request, 600 if self.config.is_local else 30)
             except urllib.error.HTTPError as error:
                 detail = _error_text(error)
                 if error.code in (429, 500, 502, 503) and attempt < 3:
                     wait = _wait_time(error, attempt)
                     if wait <= patience:
+                        if wait > 2:
+                            say(f"The free limit of the AI is used up for the moment. It goes on "
+                                f"in {wait:.0f} seconds.")
+                        patience -= wait
                         if (stop or threading.Event()).wait(wait):
                             raise AgentError("Stopped.") from error
                         continue
@@ -171,23 +282,50 @@ class ChatClient:
             return "The AI on this laptop is not running. Start Ollama, or run setup.bat again."
         return f"Could not reach {self.config.provider}. Check your internet connection."
 
-    def _collect(self, response, on_text, stop) -> tuple[str, list[dict], str]:
-        text, calls, reason = "", {}, ""
-        with response:
-            for event in self._events(response):
-                if stop and stop.is_set():
-                    return text, [], "stopped"
-                if event.get("error"):
-                    raise AgentError(f"The AI stopped with an error: {event['error']}")
-                for choice in event.get("choices") or []:
-                    reason = choice.get("finish_reason") or reason
-                    delta = choice.get("delta") or {}
-                    if delta.get("content"):
-                        text += delta["content"]
-                        on_text(delta["content"])
-                    for part in delta.get("tool_calls") or []:
-                        _merge(calls, part)
-        return _without_thoughts(text), list(calls.values()), reason
+    def _answer(self, body: dict, on_text, stop) -> tuple[str, list[dict], str]:
+        """One reply. It is read on a thread of its own: the first word can take a minute, and
+        Stop must not have to wait for it."""
+        line, events = Line(), queue.SimpleQueue()
+
+        def read() -> None:
+            try:
+                with self._open(body, stop, line, events.put) as response:
+                    for event in self._events(response):
+                        events.put(event)
+                events.put(None)
+            except BaseException as error:
+                events.put(error)
+        threading.Thread(target=read, daemon=True, name="ai").start()
+        text, calls, reason, quiet = "", {}, "", time.monotonic() + QUIET
+        while True:
+            try:
+                event = events.get(timeout=stopping.LOOK)
+                quiet = time.monotonic() + QUIET
+            except queue.Empty:
+                event = {}
+                if time.monotonic() > quiet:
+                    quiet += 86400
+                    event = f"Waiting for the AI ({self.config.model_name})."
+            if stop and stop.is_set():
+                line.cut()
+                return text, [], "stopped"
+            if event is None:
+                return _without_thoughts(text), list(calls.values()), reason
+            if isinstance(event, str):
+                self.on_wait(event)
+                continue
+            if isinstance(event, BaseException):
+                raise event
+            if event.get("error"):
+                raise AgentError(f"The AI stopped with an error: {event['error']}")
+            for choice in event.get("choices") or []:
+                reason = choice.get("finish_reason") or reason
+                delta = choice.get("delta") or {}
+                if delta.get("content"):
+                    text += delta["content"]
+                    on_text(delta["content"])
+                for part in delta.get("tool_calls") or []:
+                    _merge(calls, part)
 
     def _events(self, response) -> Iterator[dict]:
         try:
@@ -210,26 +348,28 @@ class ChatAgent(Agent):
         # Groq's free plan refuses requests above 8,000 tokens.
         self.max_history = {"local": 28_000, "groq": 12_000}.get(client.config.provider, 200_000)
         self.messages: list[dict] = [{"role": "system", "content": self.system}]
-        self.groups = {"basic"}
+        self.few: list[str] = []  # the tools it is shown, where the free limit is small
 
     def ask(self, text: str) -> str:
         self.stop.clear()
         self.done.clear()
-        self.groups |= groups_for(text)
+        self.few = pick_tools(self.toolbox, text, self.few)
         start = len(self.messages)
         self.messages.append({"role": "user", "content": self.stamped(text)})
         try:
-            return self._loop()
+            return self._loop(text)
         except AgentError:
             del self.messages[start:]
             raise
 
-    def _loop(self) -> str:
-        # The local AI always gets the same full list, because it remembers what it has read and a
-        # changed list would cost half a minute. Groq reads instantly but limits the size.
-        tools = tool_list(self.toolbox, self.groups if self.client.config.provider == "groq"
-                          else None)
+    def _tools(self) -> list[dict]:
+        """The local AI always gets the same full list, because it remembers what it has read and
+        a changed list would cost half a minute. Groq reads instantly but limits the size."""
+        return tool_list(self.toolbox, self.few if self.client.config.provider == "groq" else None)
+
+    def _loop(self, request: str) -> str:
         repeated: dict[str, int] = {}
+        tools = self._tools()
         for step in range(self.max_steps):
             self._trim()
             text, calls, reason = self.client.send(self.messages, tools, self.on_text, self.stop)
@@ -259,16 +399,21 @@ class ChatAgent(Agent):
                         arguments = raw  # rejected with a clear message by the tool check
                     result = self.run_tool(name, arguments)
                     content = result.text if result.ok else f"NOT DONE: {result.text}"
-                    if name == "research" and result.ok:
+                    if name == "find_tool" and result.ok:
+                        self.few += [n for n in re.findall(r"^(\w+):", result.text, re.M)
+                                     if n not in self.few]
+                        tools = self._tools()
+                    if result.ok and (name == "research" or len(calls) == 1 and step == 0
+                                      and name in SAYS_IT_ALL and not MORE_TO_DO.search(request)):
                         report = result.text
                 self.messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": self._fit(content)}
                 )
             if self.stop.is_set():
                 return "Stopped."
-            if report and self.client.config.is_local:
-                # Shown as written. A small model retelling it drops sources and mixes up facts.
-                self.messages.append({"role": "assistant", "content": "I showed the report."})
+            if report:
+                # Shown as written. A small model retelling a report drops sources.
+                self.messages.append({"role": "assistant", "content": report[:300]})
                 return report
             if max(repeated.values()) > 4:
                 break
@@ -300,12 +445,34 @@ class ChatAgent(Agent):
             del self.messages[1:later[0]]
 
 
-def tool_list(toolbox, groups: set[str] | None = None) -> list[dict]:
+def tool_list(toolbox, names: list[str] | None = None) -> list[dict]:
+    """All tools, or only these."""
     return [
         {"type": "function", "function": {
             "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
-        }} for t in toolbox.definitions(groups)
+        }} for t in toolbox.definitions() if names is None or t["name"] in names
     ]
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[a-z]{3,}", text.lower())} - {
+        "the", "and", "for", "with", "that", "this", "from", "into", "user", "one", "can", "use"}
+
+
+def pick_tools(toolbox, text: str, before: list[str] = (), most: int = FEW) -> list[str]:
+    """The tools that fit a request best. What was shown before stays, as the talk goes on."""
+    groups, words = groups_for(text), _stems(text)
+    scores = {}
+    for tool in toolbox.tools.values():
+        name, hint = _stems(tool.name.replace("_", " ")), HINTS.get(tool.name)
+        scores[tool.name] = (
+            (3 if tool.group in groups else 0) + 3 * len(words & name)
+            + len(words & _stems(tool.description))
+            + (9 if hint and re.search(rf"\b(?:{hint})", text, re.I) else 0))
+    best = sorted(scores, key=lambda name: -scores[name])
+    kept = [n for n in before if n in scores][-most:]
+    return list(dict.fromkeys([*(n for n in CORE if n in scores), *kept, *best]))[
+        :max(most, len(kept) + most // 2) if kept else most]
 
 
 def groups_for(text: str) -> set[str]:

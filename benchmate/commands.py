@@ -22,6 +22,7 @@ from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
 from .policy import Denied
+from .stopping import Stopped
 from .tools import Approval, ToolError, Unclear
 from .voice import VOICES
 
@@ -210,13 +211,14 @@ def _find(brain, text: str) -> Callable[[], str] | None:
     def run():
         out = []
         for i, (part, job) in enumerate(zip(parts, jobs, strict=True)):
-            if brain.stopped():
-                brain.left = " and ".join(parts[i:])
-                return "\n".join([*out, "Stopped."])
             before = system.in_front()
             brain.several = True
             try:
-                out.append(brain.track(job()))
+                with brain.telling(out):
+                    out.append(brain.track(job()))
+            except Stopped:
+                brain.left = " and ".join(parts[i:])
+                raise
             finally:
                 brain.several = False
             if job is not jobs[-1] and re.match(r"(?:open|start|launch) ", tidy(part), re.I) and (

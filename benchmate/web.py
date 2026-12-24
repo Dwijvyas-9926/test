@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import csv
 import ipaddress
+import queue
 import re
 import socket
 import ssl
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -16,9 +19,9 @@ from urllib.parse import quote_plus, urljoin, urlsplit
 import lxml.html
 import trafilatura
 from ddgs import DDGS
-from ddgs.exceptions import DDGSException
 from lxml import etree
 
+from . import stopping
 from .documents import Unreadable, pdf_pages
 
 AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Benchmate"
@@ -66,15 +69,24 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_CheckedRedirects)
 
 
-def _many_engines(query: str, limit: int) -> list[dict]:
-    results = DDGS(timeout=15).text(query, max_results=limit)
+# Asked at the same time, as any of them may be slow, blocked here or refuse for a while. The
+# others are asked too when these are silent.
+ENGINES = ("duckduckgo", "brave", "feed")
+MORE_ENGINES = ("google", "yahoo", "startpage", "mojeek")
+SILENT, LONGEST = 2.5, 12  # seconds
+
+
+def _engine(name: str, query: str, limit: int) -> list[dict]:
+    if name == "feed":
+        return _bing_feed(query, limit)
+    results = DDGS(timeout=6).text(query, max_results=limit, backend=name)
     return [
         {"title": r["title"], "url": r.get("href") or "", "text": r["body"]} for r in results
     ]
 
 
 def _bing_feed(query: str, limit: int) -> list[dict]:
-    body, _, _ = fetch(f"https://www.bing.com/search?format=rss&q={quote_plus(query)}")
+    body, _, _ = fetch(f"https://www.bing.com/search?format=rss&q={quote_plus(query)}", timeout=6)
     items = etree.fromstring(body, etree.XMLParser(resolve_entities=False)).iter("item")
     return [
         {
@@ -84,8 +96,17 @@ def _bing_feed(query: str, limit: int) -> list[dict]:
     ][:limit]
 
 
-def fetch(url: str, limit: int = MAX_PAGE, timeout: float = 20) -> tuple[bytes, str, str]:
-    """Returns the body, its content type and the final address."""
+def fetch(url: str, limit: int = MAX_PAGE, timeout: float = 10,
+          most: float = 25) -> tuple[bytes, str, str]:
+    """Returns the body, its content type and the final address. timeout is for a server that
+    says nothing, most for one that sends a page drop by drop."""
+    try:
+        return stopping.unless(_fetch, url, limit, timeout, most=most)
+    except TimeoutError as error:
+        raise WebError(f"{urlsplit(url).hostname} is too slow right now.") from error
+
+
+def _fetch(url: str, limit: int, timeout: float) -> tuple[bytes, str, str]:
     request = urllib.request.Request(clean(url), headers={"User-Agent": AGENT})
     try:
         with _opener.open(request, timeout=timeout) as response:
@@ -117,19 +138,45 @@ class Web:
         self.known.update(u.rstrip(".,;:!?") for u in URL.findall(text))
 
     def search(self, query: str, limit: int = 6) -> list[dict]:
-        found = []
-        for engine in (_many_engines, _bing_feed, _many_engines):
-            try:
-                found = [r for r in engine(query, limit) if r["url"].startswith("http")]
-            except (DDGSException, WebError, etree.LxmlError):
-                continue
-            if found:
-                break
-        else:
+        found = self._first_answer(query, limit)
+        if not found:
             # Refusing and finding nothing look the same from here, so don't claim either.
             raise WebError("Web search gave no results. Try other words, or again in a minute.")
         self.known.update(r["url"] for r in found)
         return found
+
+    @staticmethod
+    def _first_answer(query: str, limit: int) -> list[dict]:
+        answers, start = queue.SimpleQueue(), time.monotonic()
+
+        def ask(name: str) -> None:
+            found = []
+            try:
+                found = [r for r in _engine(name, query, limit) if r["url"].startswith("http")]
+            finally:
+                answers.put((name, found))
+
+        def ask_all(names) -> int:
+            for name in names:
+                threading.Thread(target=ask, args=(name,), daemon=True, name=name).start()
+            return len(names)
+        out, more, spare, until = ask_all(ENGINES), True, [], LONGEST
+        while (now := time.monotonic() - start) < until:
+            if more and (not out or now > SILENT):
+                out, more = out + ask_all(MORE_ENGINES), False
+            if not out:
+                break
+            try:
+                name, found = answers.get(timeout=stopping.LOOK)
+            except queue.Empty:
+                stopping.check()
+                continue
+            out -= 1
+            if found and name != "feed":
+                return found
+            if found:  # good enough, but the others order their results better
+                spare, until = found, min(until, now + 1)
+        return spare
 
     def allow(self, url: str) -> str:
         if url not in self.known:

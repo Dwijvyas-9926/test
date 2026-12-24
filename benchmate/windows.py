@@ -11,6 +11,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import stopping
+
 IS_WINDOWS = sys.platform == "win32"
 
 BROWSERS = {
@@ -42,23 +44,52 @@ def can_open(path: Path) -> bool:
         unknown_is_no, executable, path.suffix, None, None, ctypes.byref(size)) in (0, 1)
 
 
+def _object(name: str):
+    """One of the objects Windows offers to programs, used right here. Asking through PowerShell
+    takes seconds, and on a busy laptop up to a minute."""
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()  # not undone: objects may outlive this call
+    return comtypes.client.CreateObject(name, dynamic=True)
+
+
 def list_apps() -> list[dict]:
     """Everything in the Start menu, as {"Name", "AppID"}."""
     _require_windows()
+    with contextlib.suppress(Exception):  # an unusual Windows: ask the slow way
+        items = _object("Shell.Application").NameSpace("shell:AppsFolder").Items()
+        found = [items.Item(i) for i in range(items.Count)]
+        if apps := [{"Name": i.Name, "AppID": i.Path} for i in found if i.Name and i.Path]:
+            return apps
     script = (
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
         "ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name,AppID)"
     )
-    done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    return _listed(script)
+
+
+def _listed(script: str) -> list[dict]:
+    done = stopping.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                        60, creationflags=NO_WINDOW)
+    if done.returncode:
+        raise OSError("Windows did not say which programs there are.")
     return json.loads(done.stdout.decode("utf-8-sig") or "[]")
 
 
 def list_programs() -> list[dict]:
     """Start menu shortcuts with the program behind each, as {"Name", "Target"}."""
     _require_windows()
+    with contextlib.suppress(Exception):
+        shell, found = _object("WScript.Shell"), []
+        for place in ("Programs", "AllUsersPrograms", "Desktop", "AllUsersDesktop"):
+            for file in Path(shell.SpecialFolders(place)).rglob("*.lnk"):
+                with contextlib.suppress(Exception):  # a broken shortcut
+                    target = shell.CreateShortcut(str(file)).TargetPath
+                    if target.lower().endswith(".exe"):
+                        found.append({"Name": file.stem, "Target": target})
+        if found:
+            return found
     script = (
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $w=New-Object -ComObject WScript.Shell;"
         "$d=[Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath("
@@ -68,11 +99,7 @@ def list_programs() -> list[dict]:
         "SilentlyContinue | ForEach-Object { $t=$w.CreateShortcut($_.FullName).TargetPath;"
         "if ($t -like '*.exe') {[pscustomobject]@{Name=$_.BaseName;Target=$t}} })"
     )
-    done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-        capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    return json.loads(done.stdout.decode("utf-8-sig") or "[]")
+    return _listed(script)
 
 
 def start_with_file(program: str, file: Path) -> None:
@@ -84,11 +111,10 @@ def run_command(command: str, folder: Path) -> str:
     """One PowerShell command. The user has always read and approved it first."""
     _require_windows()
     try:
-        done = subprocess.run(
+        done = stopping.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command],
-            capture_output=True, timeout=120, cwd=folder, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+            120, cwd=folder, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return "It was still running after two minutes, so it was stopped."
     text = (done.stdout + done.stderr).decode("utf-8", errors="replace").strip()

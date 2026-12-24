@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ import zipfile
 from html import escape
 from pathlib import Path
 
-from . import windows, wordfile
+from . import stopping, windows, wordfile
 from .tools import ToolError
 
 PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
@@ -74,14 +75,15 @@ def pdf(source: Path) -> Path:
         raise ToolError(f"I can't turn {kind or 'that'} files into a PDF.")
     if not windows.has_office(program):
         return _printed(source, target, program)
-    done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-         "$ErrorActionPreference='Stop';" + SCRIPTS[program]],
-        env=os.environ | {"BM_IN": str(source), "BM_OUT": str(target)},
-        capture_output=True, timeout=120, creationflags=windows.NO_WINDOW)
-    if done.returncode or not target.exists():
-        return _printed(source, target, program)
-    return target
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        done = stopping.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference='Stop';" + SCRIPTS[program]], 60,
+            env=os.environ | {"BM_IN": str(source), "BM_OUT": str(target)},
+            creationflags=windows.NO_WINDOW)
+        if not done.returncode and target.exists():
+            return target
+    return _printed(source, target, program)
 
 
 def _printed(source: Path, target: Path, program: str) -> Path:
@@ -106,11 +108,11 @@ def _printed(source: Path, target: Path, program: str) -> Path:
         file.write_text(page, encoding="utf-8")
         for browser in windows.printers():
             try:
-                subprocess.run(
+                stopping.run(
                     [browser, "--headless", "--disable-gpu", "--no-first-run",
                      "--disable-extensions", f"--user-data-dir={Path(folder) / 'profile'}",
                      "--no-pdf-header-footer", f"--print-to-pdf={target}", file.as_uri()],
-                    capture_output=True, timeout=90, creationflags=windows.NO_WINDOW)
+                    60, creationflags=windows.NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 continue
             if target.exists() and target.stat().st_size:

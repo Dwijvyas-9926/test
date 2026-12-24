@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 
+from .stopping import Stopped
 from .tools import Approval, Result, Toolbox
 
 SYSTEM = """\
@@ -89,7 +90,10 @@ class Agent:
         if self.stop.is_set():
             return Result("The user stopped the task before this ran.", False, "stopped")
         self.on_step(describe(name, arguments))
-        result = self.toolbox.execute(name, arguments, self.approve)
+        try:
+            result = self.toolbox.execute(name, arguments, self.approve)
+        except Stopped:  # the conversation still needs a result for this step
+            return Result("The user stopped this step in the middle.", False, "stopped")
         if result.ok:
             self.done.append((name, arguments))
         return result

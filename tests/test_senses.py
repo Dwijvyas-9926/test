@@ -262,18 +262,43 @@ def test_search_falls_back_when_engines_refuse(monkeypatch):
         def __init__(self, timeout):
             pass
 
-        def text(self, query, max_results):
-            tried.append(query)
-            raise web.DDGSException("No results found.")
+        def text(self, query, max_results, backend):
+            tried.append(backend)
+            raise RuntimeError("No results found.")
     monkeypatch.setattr(web, "DDGS", Refusing)
     feed = (
         b"<?xml version='1.0'?><rss><channel><item><title>T</title><link>https://a.com/1</link>"
         b"<description>D</description></item></channel></rss>"
     )
-    monkeypatch.setattr(web, "fetch", lambda url: (feed, "text/xml", url))
+    monkeypatch.setattr(web, "fetch", lambda url, **options: (feed, "text/xml", url))
     reader = Web()
     assert reader.search("a b") == [{"title": "T", "url": "https://a.com/1", "text": "D"}]
-    assert reader.allow("https://a.com/1") and tried == ["a b"]
-    monkeypatch.setattr(web, "fetch", lambda url: (b"<html>blocked", "text/html", url))
+    assert reader.allow("https://a.com/1") and "brave" in tried
+    monkeypatch.setattr(
+        web, "fetch", lambda url, **options: (b"<html>blocked", "text/html", url))
     with pytest.raises(WebError, match="no results"):
         reader.search("a b")
+
+
+def test_search_does_not_wait_for_silent_engines(monkeypatch):
+    """One engine after the other, a search took four minutes on a slow connection."""
+    def engine(name, query, limit):
+        time.sleep(0.05 if name == "brave" else 30)
+        return [{"title": name, "url": "https://a.com", "text": ""}]
+    monkeypatch.setattr(web, "_engine", engine)
+    began = time.monotonic()
+    assert Web().search("drone frames")[0]["title"] == "brave"
+    assert time.monotonic() - began < 1
+    monkeypatch.setattr(web, "_engine", lambda *given: time.sleep(30))
+    monkeypatch.setattr(web, "LONGEST", 0.5)
+    with pytest.raises(WebError, match="no results"):
+        Web().search("drone frames")
+    assert time.monotonic() - began < 2
+
+
+def test_a_page_that_comes_drop_by_drop_is_given_up(monkeypatch):
+    monkeypatch.setattr(web, "_fetch", lambda *given: time.sleep(30))
+    began = time.monotonic()
+    with pytest.raises(WebError, match="too slow"):
+        web.fetch("https://slow.example.com", most=0.3)
+    assert time.monotonic() - began < 1

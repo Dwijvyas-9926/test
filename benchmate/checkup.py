@@ -11,7 +11,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from . import clips, models, seeing, system
+from . import clips, models, seeing, stopping, system
 from .tools import ToolError, best_match
 
 if TYPE_CHECKING:
@@ -113,8 +113,7 @@ def run(brain: Brain) -> str:
     good, bad, off = [], [], []
     for name, check in CHECKS:
         brain.step(f"testing {name.lower()}")
-        if brain.stopped():
-            return "Stopped."
+        stopping.check()
         try:
             good.append(f"{name}: {check(brain)}")
         except Skipped as why:

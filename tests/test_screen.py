@@ -59,7 +59,7 @@ def test_typing_a_request_and_approving(screen, ai):
     app.brain.toolbox.tools["send_whatsapp"].plan = lambda **given: Plan(
         lambda: done.append(1) or "Sent.",
         Approval("Send this?", "To: Ravi <b>x</b>", always_ask=True))
-    ai.replies += [[("send_whatsapp", {"person": "Ravi", "text": "hi"})], "Sent it to Ravi."]
+    ai.replies.append([("send_whatsapp", {"person": "Ravi", "text": "hi"})])
     app.page.fill("#text", "tell ravi hi in a nice way")
     app.page.keyboard.press("Enter")
     app.pump(1)
@@ -71,7 +71,7 @@ def test_typing_a_request_and_approving(screen, ai):
     app.page.click("#approvals button:text-is('Approve')")
     app.pump(1)
     assert done == [1]
-    assert "Sent it to Ravi." in app.page.inner_text("#view")
+    assert "Sent." in app.page.inner_text("#view")
     app.close()
 
 

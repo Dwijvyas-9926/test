@@ -7,11 +7,14 @@ import logging
 import re
 import unicodedata
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from xml.etree import ElementTree
 
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
+
+from . import stopping
 
 logging.getLogger("pypdf").setLevel(logging.CRITICAL)  # damaged files are common, not news
 
@@ -29,12 +32,17 @@ class Unreadable(Exception):
     """The file has no text we can get at. The message says why."""
 
 
-def pdf_pages(source: Path | bytes, limit: int | None = None) -> list[str]:
+def pdf_pages(source: Path | bytes, limit: int | None = None,
+              between: Callable[[], object] = stopping.check) -> list[str]:
+    """between is called before every page, as a long PDF takes a while."""
+    def read(page) -> str:
+        between()
+        return _letters((page.extract_text() or "").strip())
     try:
         reader = PdfReader(io.BytesIO(source) if isinstance(source, bytes) else source)
         if reader.is_encrypted and not reader.decrypt(""):
             raise Unreadable("This PDF is locked with a password.")
-        return [_letters((page.extract_text() or "").strip()) for page in reader.pages[:limit]]
+        return [read(page) for page in reader.pages[:limit]]
     except Unreadable:
         raise
     except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, IndexError,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from pathlib import Path
 
 from .config import Config, data_dir
@@ -14,6 +15,7 @@ SECRET_NAMES = (
     "id_rsa*", "id_ed25519*", "id_ecdsa*", ".netrc", ".pgpass", ".git-credentials",
     "credentials.json", "secrets.*",
 )
+_SECRET = re.compile("|".join(map(fnmatch.translate, SECRET_NAMES)))
 SECRET_FOLDERS = {".ssh", ".aws", ".gnupg", ".azure", ".kube"}
 
 # Opening one of these only displays it. Any other type may run code, so it needs approval.
@@ -83,4 +85,8 @@ class Policy:
     def is_secret(path: Path) -> bool:
         if any(part.lower() in SECRET_FOLDERS for part in path.parts):
             return True
-        return any(fnmatch.fnmatch(path.name.lower(), pattern) for pattern in SECRET_NAMES)
+        return Policy.is_secret_name(path.name)
+
+    @staticmethod
+    def is_secret_name(name: str) -> bool:
+        return bool(_SECRET.match(name.lower()))
