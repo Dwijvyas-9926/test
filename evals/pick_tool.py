@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CASES = [  # request, acceptable first tools, text the arguments must have, and must not have
+CASES = [  # request, acceptable first tools, text that must appear in the arguments
     ("I can't find my drop zone detection code, can you locate it?", "search_files", "drop"),
     ("Please organise the mess in my Downloads", "sort_folder", "Downloads"),
     ("start the arduino software for me", "start_app", "rduino"),
@@ -21,7 +21,7 @@ CASES = [  # request, acceptable first tools, text the arguments must have, and 
     ("my drone code stopped working since yesterday, what is different?", "what_changed", ""),
     ("is my portfolio website up?", "check_websites", ""),
     ("record the readings from my board on COM5", "record_serial", "COM5"),
-    ("every morning at 8 give me a summary of my email", "schedule", "08:00", "days"),
+    ("every morning at 8 give me a summary of my email", "schedule", "08:00"),
     ("make a file notes.txt in Documents that says buy M3 screws", "write_text_file", "M3 screws"),
     ("write a draft reply to ravi@example.com saying I come on Monday", "draft_email", "ravi@"),
     ("delete old.txt from my Documents", "recycle_files", "old.txt"),
@@ -49,7 +49,7 @@ def main():
     config = Config(folders=[str(f) for f in folders], url=options.url, model=options.model)
     brain = Brain(config, lambda *event: None)
     client, passed = ChatClient(config), 0
-    for request, wanted, needle, *wrong in CASES:
+    for request, wanted, needle in CASES:
         agent = ChatAgent(client, brain.toolbox, lambda question: False)
         tools = [
             {"type": "function", "function": {
@@ -69,7 +69,6 @@ def main():
             valid = False
         good = name in wanted.split() if wanted else not calls
         good = good and valid and needle.lower() in arguments.lower()
-        good = good and not any(w in arguments for w in wrong)
         passed += good
         print(
             f"{'PASS' if good else 'FAIL'} {time.time() - start:5.0f}s {len(tools):2} tools  "

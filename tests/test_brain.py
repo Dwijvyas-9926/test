@@ -176,3 +176,15 @@ def test_research_report_is_shown_as_written(make_brain, ai, monkeypatch):
     brain = make_brain()
     ai.replies.append([("research", {"topic": "IMU"})])
     assert brain.run("research IMU") == ("reply", "Report [1]\nSources")
+
+
+def test_invented_days_are_ignored(make_brain, ai):
+    brain = make_brain()
+    call = ("schedule", {"time": "08:00", "days": "mon,wed", "request": "briefing"})
+    for request, days in (("do my briefing each morning", "every day"),
+                          ("do my briefing on mondays and wednesdays", "mon,wed")):
+        brain.answers.append((False,))
+        ai.replies += [[call], "OK"]
+        brain.run(request)
+        question = [value for kind, value in brain.events if kind == "approval"][-1]
+        assert days in question.request.detail

@@ -79,7 +79,7 @@ Benchmate doesn't drive the claude.ai website or reuse a Claude login. Anthropic
 
 ## Limits
 
-- Small free models make mistakes, especially on requests with many steps. Ask for one thing at a time, or pick a stronger AI.
+- Small free models make mistakes, especially on requests with many steps. Laptops with 8 GB of memory or less get a smaller one that is noticeably weaker: in testing it called the heaviest motor in a list the lightest. Ask for one thing at a time, or pick a stronger AI.
 - It works with files, web pages and opening programs. It doesn't move your mouse around inside desktop programs.
 - Web search uses public search pages without a key, which sometimes refuse for a while.
 - Scanned PDFs without text can't be read.

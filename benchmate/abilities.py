@@ -169,6 +169,13 @@ def build(brain: Brain) -> list[Tool]:
             return "No websites are set up yet. Add them in Settings."
         return "\n".join(sites.check(url)[1] for url in brain.config.websites)
 
+    def plan_schedule(time, request, days=""):
+        days = brain.days_meant(days)
+        return Plan(
+            _guard(lambda: brain.schedule.add(time, days, request)),
+            Approval("Schedule this?", f"{time} {days or 'every day'}\n{request}"),
+        )
+
     # Projects and boards
 
     def what_changed(project=""):
@@ -293,10 +300,7 @@ def build(brain: Brain) -> list[Tool]:
                          "every day or every morning."},
                 "request": {"type": "string", "description": "What to do, in the user's words."},
             },
-            ["time", "request"], lambda time, request, days="": Plan(
-                _guard(lambda: brain.schedule.add(time, days, request)),
-                Approval("Schedule this?", f"{time} {days or 'every day'}\n{request}"),
-            ), "brain",
+            ["time", "request"], plan_schedule, "brain",
         ),
         simple(
             "run_routine", "Run a routine the user saved. Without a name, lists them.",

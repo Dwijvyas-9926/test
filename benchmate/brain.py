@@ -62,6 +62,7 @@ IN_BROWSER = re.compile(rf"(\S+) (?:in|on|with) ({'|'.join(windows.BROWSERS)})",
 class Task:
     id: int
     title: str
+    request: str = ""  # what the user typed last
     agent: Agent | None = None
     busy: bool = False
     thread: threading.Thread | None = None
@@ -114,6 +115,7 @@ class Brain:
         if task is None:
             task = Task(next(self._numbers), " ".join(text.split())[:60])
             self.tasks[task.id] = task
+        task.request = text
         task.busy = True
         task.stop.clear()
         self.emit("busy", task.id, text)
@@ -194,6 +196,12 @@ class Brain:
 
     def _current(self) -> Task | None:
         return getattr(self._here, "task", None)
+
+    def days_meant(self, days: str) -> str:
+        """Small models invent days for "every morning". Keep only days the user talked about."""
+        task = self._current()
+        named = r"\b(mon|tue|wed|thu|fri|sat|sun|week)"
+        return days if not task or re.search(named, task.request, re.I) else ""
 
     def step(self, text: str) -> None:
         task = self._current()
