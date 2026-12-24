@@ -94,7 +94,7 @@ def test_typing_a_request_and_approving(screen, ai):
     done = []
     app.brain.toolbox.tools["send_whatsapp"].plan = lambda **given: Plan(
         lambda: done.append(1) or "Sent.",
-        Approval("Send this?", "To: Ravi <b>x</b>", always_ask=True))
+        Approval("Send this?", "To: Ravi <b>x</b>", careful=True))
     ai.replies.append([("send_whatsapp", {"person": "Ravi", "text": "hi"})])
     app.page.fill("#text", "tell ravi hi in a nice way")
     app.page.keyboard.press("Enter")

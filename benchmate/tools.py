@@ -55,8 +55,11 @@ class Approval:
     named: str = ""  # an app or site: no need to ask if the user named it themselves
     typed: str = ""  # text to enter: no need to ask if the user said exactly these words
     always_ask: bool = False  # ask every time, such as before sending a message
-    careful: bool = False  # needs a click, a spoken yes is not enough
+    careful: bool = False  # needs a click, every time. A spoken yes is not enough.
     spoken: str = ""  # how to ask aloud, if not the title
+
+    def __post_init__(self):
+        self.always_ask = self.always_ask or self.careful
 
 
 @dataclass
@@ -140,6 +143,10 @@ def tidied(value, schema: dict):
         return {k: tidied(v, known[k]) if k in known else v for k, v in value.items()
                 if k in wanted or v not in (None, "", [], {})}
     return value
+
+
+# Whatever else changes in the code, these never happen without a click on the screen.
+CLICK = {"send_email", "send_whatsapp", "recycle_files"}
 
 
 class Unclear(ToolError):
@@ -341,6 +348,8 @@ class Toolbox:
             allowed = not request or not request.always_ask and (
                 trusted or self.memory is not None and self.memory.is_allowed(request.remember)
             )
+            if name in CLICK and not (plan.approval and plan.approval.careful):
+                raise ToolError(f"{name} did not ask for a click, so it was not done.")
             if not allowed and not approve(request):
                 outcome, text = "declined", "The user declined this."
             else:
@@ -649,7 +658,7 @@ class Toolbox:
             file.write_text(content, encoding="utf-8")
             return f"Wrote {file}.{note}"
         title = "Replace this file? A backup is kept." if replacing else "Create this file?"
-        return Plan(run, Approval(title, f"{file}\n\n{content}"))
+        return Plan(run, Approval(title, f"{file}\n\n{content}", careful=replacing))
 
     def keep(self, file: Path) -> Path:
         """Put a copy aside before a file is changed."""
@@ -667,7 +676,8 @@ class Toolbox:
         return Plan(
             lambda: self._each("Recycled", targets, lambda t: send2trash(str(t)), str),
             Approval(
-                f"Send {len(targets)} item(s) to the Recycle Bin?", "\n".join(map(str, targets))
+                f"Send {len(targets)} item(s) to the Recycle Bin?",
+                "\n".join(map(str, targets)), careful=True,
             ),
         )
 

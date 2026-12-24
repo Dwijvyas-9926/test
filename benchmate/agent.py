@@ -62,6 +62,7 @@ class Agent:
         on_step: Callable[[str], None] = lambda text: None,
         on_text: Callable[[str], None] = lambda text: None,
         facts: Callable[[str], list[str]] = lambda text: [],
+        leaves: Callable[[str, int], None] = lambda what, letters: None,
     ):
         self.toolbox = toolbox
         self.approve = approve
@@ -74,6 +75,7 @@ class Agent:
         # The instructions never change, so a local AI reads them once and not for every request.
         self.system = SYSTEM.format(folders=folders)
         self.facts = facts
+        self.leaves = leaves  # told what is handed to the AI, if it is not on this laptop
         self.told: set[str] = set()
 
     def ask(self, text: str) -> str:
@@ -85,7 +87,9 @@ class Agent:
         new = [f for f in self.facts(text) if f not in self.told]
         self.told.update(new)
         known = "What you know about the user: " + "; ".join(new) + "\n" if new else ""
-        return f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{known}{text}"
+        whole = f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{known}{text}"
+        self.leaves("your request", len(whole))
+        return whole
 
     def run_tool(self, name: str, arguments) -> Result:
         if self.stop.is_set():
@@ -96,10 +100,20 @@ class Agent:
             result = self.toolbox.execute(name, arguments, self.approve)
         except Stopped:  # the conversation still needs a result for this step
             return Result("The user stopped this step in the middle.", False, "stopped")
+        self.leaves(_left(name, arguments), len(result.text))
         if result.ok:
             self.done.append((name, result.again or arguments))
             self.lasting = self.lasting and result.lasting
         return result
+
+
+def _left(name: str, arguments) -> str:
+    """What an AI was handed, in a few words. A file by its name, without the folders."""
+    path = arguments.get("path") if isinstance(arguments, dict) else None
+    if isinstance(path, str) and path:
+        file = path.replace("\\", "/").rstrip("/").split("/")[-1]
+        return f"{name.replace('_', ' ')}: {file}"
+    return describe(name, arguments)[:80]
 
 
 def describe(name: str, arguments) -> str:

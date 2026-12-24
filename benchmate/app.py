@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import __version__, local_ai, models, system, update, vault, windows
+from . import __version__, leaving, local_ai, models, system, update, vault, windows
 from .brain import BACKGROUND, HELP, Brain, Question
 from .choosing import Choice, which
 from .commands import BESIDE, find, is_complete, tidy
@@ -99,6 +99,7 @@ class App:
         self.voice_note = ""
         self.make_microphone = Microphone
         self.hotkey = config.hotkey  # the one that works, which can be another
+        self.stop_key = ""
         self._helper = ""  # another microphone that stands in, once the user was told
         self.questions: dict[int, Question] = {}
         self.spoken: dict[int, Narrator] = {}  # tasks that were asked for aloud
@@ -150,6 +151,7 @@ class App:
             "wake": self.config.wake_words[0] if self.config.wake_words else "",
             "voice": self.voice_state(), "voice_note": self.voice_note, "help": HELP,
             "voice_ready": models.ready(), "hotkey": self.hotkey, "newer": self.newer,
+            "stop_key": self.stop_key,
         }
 
     def voice_state(self) -> str:
@@ -229,6 +231,9 @@ class App:
     def _go_on(self) -> None:
         if self._next and not self._working():
             self.ask(*self._next.pop(0))
+
+    def busy(self) -> bool:
+        return any(t.busy for t in list(self.brain.tasks.values()))
 
     def stop(self, task_id: int = 0) -> None:
         waiting = [] if task_id else [text for text, *_ in self._next]
@@ -370,12 +375,13 @@ class App:
         return values | {
             "keys": {p: bool(vault.get(p)) for p in PROVIDERS if p != "local"},
             "email_ready": bool(vault.get("email")), "startup": windows.starts_with_windows(),
+            "leaves": leaving.rules(self.config), "left": self.brain.leaving.today(),
             "voices": list(VOICES), "microphones": microphones(), "local_ai": local_ai.is_running(),
         }
 
     def save_settings(self, given: dict) -> str:
         """Returns what is wrong, or '' if it was saved."""
-        if any(t.busy for t in self.brain.tasks.values()):
+        if self.busy():
             return "Wait for running tasks to finish."
         values = {k: v for k, v in given.items() if k in SETTINGS}
         for name in ("folders", "projects"):

@@ -52,13 +52,15 @@ IMPORT_KEYS = {  # programs whose way to bring in a file is not Ctrl+O
     "prusa-slicer": "ctrl+i", "superslicer": "ctrl+i",
 }
 SAFE_FIELD = re.compile(r"search|find|address|url|filter|query|go to|look up", re.I)
+# A click on the screen, never only a voice: this pays, sends, deletes, overwrites, installs, heats
+# or prints.
 _CARE = (r"pay|buy|purchase|order|checkout|check out|transfer|subscribe|donate|uninstall|format"
-         r"|erase")
+         r"|erase|send|submit|post|publish|delete|remove|discard|install|print|overwrite|replace"
+         r"|don.?t save|book|reserve|deploy|heat|preheat|empty|upload")
 _YES = (
-    r"send|submit|post|publish|share|delete|remove|discard|confirm|agree|accept|install|reset"
-    r"|update|upgrade|upload|print|log ?out|sign ?out|block|unsubscribe|allow|grant|enable|disable"
-    r"|yes|ok|okay|continue|proceed|apply|overwrite|replace|don.?t save|reply|call|invite|merge"
-    r"|deploy|commit|clear|empty|restart|shut down|turn off|join|book|reserve"
+    r"share|confirm|agree|accept|reset|update|upgrade|log ?out|sign ?out|block|unsubscribe|allow"
+    r"|grant|enable|disable|yes|ok|okay|continue|proceed|apply|reply|call|invite|merge|commit"
+    r"|clear|restart|shut down|turn off|join"
 )
 
 
@@ -79,6 +81,12 @@ def looks_risky(label: str) -> bool:
 def needs_care(label: str) -> bool:
     return bool(re.search(rf"\b({_CARE})", label, re.I))
 
+
+
+def _inside(box, outer) -> bool:
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return (outer[0] <= x <= outer[2] and outer[1] <= y <= outer[3]
+            and box[3] - box[1] >= (outer[3] - outer[1]) / 4)  # a big page can be one field
 
 
 def key_string(keys: str) -> str:
@@ -919,8 +927,11 @@ class Desktop:
             lines = seeing.screen(system.area_of(self._window[0]))
         except (ImportError, OSError, ControlError):
             return 0
+        # What is written in a field, like a name being searched for, is not a thing to click
+        fields = [i.box for i in self._items if i.kind == "field" and i.box]
         found = [Found("seen", text[:80], place) for text, place in lines
-                 if plain(text) and plain(text) not in known]
+                 if plain(text) and plain(text) not in known
+                 and not any(_inside(place, box) for box in fields)]
         self._items = self._items + found[:120]
         return len(found)
 

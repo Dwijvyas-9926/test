@@ -96,19 +96,19 @@ def test_typed_requests_stay_silent(app, ai):
     assert app.kinds("reply")[0]["text"] == "Hello there."
 
 
-def give_tool(app, done, **options):
-    app.brain.toolbox.tools["send_whatsapp"].plan = lambda **given: Plan(
+def give_tool(app, done, name="send_whatsapp", **options):
+    app.brain.toolbox.tools[name].plan = lambda **given: Plan(
         lambda: done.append(1) or "Sent.", Approval("Send?", "To: Ravi", **options))
 
 
 def test_yes_and_no_by_voice(app, ai):
     done = []
-    give_tool(app, done, always_ask=True, spoken="Send it to Ravi?")
-    for word, count in (("Yes, send it.", 1), ("No, don't.", 1)):
-        ai.replies += [[("send_whatsapp", {"person": "Ravi", "text": "hi"})], "Finished."]
-        app.heard("tell ravi hi in a nice way")
+    give_tool(app, done, "write_text_file", always_ask=True, spoken="Make the file?")
+    for word, count in (("Yes, please.", 1), ("No, don't.", 1)):
+        ai.replies[:] = [[("write_text_file", {"path": "a.txt", "content": "hi"})], "Finished."]
+        app.heard("put hi in a file in a nice way")
         app.until(lambda: app.questions)
-        assert "Send it to Ravi?" in app.voice.said
+        assert "Make the file?" in app.voice.said
         app.heard(word)
         app.finished()
         assert len(done) == count and not app.questions
@@ -116,7 +116,7 @@ def test_yes_and_no_by_voice(app, ai):
 
 def test_careful_things_need_a_click(app, ai):
     done = []
-    give_tool(app, done, always_ask=True, careful=True)
+    give_tool(app, done, careful=True)
     ai.replies += [[("send_whatsapp", {"person": "Ravi", "text": "hi"})], "Finished."]
     app.heard("do that risky thing for me")
     app.until(lambda: app.questions)
@@ -126,6 +126,37 @@ def test_careful_things_need_a_click(app, ai):
     app.call("answer", [next(iter(app.questions)), True])
     app.finished()
     assert done == [1]
+
+
+def test_sending_cannot_happen_without_asking_for_a_click(app, ai):
+    """Even if the tool itself forgets to ask, or asks for less."""
+    done = []
+    for options in ({}, {"always_ask": True}, {"remember": "chat:ravi"}):
+        give_tool(app, done, **options)
+        app.brain.memory.allow("chat:ravi")
+        ai.replies += [[("send_whatsapp", {"person": "Ravi", "text": "hi"})], "Finished."]
+        app.heard("tell ravi hi in a nice way")
+        app.finished()
+    assert not done and not app.questions
+
+
+def test_the_stop_shortcut_starts_afresh_only_if_something_hangs(app, monkeypatch):
+    from benchmate import ui
+    window = SimpleNamespace(app=app, _stopped=-100.0)
+    afresh = []
+    monkeypatch.setattr(ui, "start_afresh", lambda: afresh.append(1))
+    go_on = threading.Event()
+    app.brain.quick = lambda text: go_on.wait(5) and "Done."  # does not look at Stop
+    app.call("ask", ["hang please"])
+    app.until(app.busy)
+    ui.Shell._stop_key(window)
+    assert not afresh
+    ui.Shell._stop_key(window)
+    assert afresh == [1]
+    go_on.set()
+    app.until(lambda: not app.busy())
+    ui.Shell._stop_key(window)
+    assert afresh == [1]
 
 
 def test_which_one_by_voice_and_by_typing(app):

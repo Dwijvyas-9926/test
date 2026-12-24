@@ -51,6 +51,19 @@ def test_ai_errors_are_explained(make_brain, ai):
     assert "key in Settings" in web.run("tell me a story")[1]
 
 
+def test_it_says_what_was_sent_to_an_ai_on_the_internet(make_brain, ai, home):
+    (home / "motors.txt").write_text("2300 KV " * 50)
+    brain = make_brain()
+    ai.replies += [[("read_file", {"path": str(home / "motors.txt")})], "Fast ones."]
+    brain.run("tell me about motors.txt")
+    assert "sent nothing" in brain.run("what leaves my laptop")[1]  # the AI is on the laptop
+    brain.config.provider = "groq"
+    ai.replies += [[("read_file", {"path": str(home / "motors.txt")})], "Fast ones."]
+    brain.run("and what else does motors.txt say")
+    said = brain.run("what leaves my laptop")[1]
+    assert "Groq got" in said and "motors.txt" in said and "2300" not in said
+
+
 def test_long_chat_stays_inside_the_models_memory(make_brain, ai, home):
     (home / "big.txt").write_text("x" * 5900)
     brain = make_brain()
@@ -166,7 +179,7 @@ def test_wrong_path_gets_the_right_one_back(make_brain, ai, home):
     brain.index.refresh()
     wrong = str(home.parent / "AVION" / "todo.md")
     ai.replies += [[("read_file", {"path": wrong})], "OK"]
-    brain.run("read my todo")
+    brain.run("which part of the AVION do I have to look at first")
     told = ai.seen[-1]["messages"][-1]["content"]
     assert "NOT DONE" in told and str(home / "AVION" / "todo.md") in told
 
@@ -234,7 +247,7 @@ def test_the_ai_on_the_laptop_reads_the_same_few_tools_every_time(make_brain, ai
     assert first["tools"] == last["tools"] and len(first["tools"]) < 16
     assert "- todo(action: add|" in first["messages"][1]["content"]
     assert first["messages"][1]["content"].endswith("so keep track of that")
-    assert last["messages"][:2] == first["messages"][:2]
+    assert last["messages"][0] == first["messages"][0]
 
 
 @pytest.mark.parametrize("given, name, inside", [

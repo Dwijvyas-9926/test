@@ -21,7 +21,9 @@ BROWSERS = {
 }
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODIFIERS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
-KEYS = {"space": 0x20, "enter": 0x0D, "tab": 0x09}
+KEYS = {
+    "space": 0x20, "enter": 0x0D, "tab": 0x09, "backspace": 0x08, "end": 0x23, "pause": 0x13,
+}
 
 
 def _require_windows() -> None:
@@ -105,21 +107,6 @@ def list_programs() -> list[dict]:
 def start_with_file(program: str, file: Path) -> None:
     _require_windows()
     subprocess.Popen([program, str(file)], cwd=str(Path(program).parent))
-
-
-def run_command(command: str, folder: Path) -> str:
-    """One PowerShell command. The user has always read and approved it first."""
-    _require_windows()
-    try:
-        done = stopping.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command],
-            120, cwd=folder, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        return "It was still running after two minutes, so it was stopped."
-    text = (done.stdout + done.stderr).decode("utf-8", errors="replace").strip()
-    return f"{text[:6000] or 'Finished with no output.'}" + (
-        f"\n[exit code {done.returncode}]" if done.returncode else "")
 
 
 def start_app(app_id: str) -> None:

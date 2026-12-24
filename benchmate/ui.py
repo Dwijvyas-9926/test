@@ -10,6 +10,7 @@ import base64
 import contextlib
 import ctypes
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -109,6 +110,7 @@ class Shell:
     def __init__(self, webview, config: Config, hidden: bool):
         self.webview = webview
         self.quitting = False
+        self._stopped = -100.0  # when the Stop shortcut was last pressed
         self.tray = None
         self.idle_since = time.time()
         self.small, self.shown = True, False
@@ -149,6 +151,7 @@ class Shell:
         mcp_server.follow()
         self._tray()
         self._register_hotkey()
+        self._register_stop()
         threading.Thread(target=self._hide_bar_when_done, daemon=True).start()
         threading.Thread(target=self._opened_again, daemon=True).start()
 
@@ -300,6 +303,24 @@ class Shell:
         self.app.listen()
         self.show_bar(small=True)
 
+    def _register_stop(self) -> None:
+        for keys in ("ctrl+alt+backspace", "ctrl+alt+end", "ctrl+shift+pause"):
+            with contextlib.suppress(OSError, ValueError):
+                windows.listen_for_hotkey(keys, self._stop_key)
+                self.app.stop_key = keys
+                self.app.send({"kind": "stop_key", "keys": keys})
+                return
+
+    def _stop_key(self) -> None:
+        """Runs on a thread of its own, so it also works while an AI or a program hangs.
+
+        If something still runs a moment after the first press, the second one starts afresh."""
+        again = time.monotonic() - self._stopped < 15 and self.app.busy()
+        self._stopped = time.monotonic()
+        if again:
+            start_afresh()
+        self.app.stop()
+
     def _closing(self) -> bool | None:
         if self.quitting:
             return None
@@ -338,6 +359,14 @@ class Shell:
             subprocess.Popen([sys.executable, "-m", "benchmate"], cwd=Path(__file__).parents[1])
         self.bar.window.destroy()
         self.main.window.destroy()
+
+
+def start_afresh() -> None:
+    """End at once, whatever hangs, and come back."""
+    if OPENED:
+        ctypes.windll.kernel32.CloseHandle(OPENED)
+    subprocess.Popen([sys.executable, "-m", "benchmate"], cwd=Path(__file__).parents[1])
+    os._exit(1)
 
 
 OPENED = None

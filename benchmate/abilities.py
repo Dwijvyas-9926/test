@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import clips, sites, system, windows
+from . import clips, shell, sites, system, windows
 from .browser import BrowserError
 from .companion import parse_when
 from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
@@ -30,7 +30,8 @@ STEPS = {
     "type": "array", "items": {"type": "string"},
     "description": f"Each one of: {GRAMMAR}. NAME is what the screen says, or an item's number.",
 }
-TEXT = {"type": "string"}
+CALM = {"notepad", "notepad++", "winword", "excel", "powerpnt", "code", "wordpad", "calculatorapp"}
+TEXT = {"type": "string"}  # programs where the Enter key above only starts a new line or cell
 NUMBER = {"type": "integer"}
 
 
@@ -135,7 +136,7 @@ def build(brain: Brain) -> list[Tool]:
 
     # Inside programs and web pages, several steps at a time
 
-    def plan_steps(lines, place, where):
+    def plan_steps(lines, place, where, program=""):
         """What to do after the page or program is there, and the approval it needs, if any.
 
         What was typed or chosen because of what the screen showed is only right this once, so it
@@ -162,9 +163,10 @@ def build(brain: Brain) -> list[Tool]:
                 typed.append(step.text)
                 if not brain.user_said(Approval("", "", typed=step.text)):
                     once.append(step.text)
-                if step.enter and not SAFE_FIELD.search(label):
+                if step.enter and not SAFE_FIELD.search(label) and program not in CALM:
                     risky.append(f"press enter in {label or 'the field'}")
-            elif step.kind == "press" and re.search(r"enter|return|del|f4|space", step.what, re.I):
+            elif step.kind == "press" and program not in CALM and re.search(
+                    r"enter|return|del|f4|space", step.what, re.I):
                 risky.append(again[-1])
             elif step.kind in ("click", "double", "right") and (
                     looks_risky(label) if kind == "seen" else needs_yes(label)):
@@ -201,7 +203,7 @@ def build(brain: Brain) -> list[Tool]:
         if risky:
             approval = Approval(
                 f"Do this in {where}?", listed, always_ask=True,
-                careful=any(needs_care(r) for r in risky),
+                careful=any(needs_care(r) or r.startswith("press ") for r in risky),
                 spoken=f"In {where}: {', '.join(risky)[:200]}. Is that okay?")
         elif typed:
             approval = Approval(f"Do this in {where}?", listed, typed=" ".join(typed),
@@ -271,7 +273,7 @@ def build(brain: Brain) -> list[Tool]:
             _guard(lambda: brain.mail.send(address, subject, text, file)),
             Approval(
                 "Send this email?", f"To: {address}\nSubject: {subject}{added}\n\n{text}",
-                always_ask=True, spoken=f"Send this to {address}? Subject: {subject}. {text[:200]}",
+                careful=True, spoken=f"Send this to {address}? Subject: {subject}. {text[:200]}",
             ),
         )
 
@@ -296,7 +298,7 @@ def build(brain: Brain) -> list[Tool]:
         )
         return Plan(_guard(run), Approval(
             "Send this on WhatsApp?", f"To: {title}{listed}" + (f"\n\n{text}" if text else ""),
-            always_ask=True, spoken=f"Send {what} to {title}?",
+            careful=True, spoken=f"Send {what} to {title}?",
         ))
 
     # Inside programs, and the laptop itself
@@ -314,7 +316,8 @@ def build(brain: Brain) -> list[Tool]:
             raise ToolError("Say the name of the program too.")
         program = window[2] if window else name.lower()
         where = name or app_name(program, window[1]).title()
-        parsed, go_on, approval, again, lasting = plan_steps(steps, brain.desktop, where)
+        parsed, go_on, approval, again, lasting = plan_steps(
+            steps, brain.desktop, where, program.lower().removesuffix(".exe"))
 
         def run():
             found = window
@@ -522,15 +525,21 @@ def build(brain: Brain) -> list[Tool]:
             return "\n".join(f"{t} ({p})" for _, t, p in system.windows_open()) or "None."
         return brain.arrange(name, action)
 
-    def plan_command(command):
-        from pathlib import Path
-        return Plan(
-            _guard(lambda: windows.run_command(command, Path.home())),
-            Approval(
-                "Run this command?", command, always_ask=True, careful=True,
-                spoken="I need to run a command. Please check it on screen.",
-            ),
-        )
+    def plan_command(command, folder=""):
+        place = policy.check(folder) if folder else next(iter(policy.roots), Path.home())
+        try:
+            parts, looks = shell.parse(command, policy.check)
+        except shell.NotAllowed as error:
+            raise ToolError(str(error)) from error
+
+        def run():
+            try:
+                return shell.run(parts, place)
+            except shell.NotAllowed as error:
+                raise ToolError(str(error)) from error
+        return Plan(run, None if looks else Approval(
+            "Run this command?", f"{' '.join(parts)}\n\nin {place}", careful=True,
+            spoken="I need to run a command that changes something."))
 
     def todo(action, text=""):
         if action == "add":
@@ -682,9 +691,9 @@ def build(brain: Brain) -> list[Tool]:
         ),
         Tool(
             "run_command",
-            "Run one PowerShell command, only when no other tool can do it. The user reads and "
-            "approves it.",
-            {"command": TEXT}, ["command"], plan_command, "desktop",
+            f"Run one of these commands, without pipes, if no other tool can do it: {shell.KNOWN}.",
+            {"command": TEXT, "folder": {"type": "string", "description": "Where to run it."}},
+            ["command"], plan_command, "desktop",
         ),
         simple(
             "todo", "The user's to-do list. For add, include any due date in the text.",

@@ -16,9 +16,21 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import checkup, clips, editing, onscreen, reading, schedule, state, system, windows
+from . import (
+    checkup,
+    clips,
+    editing,
+    leaving,
+    mine,
+    onscreen,
+    reading,
+    schedule,
+    state,
+    system,
+    windows,
+)
 from .choosing import named
-from .companion import numbers, parse_when, said
+from .companion import numbers, parse_when
 from .engineering import convert, electrical
 from .filing import COMMAND
 from .policy import Denied
@@ -354,7 +366,7 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
-    if job := _engineer(brain, text) or _search(brain, text):
+    if job := _engineer(brain, text) or mine.find(brain, text) or _search(brain, text):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):
@@ -398,6 +410,11 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         "|read my emails|read my mail|read my email", brain.new_mail)
     add("close all windows|close everything|close all apps|close all programs"
         "|close all the windows", brain.close_everything)
+    add("what leaves my laptop|what leaves the laptop|what leaves this laptop|what do you send out"
+        "|what data do you send|what do you send|what have you sent|what did you send today"
+        "|what have you sent today|is my data safe|is my data private|where does my data go"
+        "|do you send my data anywhere|do you record me|are you recording me|show my privacy"
+        "|what left my laptop today", lambda: leaving.describe(brain.config, brain.leaving))
     add("what can you do|what all can you do|how can you help me|how can you help|what do you do",
         lambda: ABILITIES)
     add("brighter|brightness up|increase brightness|increase the brightness|make it brighter",
@@ -467,10 +484,6 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
     add("status|device status|system info|check my laptop|check the laptop|laptop status"
         "|how is my laptop|how's my laptop|laptop health|system status",
         brain.laptop_status)
-    add("my list|my to-do list|my todo list|my to do list|to-dos|todos|my tasks|what's on my list"
-        "|what is on my list|what do i have to do|what's on my to-do list|show my list"
-        "|read my list|what's pending", brain.companion.describe_todos)
-    add("my notes|notes|show my notes|read my notes", lambda: _notes(brain, ""))
     add("where was i|catch me up|what was i doing|what was i working on|where did i leave off"
         "|continue where i left off|pick up where i left off", brain.where_was_i)
     add("what did i do today|how was my day|how did today go|recap my day|summarise my day"
@@ -515,8 +528,6 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         "|empty the trash", lambda: _empty_bin(brain))
     add("undo the move|undo that move|undo the last move|undo move|put it back|put them back"
         "|move it back|move them back", brain.filing.undo)
-    add("what are my reminders|show my reminders|reminders|my reminders|my timers"
-        "|what reminders do i have", lambda: _reminders(brain))
     add("watch me|watch this|watch what i do|watch and learn|learn this|let me show you"
         "|let me teach you|i'll show you", brain.watch_me)
     add("stop taking notes|stop the notes|stop recording|stop recording the lecture|end notes"
@@ -577,13 +588,6 @@ def _notes(brain, query: str) -> str:
     return "\n".join(f"- {text} ({datetime.fromtimestamp(t):%d %b})" for _, text, t in found)
 
 
-def _reminders(brain) -> str:
-    rows = brain.companion.reminders()
-    if not rows:
-        return "No reminders are set."
-    return "\n".join(f"- {text}, {said(datetime.fromtimestamp(at))}" for _, at, text in rows)
-
-
 # Actions for the patterns below. Each returns a job, or None to let the AI try.
 
 
@@ -637,7 +641,7 @@ def _sleep(brain, m):
 
 def _empty_bin(brain) -> str:
     if brain.approve(Approval("Empty the Recycle Bin?", "What is in it cannot be brought back.",
-                              always_ask=True)):
+                              careful=True)):
         return system.empty_bin()
     return "All right, I left it as it is."
 

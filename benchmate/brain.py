@@ -27,6 +27,7 @@ from . import (
     clips,
     commands,
     editing,
+    leaving,
     local_ai,
     office,
     onscreen,
@@ -235,6 +236,7 @@ class Brain:
         self._closing = threading.Event()
         self._indexed = False
         self.begun = ""  # what was done of a job before the AI took over
+        self.leaving = leaving.Leaving(data_dir() / "left.json")
         self.told: dict[str, float] = {}  # when each warning was last given
         with contextlib.suppress(OSError, ValueError):  # nothing yet, or damaged
             self.told = dict(json.loads((data_dir() / "told.json").read_text(encoding="utf-8")))
@@ -492,6 +494,7 @@ class Brain:
             options = {
                 "on_step": self.step, "facts": self._facts_for,
                 "on_text": lambda piece: self.emit("text", task.id, piece),
+                "leaves": self._leaves,
             }
             ai = self._client()
             if isinstance(ai, ChatClient):
@@ -583,7 +586,12 @@ class Brain:
     def ask_ai(self, prompt: str) -> str:
         """One question without tools, for steps such as summarising a page."""
         task = self._current()
+        self._leaves("text to sum up or to answer from", len(prompt))
         return self._client().ask(prompt, stop=task.stop if task else None)
+
+    def _leaves(self, what: str, letters: int) -> None:
+        if to := leaving.host(self.config):
+            self.leaving.note(to, what, letters)
 
     def _current(self) -> Task | None:
         return getattr(self._here, "task", None)

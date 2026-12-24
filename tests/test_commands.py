@@ -187,7 +187,8 @@ def test_typed_text_counts_only_if_the_user_said_it(laptop):
 
 
 @pytest.mark.parametrize("label, yes, care", [
-    ("Send", True, False), ("Buy now", True, True), ("Delete chat", True, False),
+    ("Send", True, True), ("Buy now", True, True), ("Delete chat", True, True),
+    ("Install", True, True), ("Print plate", True, True), ("Accept all", True, False),
     ("File", False, False), ("Bold", False, False), ("Next", False, False), ("OK", True, False),
     ("Place order", False, False), ("Order now", True, True),
 ])
