@@ -14,7 +14,7 @@ SECRET_NAMES = (
     "id_rsa*", "id_ed25519*", "id_ecdsa*", ".netrc", ".pgpass", ".git-credentials",
     "credentials.json", "secrets.*",
 )
-SECRET_FOLDERS = {".ssh", ".aws", ".gnupg", ".azure", ".kube", "appdata"}
+SECRET_FOLDERS = {".ssh", ".aws", ".gnupg", ".azure", ".kube"}
 
 # Opening one of these only displays it. Any other type may run code, so it needs approval.
 VIEW_ONLY = {
@@ -48,9 +48,14 @@ class Policy:
             raise Denied("Use a full path, starting from the drive.")
         path = path.resolve()
 
-        if not any(path.is_relative_to(r) for r in self.roots):
+        inside = [path.relative_to(r) for r in self.roots if path.is_relative_to(r)]
+        if not inside:
             allowed = ", ".join(map(str, self.roots)) or "none"
             raise Denied(f"{path} is outside the approved folders ({allowed}).")
+        # Programs keep logins in AppData. Approving a parent folder does not include it, but the
+        # user can approve a folder within it, such as Arduino's board packages.
+        if all("appdata" in str(rest).lower().split(os.sep) for rest in inside):
+            raise Denied(f"{path} is in AppData, which needs its own approval in the settings.")
         if any(path.is_relative_to(b) for b in self.blocked):
             raise Denied(f"{path} is in a blocked folder.")
         if self.is_secret(path):

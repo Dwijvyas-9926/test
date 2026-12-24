@@ -2,7 +2,8 @@ import os
 
 import pytest
 
-from benchmate.policy import Denied
+from benchmate.config import Config
+from benchmate.policy import Denied, Policy
 
 
 def test_allows_files_inside(policy, home):
@@ -16,6 +17,17 @@ def test_allows_files_inside(policy, home):
 def test_refuses_secrets(policy, home, name):
     with pytest.raises(Denied):
         policy.check(home / name)
+
+
+def test_folder_inside_appdata_can_be_approved_directly(home):
+    boards = home / "AppData" / "Local" / "Arduino15"
+    boards.mkdir(parents=True)
+    with pytest.raises(Denied):
+        Policy(Config(folders=[str(home)])).check(boards / "boards.txt")
+    policy = Policy(Config(folders=[str(home), str(boards)]))
+    assert policy.check(boards / "boards.txt") == boards / "boards.txt"
+    with pytest.raises(Denied):
+        policy.check(boards.parent / "other.txt")
 
 
 def test_refuses_outside_and_tricks(policy, home, tmp_path):
