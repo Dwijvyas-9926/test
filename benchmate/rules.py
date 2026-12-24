@@ -20,7 +20,7 @@ ABILITIES = {
     "email": ("check_email", "read_email", "send_email", "draft_email"),
     "commands": ("run_command",),
     "web": ("web_search", "read_web_page", "research", "save_web_tables", "download_file",
-            "browser_open", "datasheet"),
+            "browser_open", "datasheet", "weather"),
     "updates": (),
 }
 NOT_FIXED = ("ready", "name")

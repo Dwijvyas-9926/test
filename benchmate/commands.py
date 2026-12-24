@@ -27,6 +27,7 @@ from . import (
     schedule,
     state,
     system,
+    weather,
     windows,
 )
 from .choosing import named
@@ -84,6 +85,7 @@ SEARCHES = (
     rf"(?P<site>{SITE})",
     rf"(?:search|open|go to)(?: on| in)? (?P<site>{SITE}) (?:for|and (?:search|look)(?: for| up)?"
     r"|and find|and play) (?P<words>.+)",
+    rf"search (?:on|in) (?P<site>{SITE}),? (?P<words>.+)",
     r"(?:search for|search up|search|look up) (?P<words>.+)",
 )
 SHORTCUTS = {  # what people say -> the keys, sent to the program in front
@@ -102,7 +104,8 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "paste here": "ctrl+v", "paste it here": "ctrl+v", "paste that": "ctrl+v",
     "paste this": "ctrl+v",
     "select all": "ctrl+a", "select everything": "ctrl+a", "zoom in": "ctrl+=",
-    "zoom out": "ctrl+-", "print this": "ctrl+p", "find on page": "ctrl+f",
+    "zoom out": "ctrl+-", "print this": "ctrl+p", "print this page": "ctrl+p",
+    "print the page": "ctrl+p", "find on page": "ctrl+f",
 }
 KIND = r"(?:microsoft |ms )?(?:text|txt|plain|word|excel|csv)"
 FILE_WORD = r"[\w .()+-]+?\.\w{1,8}|[\w .()+-]+?"
@@ -135,6 +138,7 @@ def tidy(text: str) -> str:
     text = re.sub(r"\bper cent\b", "percent", text, flags=re.I)
     text = re.sub(r"(\w) dot (\w+)", r"\1.\2", text, flags=re.I)
     begun = POLITE_START.sub("", text)
+    begun = re.sub(r"^(what|how|where|who|when|that)s\b", r"\1's", begun, flags=re.I)
     if HOLDS_WORDS.match(begun) and not re.search(
             r" to [\w'.-]+(?: on whats ?app)?[ ,]+(?:please|now|right now|thanks|thank you)$",
             begun, re.I):  # "tell Ravi I am leaving now": all of it is the message
@@ -308,6 +312,14 @@ KEEP = re.compile(
     r"(?: (?:document|file|doc))?", re.I)
 
 
+def _weather(brain, text: str) -> Callable[[], str] | None:
+    wish = weather.asked(text) if brain.config.web else None
+    if not wish:
+        return None
+    do, place, day = wish
+    return lambda: brain.weather(place, day, do == "flying")
+
+
 def _on_paper(brain, text: str) -> Callable[[], str] | None:
     """"Compare PLA and PETG for a drone arm and save it as a PDF"."""
     if m := KEEP.fullmatch(text):
@@ -452,7 +464,8 @@ def _single(brain, text: str) -> Callable[[], str] | None:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
     if job := brain.bench.find(text) or _engineer(brain, text) or _on_paper(brain, text) or (
-            _printable(brain, text) or mine.find(brain, text) or _search(brain, text)):
+            _weather(brain, text) or _printable(brain, text)) or (
+            mine.find(brain, text) or _search(brain, text)):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):
@@ -521,6 +534,12 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         lambda: (_shortcut(brain, "ctrl+a"), _shortcut(brain, "ctrl+c"))[1])
     add("cancel the timer|stop the timer|cancel timer|cancel my timer",
         lambda: brain.companion.cancel_timers())
+    add("start a stopwatch|start the stopwatch|start stopwatch|start timing|time this"
+        "|start the clock|restart the stopwatch|start stop watch", brain.companion.start_watch)
+    add("stop the stopwatch|stop stopwatch|stop timing|stop the clock|stop stop watch",
+        lambda: brain.companion.watch_says(stop=True))
+    add("lap|lap time|what does the stopwatch say|how long has it been|check the stopwatch"
+        "|show the stopwatch|time so far", lambda: brain.companion.watch_says())
     add("play|pause|resume|pause the music|play the music|pause music|play music|resume the music"
         "|pause the video|play the video|pause it|stop the music", lambda: system.media("play"))
     add("thanks|thank you|thanks a lot", lambda: "Any time.")
@@ -929,7 +948,11 @@ def _load_file(brain, m):
     except Unclear:
         pass  # it is one of several, and running this asks which
     if not (found := brain.index.closest(file)):
-        return None
+        if not re.search(r"\.\w{2,5}$", file) and f"{file} file".lower() not in m[0].lower():
+            return None
+        file = re.sub("^(?:the|my) ", "", file, flags=re.I)
+        said = f"I found no file called {file}. Say its name, or select it in File Explorer."
+        return lambda: said
     return lambda: brain.tool("open_file_in_app", {"path": str(brain.pick_path(found)), "app": app})
 
 
@@ -978,6 +1001,10 @@ PLACE = re.compile(r" (?:in|into|inside|on) (?:the |my |this |that )?(?:[\w-]+ )
 
 def _write_in(brain, m):
     text = m["text"]
+    if text and (there := re.search(r",? (?:in|into|on|onto) (?:it|there)$", text, re.I)):
+        if not re.search(r"\b(?:write|type|note)\b", m[0][:m.start("text")], re.I):
+            return None  # "open Bambu Studio and put the wing file in it"
+        text = text[:there.start()]
     if text and re.fullmatch(r"(?:the |today's )?(?:date|time)(?: today)?", text, re.I):
         text = f"{datetime.now():{'%d %B %Y' if 'date' in text.lower() else '%H:%M'}}"
     app = re.sub(r"^(?:the |my |this |that )?(?:same |open |opened |current )?"
@@ -1423,7 +1450,7 @@ def _paste(brain, number: int):
 
 
 def _move(brain, m):
-    if re.fullmatch(r"(?:the )?(?:left|right)(?: side)?|(?:the )?(?:front|back|next .*)",
+    if re.fullmatch(r"(?:the )?(?:left|right)(?: side)?|(?:the )?(?:front|back|next .*)|it|there",
                     m["target"], re.I):
         return None
     try:  # only when it is clear which files and which place. Otherwise the AI works it out.
@@ -1538,7 +1565,22 @@ def _days_until(brain, m):
 LAST_FROM = (r"(?:the |my )?(?:last|latest|newest|most recent) (?:whats ?app )?(?:message|msg|text"
              r"|reply)(?: (?:that )?(?:i )?(?:received|recieved|got))? (?:from|by|of)"
              r" (?P<person>.+?)(?: (?:on|from|in) whats ?app)?")
+WHEN = (r"(?:the |this |next |coming )*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|weekend|week"
+        r"|month|noon|midnight|morning|evening|end of|\d+(?:st|nd|rd|th|:\d\d| ?[ap]m)|\d+ (?:of )?"
+        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep"
+        r"|oct|nov|dec)\w* \d)")
+SLOW = r"(?:my |the |this )?(?:laptop|computer|pc|system|machine|windows|everything)"
 STATUS = [(re.compile(pattern, re.I), action) for pattern, action in (
+    (rf"why(?:'s| is| are| does)? {SLOW}(?: is| feel| run(?:ning)?)?(?: \w+){{0,2}} (?:slow(?:ly)?"
+     r"|lagging|laggy|hanging|stuck|hot|loud|noisy)(?: \w+){0,3}", "why_slow"),
+    (rf"{SLOW} (?:is|feels|has become|became|runs)(?: \w+){{0,2}} (?:slow(?:ly)?|lagging|laggy"
+     r"|hanging)(?: \w+){0,3}", "why_slow"),
+    (rf"(?:what|which (?:app|program|process))(?:'s| is)? (?:slowing down|slowing|making) {SLOW}"
+     r"(?: down| slow| so slow| hot)?", "why_slow"),
+    *((rf"(?:what|which (?:apps?|programs?|process(?:es)?))(?:'s| is| are)? (?:using|taking|eating"
+       r"|hogging)(?: up)? (?:the |my |so |too |up |all |most )*(?:much |most |of )*(?:the |my )?"
+       rf"(?:{words})(?: (?:right )?now)?", job) for words, job in (
+           ("memory|ram", "most_memory"), ("cpu|processor|resources|battery|power", "most_work"))),
     # Only looking, so these can be generous about the words
     (r"(?:how much|how's|how is|what's|what is|check|tell me|show(?: me)?) (?:the |my )?"
      r"(?:laptop's? )?(?:battery|charge)(?: \w+){0,5}", "battery"),
@@ -1638,6 +1680,17 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (rf"(?:import|load|open|put|place|drop|drag|add) (?:the |my )?(?P<file>{FILE_WORD})"
      r"(?: file| model)? (?:in|into|onto|on|with|using|to|inside) (?:the |my )?"
      r"(?P<app>[\w .+-]+?)(?: app| application| software)?", _load_file),
+    (r"close (?:everything|all(?: of it| (?:the )?(?:windows|apps|programs))?|all other (?:windows"
+     r"|apps|programs)|the others)(?: else)?,? (?:except|but|besides|apart from|other than)(?: "
+     r"for)?"
+     r" ([\w ,.+-]{2,80})",
+     lambda b, m: lambda: b.close_everything([
+         re.sub(r"^(?:the|my) | (?:windows?|app)$", "", w.strip(), flags=re.I)
+         for w in re.split(r",(?: and)? | and ", m[1])])),
+    (r"(?:(?:what|which)(?: all)?(?: files?| things)? (?:did|have) i (?:just )?download(?:ed)?"
+     r"|(?:show|list)(?: me)? (?:my |the )?(?:latest|last|recent|new|newest) downloads)"
+     r"(?: (?P<when>today|yesterday|this week|recently|lately|last))?",
+     lambda b, m: lambda: b.downloaded(m["when"] or "")),
     (r"close all (?:of )?(?:the |my )?([\w+ -]+?)(?: windows)?", _close_all),
     (r"(switch to|go to|bring up|show me|focus on|close|quit|exit|minimi[sz]e|maximi[sz]e) "
      r"([\w .+-]{2,60})", _arrange),
@@ -1760,8 +1813,9 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      _remind),
     (r"add (.+?) to (?:my |the )?(?:to-?do |to do |task )?(?:list|to-?dos|tasks)", _todo),
     (r"(?:to-?do|new task|add (?:a )?task|add (?:a )?to-?do)[ :,]+(.+)", _todo),
-    (r"i (?:need|have|must|should)(?: to)? (.+ (?:by|on|before|tomorrow|today|tonight)\b.*)",
-     _todo),
+    (rf"i (?:(?:need|have) to|must|should) (.+ (?:(?:by|on|until) {WHEN}|before .+|tomorrow|today"
+     r"|tonight)\b.*)", _todo),
+    (rf"i need (.+ (?:(?:by|on|before|until) {WHEN}|tomorrow|today|tonight)\b.*)", _todo),
     (r"(?:mark |i (?:have )?(?:finished|done|completed|did) |finished |done with |tick off )"
      r"(?:the )?(.+?)(?: as (?:done|finished|complete))?", _finished),
     (r"(?:note|take a note|make a note|note down|write down|idea|new note)"

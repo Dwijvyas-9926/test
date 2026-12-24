@@ -94,3 +94,16 @@ def test_the_day_as_blocks(make_brain):
     assert strip["blocks"] == [["Chrome", midnight, midnight + 1200],
                                ["Fusion360", midnight + 1300, midnight + 1900]]
     assert list(strip["spent"]) == ["Chrome", "Fusion360", "VS Code"]
+
+
+def test_stopwatch(companion, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("benchmate.companion.time.time", lambda: clock[0])
+    assert "not running" in companion.watch_says()
+    companion.start_watch()
+    clock[0] += 42.25
+    assert companion.watch_says() == "42.2 seconds so far."
+    clock[0] += 83
+    assert companion.watch_says() == "2 min 5 s so far. This lap: 1 min 23 s."
+    assert companion.watch_says(stop=True) == "2 min 5 s."
+    assert "not running" in companion.watch_says(stop=True)

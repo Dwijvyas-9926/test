@@ -44,7 +44,7 @@ WAITING = ("On it.", "One moment.", "Let me see.", "Working on it.")
 SAME_CONVERSATION = 15 * 60
 MAX_TURNS = 8  # without the wake word, so a TV in the room cannot keep it talking
 SETTINGS = (
-    "name", "wake_words", "voice", "microphone", "voice_name", "voice_speed", "follow_up",
+    "name", "place", "wake_words", "voice", "microphone", "voice_name", "voice_speed", "follow_up",
     "timeline",
     "clipboard_history",
     "provider", "model", "url", "folders", "blocked_folders", "projects", "websites",

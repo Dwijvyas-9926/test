@@ -6,8 +6,8 @@ from pathlib import Path
 
 from ddgs import DDGS
 
-from benchmate import sites
-from benchmate.web import Web, _bing_feed, save_table
+from benchmate import sites, weather
+from benchmate.web import Web, _bing_feed, fetch, save_table
 
 QUERY = "ESP32-S3 deep sleep current"
 
@@ -50,3 +50,7 @@ web = Web()
 check("search+read", read)
 check("tables", tables)
 check("website", lambda: sites.check("https://example.com"))
+for tell in (weather.tell, weather.flying):
+    for day in (0, 1):
+        check("weather", lambda t=tell, d=day: t(weather.read(
+            "Delhi", lambda url: fetch(url)[0]), d))

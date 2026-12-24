@@ -596,6 +596,14 @@ def build(brain: Brain) -> list[Tool]:
         ),
         simple("web_search", "Search the web.", {"query": TEXT}, ["query"], search, "web"),
         simple(
+            "weather", "Weather now, today or tomorrow, and whether a small drone can fly.",
+            {"place": {"type": "string", "description": "Only if the user named one."},
+             "day": {"type": "string", "enum": ["today", "tomorrow"]},
+             "flying": {"type": "boolean"}}, [],
+            lambda place="", day="", flying=False: brain.weather(
+                place, int(day == "tomorrow"), flying), "web",
+        ),
+        simple(
             "read_web_page", "Read a page or online PDF found by web_search or given by the user.",
             {"url": url, "part": NUMBER}, ["url"], read_page, "web",
         ),

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import re
 import socket
+import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 import psutil
 
-from . import system
+from . import stopping, system
 from .windows import IS_WINDOWS
 
 NAMES = {"winword": "Word", "powerpnt": "PowerPoint", "msedge": "Edge", "chrome": "Chrome",
@@ -59,6 +62,95 @@ def windows_named() -> list[str]:
         name = NAMES.get(name.lower(), name)
         out.append(f"\"{title[:70]}\" in {name}" if title and name else title or name)
     return list(dict.fromkeys(filter(None, out)))
+
+
+KNOWN = NAMES | {
+    "ollama": "the free AI on this laptop", "ollama_llama_server": "the free AI on this laptop",
+    "llama-server": "the free AI on this laptop", "benchmate": "Benchmate",
+    "pythonw": "Python (Benchmate runs in it)", "python": "Python",
+    "msmpeng": "the virus scanner of Windows", "searchindexer": "Windows search",
+    "tiworker": "Windows Update", "trustedinstaller": "Windows Update", "dwm": "the Windows "
+                                                                               "desktop",
+    "msedgewebview2": "web pages inside programs", "onedrive": "OneDrive", "system": "Windows",
+    "svchost": "Windows services", "bambu-studio": "Bambu Studio", "whatsapp": "WhatsApp"}
+IDLE = {"system idle process", "memory compression", "memcompression", "registry", ""}
+
+
+def _said(name: str) -> str:
+    name = re.sub(r"\.exe$", "", name, flags=re.I)
+    return KNOWN.get(name.lower(), "") or name
+
+
+def busy(wait: float = 1.0, about: str = "") -> str:
+    """What makes the laptop slow: measured over a second, the likely cause first. about: only
+    who uses most "memory" or does most "work"."""
+    there = []
+    for one in psutil.process_iter(["name", "memory_info"]):
+        with contextlib.suppress(psutil.Error, OSError):
+            one.cpu_percent()
+            there.append(one)
+    psutil.cpu_percent()
+    stopping.sleep(wait)
+    whole, cores = psutil.cpu_percent(), psutil.cpu_count() or 1
+    working, room = {}, {}
+    for one in there:
+        name = one.info["name"] or ""
+        if one.pid == 0 or name.lower().removesuffix(".exe") in IDLE:
+            continue
+        name = _said(name)
+        with contextlib.suppress(psutil.Error, OSError):
+            working[name] = working.get(name, 0) + one.cpu_percent() / cores
+        if one.info["memory_info"]:
+            room[name] = room.get(name, 0) + one.info["memory_info"].rss
+    if about == "memory":
+        return "Most memory: " + _most(room, 0, _gigabytes, 5) + "."
+    if about:
+        return ("Working hardest right now: " + _most(working, 0.5, _percent, 5) + "."
+                if max(working.values(), default=0) >= 0.5 else "Nothing works hard right now.")
+    return verdict(whole, working, psutil.virtual_memory(), room, free_space(), battery(),
+                   (time.time() - psutil.boot_time()) / 86400)
+
+
+def _percent(value: float) -> str:
+    return f"{value:.0f}%"
+
+
+def _gigabytes(value: float) -> str:
+    return f"{value / 2**30:.1f} GB" if value >= 2**29 else f"{value / 2**20:.0f} MB"
+
+
+def _most(of: dict[str, float], least: float, shown: Callable[[float], str], count: int = 3) -> str:
+    top = sorted(of.items(), key=lambda item: -item[1])[:count]
+    return ", ".join(f"{name} {shown(value)}" for name, value in top if value >= least)
+
+
+def verdict(whole: float, working: dict[str, float], memory, room: dict[str, int], free: int,
+            power: tuple[int, bool] | None, days: float) -> str:
+    """whole: percent of the processor in use. working: by program. room: bytes by program."""
+    found, first = [], ""
+    top, large = _most(working, 3, _percent), _most(room, 2**28, _gigabytes)
+    if memory.percent >= 85:
+        name = max(room, key=room.get) if room else ""
+        first = f"The memory is nearly full, {memory.percent:.0f}%."
+        found.append(f"Closing {name} helps most." if name and name not in KNOWN.values() else
+                     "Closing what you do not need helps most.")
+    if whole >= 70:
+        name = max(working, key=working.get) if working else ""
+        first = f"{first} The processor is at {whole:.0f}%" + (
+            f", mostly {name}." if name else ".")
+    if free < 10:
+        found.append(f"Only {free} GB are free on the disk. Windows needs about 10.")
+    if days > 7:
+        found.append(f"It has been on for {days:.0f} days. Restarting often helps.")
+    if power and not power[1]:
+        found.append("It runs on battery, and Windows is slower then." if power[0] > 20 else
+                     "The battery is low, and Windows is slower then.")
+    start = first.strip() or "Nothing is overloaded right now."
+    return "\n".join(filter(None, (
+        " ".join([start, *found]),
+        f"Processor {whole:.0f}%" + (f": {top}" if top else ""),
+        f"Memory {memory.percent:.0f}% of {memory.total / 2**30:.0f} GB"
+        + (f": {large}" if large else ""))))
 
 
 def free_space() -> int:

@@ -164,9 +164,19 @@ def _length(seconds: float) -> str:
     return f"{minutes // 60} h {minutes % 60:02} min"
 
 
+def _exactly(seconds: float) -> str:
+    """With the seconds, and tenths below a minute, as a stopwatch says it."""
+    if seconds < 60:
+        return f"{seconds:.1f} seconds"
+    hours, seconds = divmod(round(seconds), 3600)
+    start = f"{hours} h " if hours else ""
+    return f"{start}{seconds // 60} min {seconds % 60} s"
+
+
 class Companion:
     def __init__(self, store: Store, memory: Memory):
         self.store, self.memory = store, memory
+        self.watch: list[float] = []  # when it started, and each lap
 
     # Learning
 
@@ -269,6 +279,20 @@ class Companion:
         for number, _, _ in found:
             self.cancel_reminder(number)
         return "The timer is off." if found else "No timer is running."
+
+    def start_watch(self) -> str:
+        self.watch = [time.time()]
+        return "Running."
+
+    def watch_says(self, stop: bool = False) -> str:
+        if not self.watch:
+            return "The stopwatch is not running. Say \"start the stopwatch\"."
+        now = time.time()
+        said = f"{_exactly(now - self.watch[0])}{'.' if stop else ' so far.'}"
+        if len(self.watch) > 1 and not stop:
+            said += f" This lap: {_exactly(now - self.watch[-1])}."
+        self.watch = [] if stop else [*self.watch, now]
+        return said
 
     def due(self) -> list[str]:
         out = []

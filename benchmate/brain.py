@@ -39,6 +39,7 @@ from . import (
     stopping,
     system,
     vault,
+    weather,
     windows,
 )
 from .actionlog import ActionLog
@@ -59,7 +60,7 @@ from .links import Links, app_name, in_title, linked_name, plain
 from .mail import Mail, MailError
 from .memory import Memory
 from .names import Names
-from .patience import Watch, downloads, wait
+from .patience import UNFINISHED, Watch, downloads, wait
 from .policy import Denied, Policy
 from .project import Project, when
 from .schedule import Schedule
@@ -69,7 +70,7 @@ from .system import ControlError, Gone, Several
 from .teach import Teacher, describe
 from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
-from .web import Web
+from .web import Web, WebError, fetch
 from .windows import IS_WINDOWS
 from .workshop import formulas, labels
 from .workshop import tools as workshop_tools
@@ -479,19 +480,24 @@ class Brain:
         more = f"\nAnd {len(messages) - 5} more." if len(messages) > 5 else ""
         return f"{len(messages)} unread.\n{shown}{more}"
 
-    def close_everything(self) -> str:
+    def close_everything(self, but: list[str] | None = None) -> str:
         there = system.windows_open()
+        for name in but or ():
+            keep = system.windows_of(name)
+            if not keep:
+                raise ToolError(f"{name} is not open, so I closed nothing.")
+            there = [w for w in there if w not in keep]
         if not there:
-            return "Nothing is open."
-        if not self.approve(Approval(
-                f"Close all {len(there)} windows?", "\n".join(w[1] for w in there),
-                always_ask=True, spoken=f"Close all {len(there)} windows?")):
+            return "Nothing else is open." if but else "Nothing is open."
+        ask = f"Close {'these' if but else 'all'} {len(there)} windows?"
+        if not self.approve(Approval(ask, "\n".join(w[1] for w in there), always_ask=True,
+                                     spoken=ask)):
             return "Okay, I left them."
         for window in there:
             system.arrange("", "close", window)
         for _ in range(30):
             stopping.sleep(0.05)
-            if not (left := system.windows_open()):
+            if not (left := [w for w in system.windows_open() if w[0] in {t[0] for t in there}]):
                 break
         return "Closed them all." if not left else (
             f"Closed {len(there) - len(left)}. Still open, probably asking whether to save: "
@@ -1671,6 +1677,63 @@ class Brain:
         )
 
     # Status
+
+    @staticmethod
+    def when_was(moment: float) -> str:
+        then = datetime.fromtimestamp(moment)
+        days = (datetime.now().date() - then.date()).days
+        return {0: "today", 1: "yesterday"}.get(days) or f"{then:%A} {then.day} {then:%B}" + (
+            f" {then.year}" if days > 300 else "")
+
+    def downloaded(self, when: str = "") -> str:
+        """The files that came into Downloads: today, yesterday, this week or the last ones."""
+        folders = [r for r in self.policy.roots if r.name.lower() == "downloads" and r.is_dir()]
+        there = sorted(((p.stat().st_mtime, p) for f in folders for p in f.iterdir()
+                        if not p.name.startswith(".") and p.name.lower() != "desktop.ini"
+                        and p.suffix.lower() not in UNFINISHED), reverse=True)
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        start, end = {
+            "today": (midnight, None), "yesterday": (midnight - timedelta(1), midnight),
+            "this week": (midnight - timedelta(midnight.weekday()), None),
+        }.get(when.lower(), (None, None))
+        some = [(t, p) for t, p in there if (not start or t >= start.timestamp())
+                and (not end or t < end.timestamp())]
+        if not some:
+            last = (f" The last one was {there[0][1].name}, {self.when_was(there[0][0])}."
+                    if there else "")
+            return f"Nothing{f' {when}' if start else ' yet'}.{last}"
+        shown = some[:15] if start else some[:5]
+        more = f"\nand {len(some) - len(shown)} more" if start and len(some) > len(shown) else ""
+        return "\n".join(f"{p.name}, {self.when_was(t)}" for t, p in shown) + more
+
+    def weather(self, place: str = "", day: int = 0, fly: bool = False) -> str:
+        if not place and not self.config.place:
+            place = self.ask_for("Which town are you in? I keep it for the next time.")
+            place = weather.town(place)
+            self.config.place = place
+            self.config.save()
+        self.step("looking at the forecast")
+        try:
+            found = weather.read(place or self.config.place, lambda url: fetch(url)[0])
+        except weather.NoWeather as error:
+            if place == self.config.place:  # misheard, so it asks again the next time
+                self.config.place = ""
+                self.config.save()
+            raise ToolError(str(error)) from error
+        except (WebError, ValueError, KeyError, TypeError, IndexError) as error:
+            raise ToolError("The weather service does not answer right now.") from error
+        return (weather.flying if fly else weather.tell)(found, day)
+
+    def why_slow(self) -> str:
+        self.step("looking at what is running")
+        return state.busy()
+
+    def most_memory(self) -> str:
+        return state.busy(0.1, "memory")
+
+    def most_work(self) -> str:
+        self.step("measuring for a second")
+        return state.busy(1, "work")
 
     def laptop_status(self) -> str:
         battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None

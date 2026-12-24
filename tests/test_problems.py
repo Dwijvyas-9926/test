@@ -135,3 +135,32 @@ def test_stiff_enough_and_what_to_change():
     assert spoken.answer("is my arm stiff enough for the 200 g camera") is None
     assert spoken.answer("is a 25 cm nylon arm 18 mm wide and 6 mm thick stiff enough for a 200 g "
                          "camera at 90 degrees celsius") is None  # it does not know that
+
+
+@pytest.mark.parametrize("question, parts", [
+    ("what resistor for a red LED on 5V", ["330 Ω", "9.1 mA", "150 Ω"]),  # 3 V / 330 Ω
+    ("which resistor do I need for a white LED at 12 V with 20 mA", ["470 Ω", "19 mA"]),
+    ("resistor for a blue led on 3.3 V", ["too little"]),
+    ("how much thrust per motor for a 900 gram quad", ["450 g per motor", "1.8 kg in all"]),
+    ("thrust needed for a 1.2 kg hexacopter", ["400 g per motor", "6 motors"]),
+    ("stress in a 10 mm rod with 500 N", ["6.37 MPa", "78.5 mm²"]),  # 500 / (π/4 · 10²)
+    ("stress in a 20 x 5 mm PLA bar with 800 N", ["8 MPa", "16 percent"]),
+    ("moment of inertia of a 20 mm rod", ["7,854 mm⁴", "785.4 mm³", "15,710 mm⁴"]),
+    ("second moment of area of a 20 x 5 mm bar", ["208.3 mm⁴", "83.33 mm³"]),  # 20 · 5³ / 12
+    ("how much current does an SG90 servo need", ["700 mA", "own 5 V supply"]),
+    ("how much current do 60 WS2812B LEDs draw", ["3.6 A", "18 W", "4.3 A"]),
+    ("what is the torque of an MG996R", ["9.4 kg·cm"]),
+    ("what tolerance for a press fit bearing 22 mm", ["22.1 mm", "P7"]),
+])
+def test_first_sizes(question, parts):
+    said = spoken.answer(question)
+    assert said and all(p in said for p in parts), said
+    assert said.basis
+
+
+@pytest.mark.parametrize("question", [
+    "how do i connect a red led to 5 v", "what resistor for 3 red leds on 12 V",
+    "torque of an sg90 in the rain", "thrust needed for my quad", "stress of a 900 g quad",
+    "stress in a bent 10 mm rod with 500 N", "what current does my esp32 draw on pin 5"])
+def test_first_sizes_left_to_the_ai(question):
+    assert spoken.answer(question) is None

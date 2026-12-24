@@ -74,6 +74,7 @@ def rules(config: Config) -> list[tuple[str, str]]:
     if config.web:
         found.append(("Web searches", "The words I search for go to DuckDuckGo, Brave or Bing, and "
                                       "a page I open sees a normal visit."))
+        found.append(("Weather", "Only when you ask: the name of the town goes to Open-Meteo."))
     if config.email_address:
         found.append(("Email", "Only to and from your own mail server."))
     found.append(("Messages", "Only what you approve with a click, to the person shown."))

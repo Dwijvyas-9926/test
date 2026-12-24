@@ -736,8 +736,9 @@ def _printing(q: Asked) -> str | None:
     kinds = [r for r in PRINT_RULES if q.has(r[0])]
     if len(kinds) == 2 and kinds[1] is PRINT_RULES[2]:  # "press fit tolerance"
         kinds.pop()
-    if len(kinds) != 1 or not (q.material and q.material.modulus < 5 or q.has(
-            "print", "printed", "printing", "3d")):
+    printed = q.material and q.material.modulus < 5 or q.has("print", "printed", "printing", "3d")
+    metal = not printed and not q.material and kinds == PRINT_RULES[:1] and q.has("bearings?")
+    if len(kinds) != 1 or not printed and not metal:
         return None
     size = q.one("length")
     if not _sure(q, """press fit sliding slide slip loose clearance snap tolerance tolerances gap
@@ -748,6 +749,10 @@ def _printing(q: Asked) -> str | None:
         return None
     extra = {"press": .1, "slid": .25}.get(next((k for k in ("press", "slid") if q.has(
         k + r"\w*")), ""), 0)
+    if metal:
+        return (f"In a 3D print, draw the hole {neat(size * 1000 + .1, 5)} mm wide and print a "
+                "short test ring first. In metal, a P7 hole holds the ring tightly and N7 a bit "
+                "less, for example for soft housings and light loads.") if size else None
     return kinds[0][1].replace("{size}", f" For {neat(size * 1000)} mm draw "
                                f"{neat(size * 1000 + extra, 5)} mm." if size and extra else "")
 

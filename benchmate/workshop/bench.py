@@ -765,7 +765,7 @@ class Bench:
         items = self.stock.items()
         found = [items[n] for n in self.stock.find(wish.name)]
         if not found:
-            return f"There is no {wish.name} in your parts list."
+            return f"No {wish.name} in your parts list."
         return "\n".join(f"{i.quantity} x {_item(i)}" + (f", in {i.place}" if i.place else "")
                          for i in found[:15])
 

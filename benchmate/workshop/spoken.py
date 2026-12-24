@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Callable
 
-from . import flight, formulas, problems, tables
+from . import flight, formulas, problems, sizing, tables
 from .quantities import Unclear, neat, quantity, work_out
 
 FILLER = set("""a an the of for to in on at is are was be do does did i we you it its me my our this
@@ -456,7 +456,7 @@ def answer(text: str) -> Said | None:
         except Unclear:
             continue
     with contextlib.suppress(Unclear, OverflowError, ZeroDivisionError):
-        if found := problems.answer(low):
+        if found := problems.answer(low) or sizing.answer(low):
             said = Said(found[0])
             said.basis = found[1]
             return said

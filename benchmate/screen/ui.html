@@ -665,7 +665,7 @@ async function settingsPage() {
   const s = await call("settings"), ai = aiChoice(s), mail = el("input", { type: "password", autocomplete: "off", placeholder: s.email_ready ? SAVED : "" }), result = el("span", { className: "lead", role: "status" });
   setTimeout(paintDownload);
   const parts = {
-    "Voice": [field("What should I call you?", text(s, "name")), field("Wake phrase", wakeInput(s), "Two words or more. Separate several with commas."), toggle(s, "voice", "Listen and speak"),
+    "Voice": [field("What should I call you?", text(s, "name")), field("Your town", text(s, "place"), "For the weather, and whether you can fly."), field("Wake phrase", wakeInput(s), "Two words or more. Separate several with commas."), toggle(s, "voice", "Listen and speak"),
       toggle(s, "follow_up", "Keep listening for a moment after I answer", "So you can go on without repeating the wake phrase."), ...micParts(s), ...voiceParts(s), downloadBox()],
     "AI": [head("Which AI thinks"), ai.node],
     "Email": [el("p", { className: "lead", style: "margin-top:18px", textContent: "So I can read and send mail. Gmail needs an app password, not your normal one." }), el("button", { type: "button", className: "link", textContent: "Make a Gmail app password", on: { click: () => call("open_link", "https://myaccount.google.com/apppasswords") } }),

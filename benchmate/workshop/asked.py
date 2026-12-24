@@ -128,7 +128,8 @@ def _count(word: str | None) -> int:
 SLICE = re.compile(r",? ?(?:and|then|and then) (?:also )?(?:slice|prepare) (?:it|that|this|them)"
                    r"(?: (?:for|to) print(?:ing)?)?(?P<how>(?: (?:in|with|for|at|using) .+)?)$")
 DESIGN = re.compile(
-    r"(?:design|make|create|build|generate|draw|model)(?: me)? (?:an? |the |another )?(?:new )?"
+    r"(?:design|make|create|build|generate|draw|model|i (?:need|want|would like)(?: you to (?:make"
+    r"|design))?|i'd like)(?: me)? (?:an? |the |another )?(?:new )?"
     rf"(?:3d )?(?:print(?:ed|able) )?(?:(?P<first>[\w .-]+?) )?{BOX}"
     r"(?: (?P<how>for|around|to fit|to hold|that fits|with) (?P<what>.+))?")
 
@@ -170,6 +171,10 @@ def features(text: str) -> Wish | None:
         text, rf"(?:an? |the |four |4 )?m ?{NUMBER} (?:screw |mounting )?holes?(?: (?:in|at) "
         rf"(?:the |each |all )?(?:four |4 )?corners?)?(?: ?,? {MM} (?:in )?from (?:the |each )?"
         r"(?:edges?|corners?|sides?))?")
+    some = None
+    if not holes:  # "with 4 screw holes"
+        some, text = _take(text, r"(?:four |4 )?(?:screw|mounting) holes(?: (?:in|at) (?:the |each "
+                                 r"|all )?(?:four |4 )?corners?)?")
     wall, text = _take(text, rf"walls? (?:of |thickness (?:of )?)?{MM}(?: thick)?|{MM} "
                              r"(?:thick )?walls?")
     tall, text = _take(text, rf"(?:(?:parts|components) )?(?:up to |about |of )?{MM} (?:tall"
@@ -199,7 +204,7 @@ def features(text: str) -> Wish | None:
     wish.name = name
     if not size:
         wish.case |= {"above": _number(tall)} if tall else {}
-        return wish if name and not holes else None
+        return wish if name and not holes and not some else None
     length, width, *high = (float(n) for n in re.findall(NUMBER, size[0]))
     wish.board = board = Board(" ".join(plain).capitalize() or "Board", length, width,
                                source="what you told me")
@@ -207,8 +212,11 @@ def features(text: str) -> Wish | None:
         board.above = _number(tall) if tall else high[0]
     else:
         board.assumed.append(f"the highest part on it is {board.above:g} mm")
-    if holes:
-        numbers = [float(n) for n in re.findall(NUMBER, re.sub(r"^(?:four|4) ", "", holes[0]))]
+    if holes or some:
+        numbers = [float(n) for n in re.findall(NUMBER, re.sub(
+            r"^(?:four|4) ", "", holes[0]))] if holes else [3.0]
+        if some:
+            board.assumed.append("the holes are for M3")
         away = numbers[1] if len(numbers) > 1 else 3.5
         if len(numbers) < 2:
             board.assumed.append("the holes are 3.5 mm from the edges")

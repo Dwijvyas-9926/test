@@ -56,6 +56,7 @@ class Config:
     email_server: str = "imap.gmail.com"
     output_folder: str = ""  # empty: Documents\Benchmate
     name: str = ""  # what to call the user
+    place: str = ""  # the town, for the weather
     voice: bool = True
     wake_words: list[str] = field(default_factory=lambda: ["hey jarvis"])
     voice_name: str = "Adam"
