@@ -31,6 +31,11 @@ NO = re.compile(r"(no|nope|nah|don'?t|do not|cancel|stop|decline|never ?mind|lea
                 r"([ ,]+(no|thanks|thank you|don'?t|cancel|do (it|that)|send( it)?|stop))*", re.I)
 STOP = re.compile(r"(stop|stop it|stop that|cancel|cancel that|never ?mind|be quiet|quiet|shut up"
                   r"|enough|that'?s enough|stop talking)", re.I)
+DOING = re.compile(r"(?:what are you (?:doing|working on|up to)(?: now| right now)?"
+                   r"|what'?s happening|are you (?:done|finished|ready|there)(?: yet)?"
+                   r"|is it (?:done|finished)(?: yet)?"
+                   r"|how long(?: will it take| more)?|how much longer|what'?s (?:next|the status)"
+                   r"|status)", re.I)
 DONE = re.compile(r"(thanks|thank you|thank you so much|thanks a lot|that'?s (all|it)|bye|goodbye"
                   r"|nothing|nothing else|no thanks|no thank you|go away|okay thanks|ok thanks)",
                   re.I)
@@ -174,6 +179,12 @@ class App:
             working = self._working()
             self.stop()
             return working[0].id if working else current
+        if (working := self._working()) and DOING.fullmatch(said):
+            answer = self._doing(working[0])
+            self.send({"kind": "notice", "text": answer})
+            if aloud:
+                self._say(answer, listen=False)
+            return working[0].id
         if (working := self._working()) and not is_complete(said) and not BACKGROUND.search(text):
             if CORRECTS.fullmatch(said):  # "no, I said Avion": what it is doing is wrong
                 self._next.insert(0, (text, None, aloud))
@@ -201,16 +212,29 @@ class App:
         return [t for t in list(self.brain.tasks.values())
                 if t.busy and not BACKGROUND.search(t.request)]
 
+    def _doing(self, task) -> str:
+        """The answer to "what are you doing", given at once and not after the work."""
+        out = f"I'm on \"{task.request}\""
+        out += f", at this step: {printable(task.now)[:100]}." if task.now else "."
+        if self._next:
+            out += " After that: " + ", ".join(f"\"{text}\"" for text, *_ in self._next) + "."
+        return out
+
     def _go_on(self) -> None:
         if self._next and not self._working():
             self.ask(*self._next.pop(0))
 
     def stop(self, task_id: int = 0) -> None:
+        waiting = [] if task_id else [text for text, *_ in self._next]
         if not task_id:
             self._next.clear()
-        for task in list(self.brain.tasks.values()):
-            if task.busy and task_id in (0, task.id):
-                self.brain.stop(task.id)
+        stopped = [t for t in list(self.brain.tasks.values()) if t.busy and task_id in (0, t.id)]
+        if stopped:
+            self.brain.left = ""
+            self.brain.unfinished = (
+                time.time(), stopped[0], [*(t.request for t in stopped), *waiting])
+        for task in stopped:
+            self.brain.stop(task.id)
 
     def answer(self, number: int, approved: bool, always: bool = False) -> None:
         if question := self.questions.pop(number, None):

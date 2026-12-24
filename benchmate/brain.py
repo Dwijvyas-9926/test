@@ -45,6 +45,7 @@ from .chats import Message
 from .choosing import LEFT, MOST, Choice, Option, named
 from .companion import HIDDEN, Companion, said
 from .config import Config, data_dir
+from .context import FAILED, Context
 from .desktop import Desktop
 from .filing import Filing
 from .fusion import Fusion
@@ -140,6 +141,7 @@ class Task:
     thread: threading.Thread | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    now: str = ""  # the step it is at
     steps: list[tuple[str, dict]] = field(default_factory=list)  # can be saved as a routine
     said: list[str] = field(default_factory=list)  # everything the user typed or spoke in it
 
@@ -165,7 +167,10 @@ class Brain:
         self.hear_everything = None  # set by the app while the voice is on
         self.clips = clips.History()
         self.filing = Filing(self)
-        self.last_reply = self.last_request = ""
+        self.last_reply = self.last_request = self.request_before = ""
+        self.context = Context(self.store)
+        self.left = ""  # the rest of a request that was stopped, for "continue"
+        self.unfinished: tuple[float, Task | None, list[str]] = (0.0, None, [])
         self.changed: tuple[Path, Path] | None = None  # the file last edited, and its old version
         self.last_answer = ""  # what "it" is in "write it in Notepad". "Done." is not an answer.
         self._warned = 100  # the battery level last warned about
@@ -248,7 +253,7 @@ class Brain:
                     self.memory.forget_way(self.last_request)
                     if answer:
                         self.step(answer)
-                before = self.last_request
+                before = self.request_before = self.last_request
                 if commands.tidy(text).lower() not in commands.AGAIN | commands.SAY_AGAIN:
                     self.last_request = text
                 if commands.tidy(text).lower() in commands.WRONG:
@@ -257,9 +262,10 @@ class Brain:
                     self.last_reply = "Sorry. I won't do it that way again. What did you want?"
                     self.emit("reply", task.id, self.last_reply)
                     return
-                text = self.who(text)
+                said, text = text, self.who(text)
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))
+                cut = False
                 reply = self.quick(BACKGROUND.sub("", text).strip() or text)
                 answers = reply is None or ASKS.match(text)
                 if reply is None:
@@ -269,12 +275,21 @@ class Brain:
                     if learned:
                         self.step(f"I'll remember that {learned}")
                     reply = self._think(task, text)
+                    cut = task.stop.is_set()
                 self.last_reply = reply
+                at, stopped, requests = self.unfinished
+                cut = cut or bool(self.left) or reply.rstrip().endswith("Stopped.")
+                if stopped is task and not cut:
+                    self.unfinished = (at, None, requests[1:])  # it was done in spite of the stop
                 if answers:
                     self.last_answer = reply
-                self.memory.add_history(text, reply)
+                # "Do the same with the budget" is kept as what it stood for
+                meant = commands.tidy(said).lower() not in commands.SAY_AGAIN and (
+                    self.last_request != said)
+                self.memory.add_history(self.last_request if meant else text, reply)
                 self.emit("reply", task.id, reply)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
+                self.memory.add_history(text, f"{FAILED}{error}")
                 self.emit("reply" if str(error) == LEFT else "error", task.id, str(error))
             except Exception as error:
                 self.emit("error", task.id, f"Unexpected problem: {type(error).__name__}: {error}")
@@ -323,6 +338,56 @@ class Brain:
     def made_lately(self, seconds: float = 600) -> list[Path]:
         at, path = self._made
         return [path] if path and time.time() - at < seconds and path.exists() else []
+
+    def file_in(self, window: tuple | None) -> list[Path]:
+        """The file that a window shows, by its title."""
+        shown = in_title(window[1], app_name(window[2], window[1])) if window else ""
+        if not shown:
+            return []
+        program = window[2].lower().removesuffix(".exe")
+        kinds = {"winword": (".docx", ".doc", ".rtf"), "excel": (".xlsx", ".xls", ".csv"),
+                 "powerpnt": (".pptx", ".ppt"), "notepad": (".txt", ".md", ".log", ".csv"),
+                 }.get(program, ())
+        found = [p for p in map(Path, self.index.closest(shown))
+                 if plain(shown) in (plain(p.name), plain(p.stem))]
+        return ([p for p in found if p.suffix.lower() in kinds] or found)[:1]
+
+    def here_and_now(self) -> str:
+        """The answer to "what am I working on"."""
+        front = next(iter(system.windows_open()), None)
+        out = []
+        if front:
+            app = app_name(front[2], front[1])
+            shown = in_title(front[1], app)
+            out.append(f"You are in {app.title()}" + (f", with {shown}." if shown else "."))
+        if before := self.companion.last_worked_on(3):
+            out.append(f"Before that: {', '.join(before)}.")
+        return " ".join([*out, self.context.last()])
+
+    def go_on(self) -> Callable[[], str] | None:
+        """"Continue": the rest of what was stopped. None if nothing was."""
+        at, old, requests = self.unfinished
+        if self.left:
+            old, requests = None, [self.left, *requests[1:]]
+        if not requests or time.time() - at > 3600:
+            return None
+
+        def run() -> str:
+            self.unfinished, self.left = (0.0, None, []), ""
+            task, out = self._current(), []
+            for request in requests:
+                if self.stopped():
+                    break
+                self.last_request = request
+                if request is requests[0] and old and old.agent:
+                    task.agent, task.agent.stop = old.agent, task.stop
+                    request = (f"Go on with what I stopped you at: {request}. Don't repeat what is "
+                               "done already.")
+                    out.append(self._think(task, request))
+                else:
+                    out.append(self.quick(request) or self._think(task, request))
+            return "\n".join(out)
+        return run
 
     def save_as(self, name: str, where: str = "") -> str:
         window = next(iter(system.windows_open()), None)
@@ -430,12 +495,25 @@ class Brain:
             backup = ChatClient(smaller, key, backup, tell)
         return ChatClient(self.config, key, backup, tell)
 
+    def _pointed_at(self, text: str) -> list[str]:
+        """For the AI: which file "it" or "this" is."""
+        if not re.search(r"\b(?:it|this|that|same|the (?:file|document|pdf|sheet|slides))\b", text,
+                         re.I):
+            return []
+        with contextlib.suppress(ToolError, ControlError, Denied, OSError), self.only_looking():
+            this = "this" if re.search(r"\bthis\b", text, re.I) else "it"
+            files = self.filing.things(this, None)
+            return ["The file they may mean by \"it\" or \"this\": "
+                    + ", ".join(map(str, files[:5]))]
+        return []
+
     def _facts_for(self, text: str) -> list[str]:
         name = [f"Their name is {self.config.name}"] if self.config.name else []
         way = self.memory.similar_way(text)
         titles = self.config.provider == "local"  # another service is not told what windows show
         return (name + [state.summary()] + self.memory.facts_for(text)
-                + self.links.facts(text, titles)
+                + self.links.facts(text, titles) + self.context.for_ai(text, titles)
+                + self._pointed_at(text)
                 + ([way] if way else []))
 
     def warm_up(self) -> None:
@@ -467,6 +545,8 @@ class Brain:
 
     def step(self, text: str) -> None:
         task = self._current()
+        if task:
+            task.now = text
         self.emit("step", task.id if task else 0, text)
 
     def stopped(self) -> bool:
@@ -707,6 +787,8 @@ class Brain:
         if tool == "move_files":
             for old, new in self.toolbox.moved:
                 self.links.moved(old, new)
+            if len(self.toolbox.moved) == 1:
+                self.just_made(self.toolbox.moved[0][1])
             return
         paths = [given.get("path"), *given.get("paths", []), *given.get("files", []),
                  *re.findall(r"^(?:Saved|Made) (.+?)\.?$", answer, re.M)]
@@ -722,6 +804,9 @@ class Brain:
             things.append(Links.thing("app", given.get("app", "")))
         if tool == "fusion" and given.get("design"):
             things += [Links.thing("app", "Fusion"), Links.thing("work", given["design"])]
+        files = [t for t in dict.fromkeys(things) if t.startswith("file:")]
+        if len(files) == 1:
+            self.just_made(Path(files[0][5:]))  # what "it" is in the next request
         things = list(dict.fromkeys(things))[:6]
         self.links.together(*things)
         self._along(*[t for t in things if not t.startswith("app:")])
@@ -869,6 +954,8 @@ class Brain:
                 return lambda: self.open_there(found[0])
             except (ToolError, Denied, OSError):
                 pass
+        if self.filing.points(plain):
+            return lambda: self.open_there(self.filing.things(plain, None)[0])
         found = self.index.folders(plain)
         if not found and " and " not in plain:
             try:

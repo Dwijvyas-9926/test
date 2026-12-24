@@ -50,17 +50,28 @@ def doing(home, patch):
     patch(system, "windows_open", lambda: list(OPEN))
     patch(system, "selected_files", lambda: [])
     for name in ("set_volume", "change_volume", "mute", "media", "set_brightness", "lock", "power",
-                 "screenshot", "open_settings", "show_desktop", "arrange", "radio",
+                 "open_settings", "show_desktop", "arrange", "radio",
                  "bring_forward", "screen_off", "empty_bin"):
         patch(system, name, note(name))
     programs = [{"Name": n, "Target": n, "AppID": n} for n in PROGRAMS]
     patch(windows, "list_apps", lambda: programs)
     patch(windows, "list_programs", lambda: programs)
+
+    def screenshot(folder, *_):
+        did.append("screenshot")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "Screen.png").write_text("x")
+        return f"Saved {folder / 'Screen.png'}"
+    patch(system, "screenshot", screenshot)
     patch(windows, "start_app", note("start"))
     patch(windows, "open_url", lambda url, browser: did.append(f"go to {url}"))
     patch(windows, "open_with_default", lambda path: did.append(f"open {Path(path).name}"))
     patch(windows, "can_open", lambda path: True)
-    patch(office, "pdf", lambda path: path.with_suffix(".pdf"))
+
+    def pdf(path):
+        path.with_suffix(".pdf").write_text("pdf")
+        return path.with_suffix(".pdf")
+    patch(office, "pdf", pdf)
     patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
     patch(tools, "send2trash", lambda path: did.append(f"recycle {Path(path).name}"))
 

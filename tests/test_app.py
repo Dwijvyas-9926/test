@@ -656,6 +656,35 @@ def test_a_typed_stop_ends_everything_and_is_not_put_in_line(app, monkeypatch, w
     assert began == ["prepare the first plan"] and not app._next
 
 
+def test_what_are_you_doing_and_continue(app, monkeypatch):
+    began, hold = [], True
+
+    def think(task, text):
+        began.append(text)
+        app.brain.step("reading the page")
+        if hold:
+            task.stop.wait(5)
+        return "Half of it"
+    monkeypatch.setattr(app.brain, "_think", think)
+    app.heard("prepare the first plan")
+    app.until(lambda: began)
+    app.ask("prepare the second plan")
+    app.heard("What are you doing?")
+    assert app.kinds("notice")[-1]["text"] == (
+        'I\'m on "prepare the first plan", at this step: reading the page. '
+        'After that: "prepare the second plan".')
+    app.heard("stop")
+    app.finished()
+    assert began == ["prepare the first plan"]
+    hold = False
+    app.heard("continue")
+    app.finished()
+    assert began[1:] == ["prepare the first plan", "prepare the second plan"]
+    app.heard("what did you just do")
+    app.finished()
+    assert "prepare the second plan" in app.kinds("reply")[-1]["text"]
+
+
 def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
     began = []
 

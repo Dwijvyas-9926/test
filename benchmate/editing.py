@@ -5,6 +5,7 @@ Nothing here opens a program. The old version is always kept, so every change ca
 from __future__ import annotations
 
 import copy
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -64,8 +65,9 @@ def _edit_text(path: Path, action: str, find: str, text: str) -> str:
     code = "utf-8" if _is_utf8(raw) else "cp1252"
     old = raw.decode(code, "replace")
     if action == "add":
-        path.write_text(old.rstrip("\n") + ("\n" if old.strip() else "") + text + "\n",
-                        encoding=code if _fits(text, code) else "utf-8")
+        end = "\r\n" if "\r\n" in old else "\n" if "\n" in old else os.linesep
+        new = old.rstrip("\r\n") + (end if old.strip() else "") + text + end
+        path.write_bytes(new.encode(code if _fits(text, code) else "utf-8"))
         return f"Added it to {path.name}."
     if action == "replace":
         new, count = _words(find).subn(lambda _: text, old)
@@ -77,7 +79,7 @@ def _edit_text(path: Path, action: str, find: str, text: str) -> str:
         done = f"Removed {count} {'line' if count == 1 else 'lines'} from {path.name}."
     if not count:
         raise _missing(find, path)
-    path.write_text(new, encoding=code if _fits(new, code) else "utf-8")
+    path.write_bytes(new.encode(code if _fits(new, code) else "utf-8"))
     return done
 
 

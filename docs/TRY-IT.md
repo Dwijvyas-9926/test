@@ -32,6 +32,9 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 
 - Close Word first: "add a line saying fly on Sunday to the plan", "replace Sunday with Monday in the plan", then "undo that"
 
+- "convert the plan to PDF", then "do the same with NAME OF ANOTHER FILE", then "open it"
+- "what did you just do". While it works on something longer, ask "what are you doing", say "stop", then "continue".
+
 **6. What belongs together**
 - Open a file in a program and leave it in front for a minute. Close the program and say "open" and its name. It offers that file. Say "yes".
 - Do that once more. The third time, both open at once. "only the program" turns it off again.

@@ -22,6 +22,15 @@ COMMAND = re.compile(
     r" (?:in ?to|to|inside|in(?= .*folder$)) (?P<target>.+)", re.I)
 THESE = re.compile(r"(?:this|these|it|them|that|those|(?:the )?selected|(?:the |my )?selection)"
                    r"(?: (?:files?|folders?|items?|ones?|things?))?", re.I)
+THE_FILE = re.compile(r"(?:(?:the|that) )?(?:new |same )?(file|document|doc|pdf|sheet|spreadsheet"
+                      r"|presentation|slides|picture|photo|screenshot|image)(?: file)?", re.I)
+KINDS_OF = {
+    "document": {".docx", ".doc", ".pdf", ".txt", ".odt"}, "doc": {".docx", ".doc"},
+    "sheet": {".xlsx", ".xls", ".csv"}, "spreadsheet": {".xlsx", ".xls", ".csv"},
+    "presentation": {".pptx", ".ppt"}, "slides": {".pptx", ".ppt"}, "pdf": {".pdf"},
+    **dict.fromkeys(("picture", "photo", "screenshot", "image"),
+                    {".png", ".jpg", ".jpeg", ".webp"}),
+}
 NEWEST = re.compile(r"(?:the |my )?(?:last|latest|newest|most recent)(?: (?P<count>\d+))?"
                     r"(?: downloaded)? (?P<kind>[\w .]+?)(?: i downloaded)?", re.I)
 ALL = re.compile(r"(?:all|every)(?: of)?(?: the| my)?(?: (?P<kind>[\w .]+?))?|everything", re.I)
@@ -112,16 +121,17 @@ class Filing:
                     break
         return found
 
-    def things(self, text: str, source: Path | None) -> list[Path]:
-        """The files and folders that "test.stl", "all pdfs" or "these" stand for."""
+    def things(self, text: str, source: Path | None, kinds: tuple = ()) -> list[Path]:
+        """The files and folders that "test.stl", "all pdfs" or "these" stand for.
+        kinds: the endings that make sense, if a name fits several files."""
         text = text.strip(" .\"'")
         if THESE.fullmatch(text) and not source:
-            new = self.brain.made_lately(60 if text.lower() in ("it", "that") else 0)
-            chosen = [self.brain.policy.check_change(p) for p in new or system.selected_files()
-                      or self.brain.made_lately()]
+            chosen = [self.brain.policy.check_change(p) for p in self._pointed_at(text)]
             if not chosen:
-                raise ToolError("Nothing is selected in File Explorer.")
+                raise ToolError("Which file? Say its name, or select it in File Explorer.")
             return chosen
+        if not source and (last := self._last_of(text)):
+            return [self.brain.policy.check_change(last)]
         if match := ALL.fullmatch(text):
             wanted = endings(match["kind"] or "")
             if wanted is not None:
@@ -137,8 +147,33 @@ class Filing:
                 return files[:int(match["count"] or 1)]
         out = []
         for part in re.split(r", (?:and )?| and ", text):
-            out.append(self._thing(part, source))
+            out.append(self._thing(part, source, kinds))
         return out
+
+    def points(self, text: str) -> bool:
+        """Whether this is "it" or "the document": looked up only when it is needed, as the step
+        before may still have to make it."""
+        return bool(THESE.fullmatch(text) or self._last_of(text))
+
+    def _last_of(self, text: str) -> Path | None:
+        """"the PDF": the file worked on last, if it is one."""
+        match = THE_FILE.fullmatch(text)
+        wanted = match and (endings(match[1]) or KINDS_OF.get(match[1].lower()))
+        last = self.brain.made_lately() if match else []
+        return last[0] if last and (not wanted or last[0].suffix.lower() in wanted) else None
+
+    def _pointed_at(self, text: str) -> list:
+        """What "it" and "this" are: the selection if File Explorer is in front, else the file
+        that was just worked on or the one in the window in front."""
+        front = next(iter(system.windows_open()), None)
+        several = re.match(r"these|them|those|the |my |sel", text, re.I)
+        if several or front and front[2].lower() == "explorer.exe":
+            if chosen := system.selected_files():
+                return chosen
+        last, shown = self.brain.made_lately(), self.brain.file_in(front)
+        if re.match("this", text, re.I):  # what is in front, and not something from before
+            return shown or system.selected_files() or ([] if front else last)
+        return (last or shown)[:1] or ([] if several else system.selected_files())
 
     def _inside(self, folder: Path, wanted: set[str], files_only: bool) -> list[Path]:
         out = []
@@ -154,7 +189,7 @@ class Filing:
             raise ToolError(f"There is nothing like that in {folder}.")
         return out
 
-    def _thing(self, text: str, source: Path | None) -> Path:
+    def _thing(self, text: str, source: Path | None, kinds: tuple = ()) -> Path:
         folder_meant = bool(re.search(r" (?:folder|directory)$", text, re.I))
         folder_meant = folder_meant or bool(re.match(r"(?:the |my )?folder ", text, re.I))
         name = re.sub(r"^(?:file|folder) | (?:file|model|document)$", "", _place_name(text),
@@ -194,6 +229,7 @@ class Filing:
             names = {p.stem.lower(): p for p in source.iterdir()}
             close = get_close_matches(Path(name).stem.lower(), names, 1, 0.75)
             found = [names[close[0]]] if close else []
+        found = [p for p in found if p.suffix.lower() in kinds] or found
         return policy.check_change(self._one(found, f"I can't find {name}."))
 
     def _one(self, found: list[Path], missing: str) -> Path:

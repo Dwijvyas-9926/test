@@ -209,7 +209,10 @@ def _find(brain, text: str) -> Callable[[], str] | None:
 
     def run():
         out = []
-        for part, job in zip(parts, jobs, strict=True):
+        for i, (part, job) in enumerate(zip(parts, jobs, strict=True)):
+            if brain.stopped():
+                brain.left = " and ".join(parts[i:])
+                return "\n".join([*out, "Stopped."])
             before = system.in_front()
             brain.several = True
             try:
@@ -234,6 +237,13 @@ WRONG = {"wrong", "that's wrong", "that is wrong", "no that's wrong", "no, that'
          "that's not what i said", "that's not what i meant", "no not that", "no, not that"}
 SAY_AGAIN = {"repeat that", "repeat it", "repeat", "say that again", "say it again", "pardon",
              "what did you say", "what was that", "come again", "sorry what"}
+GO_ON = {"continue", "carry on", "go on", "keep going", "finish it", "finish that", "continue that",
+         "continue it", "continue please", "finish what you were doing", "continue the task",
+         "finish the task", "go on with it", "continue with that", "continue with it"}
+SAME = re.compile(r"(?:(?:and |now |then )*(?:please )?(?:do |repeat )?(?:the |that )?same"
+                  r"(?: thing)? (?:with|for|to|on) (?P<what>.+?)(?: (?:too|also|as well))?"
+                  r"|(?:and |now |also )*(?:for |with )?(?P<also>[\w .'-]+?)"
+                  r" (?:too|also|as well))", re.I)
 AND_THEN = re.compile(  # a second task inside what looks like words to search for
     r"(?:,| and| then)+ (?:play|open|click|send|tell|read|show|download|copy|save|give|write"
     r"|summari[sz]e|compare|pick|choose|buy|order|put|make|list|paste|mail|email|message)\b", re.I)
@@ -262,6 +272,11 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in AGAIN:
         before = tidy(brain.last_request)
         return find(brain, before) if before and before.lower() not in AGAIN else None
+    if lower in GO_ON:
+        return brain.go_on()
+    if match := SAME.fullmatch(text):
+        if job := _same(brain, match["what"] or match["also"]):
+            return job
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
@@ -405,6 +420,19 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         brain.save_clipboard)
     add("clear my clipboard|clear the clipboard|empty the clipboard",
         lambda: (clips.clear(), "Cleared.")[1])
+    add("what did you just do|what did you do|what was the last thing you did|what did you do last"
+        "|what was the last task|what was your last task|what was my last request|did it work"
+        "|did that work|did you do it|are you done|are you finished|is it finished"
+        "|what did i just ask|what did i ask you|what did i ask", brain.context.last)
+    add("what have you done|what have you done today|what did you do today|what have you been doing"
+        "|your last tasks|show your last tasks|what were your last tasks|what were the last tasks"
+        "|what have i asked you|what did i ask you today|task history|show the task history"
+        "|history", brain.context.today)
+    add("what are you doing|what are you doing now|what are you working on|what are you up to"
+        "|what's the current task|what is the current task|current task|what is next|what's next",
+        lambda: f"Nothing right now. {brain.context.last()}")
+    add("what am i doing|what am i working on|what am i working on now|what am i working on right"
+        " now|what is my current task|what's my current task", brain.here_and_now)
     add("only the program|just the program|only the app|just the app|only open the program"
         "|only open the app", brain.only_the_program)
     add("undo|undo that|undo it|undo this", lambda: _undo(brain))
@@ -811,19 +839,55 @@ def _clear(brain, m):
     return run
 
 
+def _same(brain, other: str):
+    """"convert the report to PDF", then "do the same with the budget": the last request with
+    another name in it. Only if it is plain which words to change."""
+    words = tidy(brain.request_before).split()
+    other = re.sub(r"^(?:the|my) ", "", other, flags=re.I)
+    people = {p.lower() for p in brain.names.people()}
+    people |= {p.split()[0] for p in people}
+
+    def kind(name: str) -> str:
+        if name.lower() in people:
+            return "person"
+        with contextlib.suppress(Denied, OSError):
+            plain = re.sub(r"[\W_]+", " ", name.lower()).strip()
+            for path in map(Path, brain.index.closest(name)):
+                if plain in (re.sub(r"[\W_]+", " ", n.lower()).strip()
+                             for n in (path.name, path.stem)):
+                    return "file"
+        return ""
+    wanted = kind(other)
+    if not wanted:
+        return None
+    for size in range(min(5, len(words) - 1), 0, -1):
+        for start in range(1, len(words) - size + 1):
+            if kind(" ".join(words[start:start + size])) == wanted:
+                again = " ".join([*words[:start], other, *words[start + size:]])
+                job = _find(brain, again)
+
+                def run():
+                    brain.last_request = again
+                    return job()
+                return run if job else None
+    return None
+
+
 def _to_files(tool: str):
     """zip the college folder, convert the report to pdf"""
     def action(brain, m):
+        kinds = (".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".txt", ".odt", ".rtf"
+                 ) if tool == "convert_to_pdf" else ()
         try:
             with brain.only_looking():
-                brain.filing.things(m[1], None)
+                brain.filing.things(m[1], None, kinds)
         except Unclear:
             pass
         except (ToolError, OSError):
             return None
 
         def run():
-            paths = [str(p) for p in brain.filing.things(m[1], None)]
+            paths = [str(p) for p in brain.filing.things(m[1], None, kinds)]
             return "\n".join(brain.tool("convert_to_pdf", {"path": p}) for p in paths) \
                 if tool == "convert_to_pdf" else brain.tool(tool, {"paths": paths})
         return run
@@ -837,31 +901,35 @@ def _file_for(brain, said: str, kinds: tuple) -> Path | None:
                    said, flags=re.I)
     for name in dict.fromkeys((said, plain)):
         with contextlib.suppress(ToolError, Denied, OSError), brain.only_looking():
-            found = found or brain.filing.things(name, None)
+            found = found or brain.filing.things(name, None, kinds)
     return found[0] if len(found) == 1 and found[0].suffix.lower() in kinds else None
 
 
 def _edit(action: str):
     """replace rent with house rent in the budget file, add a line to report.docx"""
     def act(brain, m):
-        file = _file_for(brain, m["file"], editing.EDITABLE)
-        given = m.groupdict()
-        find, text = (given.get(k) or "" for k in ("find", "text"))
-        if not file or text.lower() in ("this", "it", "that", "these", "them"):
+        given, later = m.groupdict(), brain.filing.points(m["file"])
+        file = None if later else _file_for(brain, m["file"], editing.EDITABLE)
+        find, said = (given.get(k) or "" for k in ("find", "text"))
+        if not (file or later) or said.lower() in ("this", "it", "that", "these", "them"):
             return None
-        if action == "add" and file.suffix.lower() == ".docx" and re.match(
+        if action == "add" and re.match(
                 r"an? (?:\w+ )?(?:section|paragraph|table|chapter|page|introduction|conclusion"
-                r"|summary|list)\b", text, re.I):
+                r"|summary|list|slide)\b|an? .+ about ", said, re.I):
             return None  # that still has to be written
-        text = re.sub(r"^(?:a |the )?(?:new )?(?:line|row|text|words?|sentence|note)s? "
-                      r"(?:saying|that says|with|for)? ?", "", text, flags=re.I)
-        if action == "add" and file.suffix.lower() == ".xlsx":
-            text = re.sub(r" (?:of|as|is|at|for|and|=) (?=[\d.,]+$)", " | ", text)
-        if action == "add" and (not text or re.fullmatch(r"an? [\w-]+(?: [\w-]+)?", text)):
+        said = re.sub(r"^(?:a |the )?(?:new )?(?:line|row|text|words?|sentence|note)s? "
+                      r"(?:saying|that says|with|for)? ?", "", said, flags=re.I)
+        if action == "add" and (not said or re.fullmatch(r"an? [\w-]+(?: [\w-]+)?", said)):
             return None  # "a comment": what it should say is not said yet
         if action != "replace":
-            text = text[:1].upper() + text[1:]
-        return lambda: brain.edit_file(file, action, find, text)
+            said = said[:1].upper() + said[1:]
+
+        def run():
+            path, text = file or brain.filing.things(m["file"], None)[0], said
+            if action == "add" and path.suffix.lower() == ".xlsx":
+                text = re.sub(r" (?:of|as|is|at|for|and|=) (?=[\d.,]+$)", " | ", text)
+            return brain.edit_file(path, action, find, text)
+        return run
     return act
 
 
@@ -892,6 +960,8 @@ PAGES = (r"(?P<pages>(?:the )?(?:(?:first|last) (?:\d+ )?pages?|pages? \d[\d, -]
 EDITS = [
     (rf"(?:replace|change|swap) (?:the word |the words )?(?P<find>.+?) (?:with|to|by|into)"
      rf" (?P<text>.+) (?:in|inside|of) {FILE}(?: (?:file|document))?", _edit("replace")),
+    (rf"in(?:side)? {FILE},? (?:replace|change|swap) (?P<find>.+?) (?:with|to|by|into)"
+     r" (?P<text>.+)", _edit("replace")),
     (rf"(?:add|append|insert|write|put) (?P<text>.+) (?:to|in|into|at the end of|under|on)"
      rf" {FILE}", _edit("add")),
     (rf"(?:delete|remove|take out) {PAGES} (?:from|of|in|out of) {FILE}(?: pdf)?", _pdf("remove")),
@@ -1057,9 +1127,7 @@ def _send(brain, m):
     if re.fullmatch(r"(?:it|this|that|them|these|those|this file|that file|the (?:file|picture"
                     r"|screenshot|photo|document))", what, re.I):
         def run():
-            files = brain.made_lately() or [Path(p) for p in system.selected_files()]
-            if not files:
-                raise ToolError("Send what? Say the name of the file, or select it first.")
+            files = brain.filing.things("it" if re.match("the ", what, re.I) else what, None)
             return brain.tool("send_whatsapp", {"person": person, "files": list(map(str, files))})
         return run
     named_file = re.match(r"(?:my|the|our|this|latest|last|newest|all) ", what, re.I)
@@ -1303,7 +1371,7 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:go to|visit|browse to|take me to) ((?:https?://)?[\w-]+(?:\.[\w-]+)+(?:/\S*)?)", _open),
     (r"(?:clear|empty|erase)(?: everything in)? (?:the |my )?([\w+ ]{2,30})", _clear),
     (r"(?:zip|compress) (?:up )?(.+)", _to_files("zip_files")),
-    (r"(?:convert|save|export|turn|change) (?!this |it )(.+?) (?:to|as|into) (?:an? )?pdf",
+    (r"(?:convert|save|export|turn|change|make) (.+?) (?:to|as|into) (?:an? )?pdf",
      _to_files("convert_to_pdf")),
     (r"save (?:it|this|this file|the file|this document|the document)? ?(?:as|with the name)"
      r" (?!(?:an? )?(?:pdf|word|excel|picture|image|jpg|png|csv|docx?|copy|template)\b)(.+?)"
