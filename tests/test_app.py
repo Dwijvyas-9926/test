@@ -260,44 +260,151 @@ def test_a_dead_microphone_is_noticed(app):
     assert app.events[-1]["note"] == ""
 
 
-@pytest.mark.parametrize("works, told", [(2, ["Webcam"]), (9, ["silent"]), (0, [])])
-def test_a_silent_microphone_is_replaced_by_one_that_works(monkeypatch, works, told):
-    """Device 1 is chosen in Windows. 0 stands for a chosen one that works."""
+class Sound:
+    """Stands in for sounddevice. Device 1 is the one chosen in Windows."""
+
+    def __init__(self, loud=()):
+        self.loud, self.open = set(loud), {}
+        names = ["Headset", "Webcam", "Stereo Mix (Realtek)", "Broken", "Array"]
+        self.devices = [{"index": i, "name": n, "hostapi": 0, "max_input_channels": 1}
+                        for i, n in enumerate(names, 1)]
+
+    def query_devices(self, which=None, kind=None):
+        return self.devices[0] if kind else self.devices
+
+    def InputStream(self, callback=None, device=None, **options):  # noqa: N802
+        if device == 4:
+            raise OSError("in use")
+        number = device or 1
+        self.open[number] = callback
+        return SimpleNamespace(start=lambda: None, close=lambda: self.open.pop(number, None))
+
+    def tick(self):
+        """A tenth of a second. The chosen one comes last, so the others are ready."""
+        import numpy as np
+
+        from benchmate.voice import BLOCK
+        for number in sorted(self.open, reverse=True):
+            block = np.full((BLOCK, 1), number / 100 if number in self.loud else 0, np.float32)
+            self.open[number](block, BLOCK, None, None)
+
+
+@pytest.fixture
+def listener(monkeypatch):
     import sys
 
+    from benchmate import voice
+    sound, heard = Sound(), []
+    monkeypatch.setitem(sys.modules, "sounddevice", sound)
+    made = voice.Voice.__new__(voice.Voice)
+    made.on_ears, made.ears, made._asked = heard.append, voice.Ears(), False
+    made.loudest, made.sound_test, made.microphone = 0.0, None, voice.Microphone()
+    made.microphone.start()
+
+    def run(seconds):
+        for _ in range(int(seconds * 10)):
+            sound.tick()
+            last = made._next()
+        return float(last.max())
+    return SimpleNamespace(voice=made, sound=sound, told=heard, run=run)
+
+
+def test_another_microphone_helps_only_while_the_chosen_one_is_silent(listener):
+    listener.sound.loud = {2}
+    assert listener.run(9) == 0
+    assert listener.run(3) == pytest.approx(0.02) and listener.voice.microphone.helper == "Webcam"
+    assert set(listener.sound.open) == {1, 2, 5}  # not what the laptop plays, not the broken one
+    listener.sound.loud = {1, 2}  # it was only waiting for someone to speak
+    assert listener.run(1) == pytest.approx(0.01) and set(listener.sound.open) == {1}
+    assert listener.voice.microphone.helper == "" and listener.told == []
+    listener.sound.loud = {2}
+    assert listener.run(30) == 0 and set(listener.sound.open) == {1}  # a quiet room
+
+
+def test_all_microphones_silent_is_said_once_and_taken_back(listener):
+    listener.run(40)
+    assert listener.told == ["silent"]
+    listener.sound.loud = {1}
+    listener.run(2)
+    assert listener.told == ["silent", ""]
+
+
+def test_the_microphone_from_settings_is_used(listener):
+    from benchmate.voice import Microphone, microphones
+    assert microphones() == ["Headset", "Webcam", "Broken", "Array"]
+    listener.voice.microphone.stop()
+    Microphone("Array").start()
+    assert set(listener.sound.open) == {5}
+    Microphone("Unplugged").start()
+    assert set(listener.sound.open) == {5, 1}
+
+
+@pytest.mark.parametrize("words, called", [
+    ("Hey Jarvis, open Chrome", True), ("Hey, Jarvis.", True), ("Hay Charvis volume 30", True),
+    ("Hi Jarvis", True), ("Heyjarvis open", True), ("Hey jar vis", True),
+    ("A Jarvis what's up", True), ("Hey Harvis open", True),
+    ("Hey Travis, how are you", False), ("Hey Jennifer", False), ("Hey Marvin", False),
+    ("Hey Paris", False), ("Hey, service is slow", False),
+    ("Jarvis.", True), ("Jarvis is a film", False), ("I told Jarvis about it", False),
+    ("", False), ("Hey", False), ("They are here", False),
+])
+def test_the_name_is_recognised_in_words(words, called):
+    from benchmate.voice import is_called
+    assert is_called(words, ["hey jarvis"]) is called
+
+
+def test_the_second_ear_keeps_the_soft_beginning_of_a_sentence():
     import numpy as np
 
-    from benchmate import voice
-    names = {1: "Headset", 2: "Webcam", 3: "Stereo Mix (Realtek)", 4: "Broken", 5: "Array"}
-    devices = [{"index": i, "name": n, "hostapi": 0, "max_input_channels": 1}
-               for i, n in names.items()]
+    from benchmate.voice import BLOCK, SecondEar
+    got = []
 
-    class Stream:
-        def __init__(self, device=None, **options):
-            if device == 4:
-                raise OSError("in use")
-            loud = (device or 1) == (works or 1)
-            for _ in range(99):
-                mic.blocks.put_nowait(np.full(voice.BLOCK, 0.01 if loud else 0, np.float32))
+    class Words:
+        def text(self, sound):
+            got.append(sorted({int(v) for v in sound}))
+            return "Hey Jarvis."
+    for silence in range(8, 20):  # however long it was quiet before
+        ear = SecondEar.__new__(SecondEar)
+        ear.detector = SimpleNamespace(speech=lambda block: block[0] >= 50)
+        ear.transcriber, ear.wake_words, ear.words = Words(), ["hey jarvis"], ""
+        ear.pool = SimpleNamespace(submit=lambda f, x: SimpleNamespace(
+            done=lambda r=f(x): True, result=lambda: "Hey Jarvis."))
+        ear.reset()
+        levels = [1] * silence + [30, 31, 32] + [60] * 7 + [2] * 5
+        woke = [ear.heard(np.full(BLOCK, v, np.float32)) for v in levels]
+        assert any(woke) and {30, 31, 32} <= set(got[-1]), silence
 
-        start = close = lambda self: None
-    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(
-        InputStream=Stream, query_devices=lambda which=None, kind=None: (
-            devices[0] if kind else devices if which is None else devices[which - 1])))
-    heard = []
-    mic = voice.Microphone()
-    listener = voice.Voice.__new__(voice.Voice)
-    listener.microphone, listener.on_ears = mic, heard.append
-    listener.ears, listener._other = voice.Ears(3), ""
-    monkeypatch.setattr(voice.Ears, "__init__", lambda self, patience=3: self.__dict__.update(
-        zeros=0.0, deaf=False, ever=False, patience=3))
-    mic.start()
-    for _ in range(700):
-        if mic.blocks.empty():
-            break
-        listener._next()
-    assert heard == told
-    assert mic.device == (works if told and told != ["silent"] else None)
+
+def test_a_key_is_saved_at_once_and_not_shown(app, monkeypatch):
+    kept = {}
+    monkeypatch.setattr("benchmate.app.vault.save", kept.__setitem__)
+    monkeypatch.setattr("benchmate.app.vault.get", lambda name: kept.get(name, ""))
+    assert app.call("save_key", ["groq", " gsk 123 "]) == "" and kept == {"groq": "gsk123"}
+    assert app.call("settings", [])["keys"]["groq"] is True
+    assert "gsk123" not in str(app.call("settings", []))
+    app.call("save_key", ["other", "x"])
+    assert list(kept) == ["groq"]
+
+
+def test_saving_settings_keeps_listening_and_does_not_repeat_warnings(app):
+    voice = app.voice
+    app.brain.notice("Less than 5 GB of disk space is left.", every=86400)
+    app.call("save_settings", [{"name": "Sam", "voice_name": "Nora"}])
+    app.brain.notice("Less than 5 GB of disk space is left.", every=86400)
+    assert app.voice is voice and voice.how == ("Nora", 1.1)
+    assert len(app.kinds("notice")) == 1
+    app.call("save_settings", [{"wake_words": ["okay bench"]}])
+    assert app.voice is not voice
+
+
+@pytest.mark.parametrize("sound, says", [
+    ((0.0, ""), "no sound at all"), ((0.3, ""), "heard no words"),
+    ((0.3, "Hey Jarvis."), "heard my name"), ((0.3, "Open Chrome."), 'begin with "hey jarvis"'),
+    ((0.01, "Hey Jarvis."), "very quiet"),
+])
+def test_the_microphone_check_says_what_to_do(app, sound, says):
+    app.voice.test_sound = lambda: sound
+    assert says in app.call("test_microphone", [])
 
 
 def test_a_greeting_needs_no_ai(app, ai):
@@ -336,5 +443,4 @@ def test_voice_from_settings_is_used_and_trying_one_changes_nothing(app):
     app.call("try_voice", ["Ivy", 1.4])
     assert app.voice.said[-1] == ("Ivy", 1.4) and app.config.voice_name == "Adam"
     assert app.call("save_settings", [{"voice_name": "Theo", "voice_speed": 0.8}]) == ""
-    app._start_voice()
-    assert (app.voice.options["voice"], app.voice.options["speed"]) == ("Theo", 0.8)
+    assert app.voice.how == ("Theo", 0.8)

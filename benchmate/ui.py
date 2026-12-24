@@ -261,8 +261,6 @@ class Shell:
         if self.quitting:
             return None
         threading.Thread(target=self.main.window.hide, daemon=True).start()
-        if not self.app.config.ready:
-            self.app.config.ready = True
         return False
 
     def _tray(self) -> None:

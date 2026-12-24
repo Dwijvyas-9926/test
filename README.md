@@ -53,7 +53,7 @@ You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloa
 2. Double-click `setup.bat`.
 3. In the window that opens, pick your AI and your voice.
 
-If your usual microphone is silent, Benchmate tries your others and tells you which one it uses. Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
+If it doesn't hear you, open Settings > Voice, choose your microphone and click **Check it**: it tells you what it heard. If the chosen one is silent, Benchmate listens through your others. Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
 
 It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. `Ctrl+Alt+Space` also works. New versions install from inside the app.
 
@@ -93,7 +93,7 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 
 ## Privacy
 
-- Sound is turned into text on the laptop and not kept. "Take notes" saves the words, not the sound. Tell people when you use it.
+- Sound is turned into text on the laptop and not kept. While it waits for its name, it only compares the first two seconds of a sentence with the wake phrase. "Take notes" saves the words, not the sound. Tell people when you use it.
 - With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, your request and what it reads to answer you go to that service.
 - Instant commands, such as the WhatsApp example at the top, never reach an AI.
 - What you copied lately is kept in memory until Benchmate closes. Copies marked private by password managers are left out.

@@ -48,6 +48,10 @@ jobs:
   voice:
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [conversation, second_ear]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,7 +63,7 @@ jobs:
           path: ~\AppData\Roaming\Benchmate\models
           key: voice-${{ hashFiles('benchmate/models.json') }}
       - run: python -m benchmate.models
-      - run: python evals/talk.py
+      - run: python evals/talk.py ${{ matrix.part }}
 
   # Somebody else's program can change or fail to install, so this never blocks.
   bambu:

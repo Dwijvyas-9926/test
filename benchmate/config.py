@@ -58,6 +58,7 @@ class Config:
     wake_words: list[str] = field(default_factory=lambda: ["hey jarvis"])
     voice_name: str = "Adam"
     voice_speed: float = 1.1
+    microphone: str = ""  # empty: the one chosen in Windows
     follow_up: bool = True  # keep listening for a moment after an answer
     clipboard_history: bool = True  # what was copied lately, only in memory
     timeline: bool = False  # remember which windows were in front, only on this laptop
@@ -98,4 +99,7 @@ class Config:
 
     def save(self) -> None:
         path = data_dir() / "config.json"
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        # In two steps, so a full disk or a crash cannot leave half a file.
+        new = path.with_suffix(".new")
+        new.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        new.replace(path)

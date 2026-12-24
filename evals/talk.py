@@ -81,7 +81,7 @@ class Ear:
 room, ear, events = Room(), Ear(), []
 config = Config(folders=[str(home / "Documents")], url="http://127.0.0.1:9/v1", name="Sam")
 app = App(config, lambda e: events.append(e) if e["kind"] != "level" else None,
-          make_voice=lambda *a, **k: Voice(*a, **k, microphone=room, loudspeaker=ear))
+          make_voice=lambda *a, **k: Voice(*a, **k | {"microphone": room, "loudspeaker": ear}))
 models.ready = lambda: False  # start the voice here, not in the background
 
 
@@ -140,33 +140,7 @@ def quiet():
     until(lambda: app.voice.state == "asleep" and not app.voice.busy_speaking, 30)
 
 
-talk("Hey Jarvis, what is fifteen percent of eight hundred?", "120")
-talk("Add order propellers to my list.", "propellers")
-talk("Remind me in twenty minutes to check the print.", "print")  # one small word off is fine
-talk("Message Ravi on WhatsApp saying I will be ten minutes late.", "Which Ravi", kind="choice")
-talk("The second one.", "To: Ravi Shah", kind="approval")
-talk("Yes, send it.", "Sent to Ravi Shah")
-talk("Thank you.", "asleep", kind="voice")
-quiet()
-mark = len(events)
-room.hear(*person.sound("So I told them the lecture was moved to Friday, open the window please."))
-until(lambda: not room.pending, 20)
-time.sleep(3)
-ignored = not any(e["kind"] in ("wake", "busy") for e in events[mark:])
-serious = not ignored
-print("PASS" if ignored else "FAIL", "          ignored talk that was not for it")
-talk("Hey Jarvis.", "listening", kind="voice")
-talk("What is on my list?", "propellers")
-quiet()
-
-# Another voice and speed: measured in the sound itself, and changed by asking for it
-speaker = app.voice.speaker
-sizes = {v: len(speaker.sound("This is how fast I speak to you now.", ("Nora", v))[0])
-         for v in (0.7, 1.1, 1.6)}
-adam, nora = (speaker.sound("This is how I sound.", (n, 1.1))[0] for n in ("Adam", "Nora"))
-
-
-def pitch(sound):
+def pitch(sound, app_rate):
     """How high a voice is: the usual repeat rate over many short pieces, in Hz."""
     size, found = app_rate // 20, []
     for start in range(0, len(sound) - size, size // 2):
@@ -179,23 +153,80 @@ def pitch(sound):
     return float(np.median(found))
 
 
-app_rate = speaker.sound("Yes.")[1]
-different = sizes[0.7] > 1.25 * sizes[1.1] and sizes[1.1] > 1.2 * sizes[1.6]
-print("PASS" if different else "FAIL", "          speed:",
-      {v: f"{n / app_rate:.2f}s" for v, n in sizes.items()})
-higher = pitch(nora) > 1.2 * pitch(adam)
-print("PASS" if higher else "FAIL",
-      f"          Adam {pitch(adam):.0f} Hz, Nora {pitch(nora):.0f} Hz")
-talk("Hey Jarvis, change your voice to Nora.", "Nora")
-talk("Speak faster.", "how fast")
-quiet()
-kept = Config.load()
-changed = ((speaker.voice, kept.voice_name) == (1, "Nora")
-           and speaker.speed == kept.voice_speed > 1.2)
-print("PASS" if changed else "FAIL", "          the new voice and speed are in use and saved")
-serious = serious or not (different and higher and changed)
+def conversation():
+    global serious
+    talk("Hey Jarvis, what is fifteen percent of eight hundred?", "120")
+    talk("Add order propellers to my list.", "propellers")
+    talk("Remind me in twenty minutes to check the print.", "print")  # one small word off is fine
+    talk("Message Ravi on WhatsApp saying I will be ten minutes late.", "Which Ravi", kind="choice")
+    talk("The second one.", "To: Ravi Shah", kind="approval")
+    talk("Yes, send it.", "Sent to Ravi Shah")
+    talk("Thank you.", "asleep", kind="voice")
+    quiet()
+    mark = len(events)
+    room.hear(*person.sound(
+        "So I told them the lecture was moved to Friday, open the window please."))
+    until(lambda: not room.pending, 20)
+    time.sleep(3)
+    ignored = not any(e["kind"] in ("wake", "busy") for e in events[mark:])
+    serious = serious or not ignored
+    print("PASS" if ignored else "FAIL", "          ignored talk that was not for it")
+    talk("Hey Jarvis.", "listening", kind="voice")
+    talk("What is on my list?", "propellers")
+    quiet()
+
+    # Another voice and speed: measured in the sound itself, and changed by asking for it
+    speaker = app.voice.speaker
+    sizes = {v: len(speaker.sound("This is how fast I speak to you now.", ("Nora", v))[0])
+             for v in (0.7, 1.1, 1.6)}
+    adam, nora = (speaker.sound("This is how I sound.", (n, 1.1))[0] for n in ("Adam", "Nora"))
+    app_rate = speaker.sound("Yes.")[1]
+    different = sizes[0.7] > 1.25 * sizes[1.1] and sizes[1.1] > 1.2 * sizes[1.6]
+    print("PASS" if different else "FAIL", "          speed:",
+          {v: f"{n / app_rate:.2f}s" for v, n in sizes.items()})
+    higher = pitch(nora, app_rate) > 1.2 * pitch(adam, app_rate)
+    print("PASS" if higher else "FAIL",
+          f"          Adam {pitch(adam, app_rate):.0f} Hz, Nora {pitch(nora, app_rate):.0f} Hz")
+    talk("Hey Jarvis, change your voice to Nora.", "Nora")
+    talk("Speak faster.", "how fast")
+    quiet()
+    kept = Config.load()
+    changed = ((speaker.voice, kept.voice_name) == (1, "Nora")
+               and speaker.speed == kept.voice_speed > 1.2)
+    print("PASS" if changed else "FAIL", "          the new voice and speed are in use and saved")
+    serious = serious or not (different and higher and changed)
+
+
+def second_ear():
+    global serious
+    # A voice that the small wake word model misses: the second ear has to notice it by the words
+    app.voice.wake.heard = lambda block: False
+    talk("Hey Jarvis, add order propellers to my list.", "propellers")
+    quiet()
+    talk("Hey Jarvis.", "listening", kind="voice")
+    talk("What is on my list?", "propellers")
+    quiet()
+    mark = len(events)
+    for line in ("Please open the window, it is warm in here.", "Hey Jennifer, what time is it?"):
+        room.hear(*person.sound(line))
+        until(lambda: not room.pending, 20)
+        time.sleep(2)
+    ignored = not any(e["kind"] in ("wake", "busy") for e in events[mark:])
+    print("PASS" if ignored else "FAIL",
+          "          the second ear ignored talk that was not for it")
+    serious = serious or not ignored
+    threading.Timer(0.3, lambda: room.hear(*person.sound("Hey Jarvis."))).start()
+    heard = app.test_microphone()
+    print("PASS" if "heard my name" in heard else "FAIL", "          microphone check:", heard)
+    serious = serious or "heard my name" not in heard
+
+
+serious, parts = False, sys.argv[1:] or ["conversation", "second_ear"]
+for part in parts:
+    {"conversation": conversation, "second_ear": second_ear}[part]()
 app.close()
 # One line may be misheard: these are synthetic voices, and people repeat themselves too. Answering
 # talk that was not for it may not happen.
-print(f"{12 - failed} of 12 heard and answered" + (", but see FAIL" if serious else ""))
+lines = 12 * ("conversation" in parts) + 3 * ("second_ear" in parts)
+print(f"{lines - failed} of {lines} heard and answered" + (", but see FAIL" if serious else ""))
 sys.exit(1 if failed > 1 or serious else 0)

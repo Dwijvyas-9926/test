@@ -21,7 +21,7 @@ from .choosing import Choice, which
 from .commands import is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
 from .tools import ToolError, printable
-from .voice import VOICES, speakable
+from .voice import VOICES, Microphone, is_called, microphones, speakable
 
 YES = re.compile(r"(yes|yeah|yep|yup|sure|ok(ay)?|go ahead|do it|send it|approved?|confirm(ed)?"
                  r"|correct|right|haan)([ ,]+(yes|please|go ahead|do it|send it))*", re.I)
@@ -36,7 +36,8 @@ WAITING = ("On it.", "One moment.", "Let me see.", "Working on it.")
 SAME_CONVERSATION = 15 * 60
 MAX_TURNS = 8  # without the wake word, so a TV in the room cannot keep it talking
 SETTINGS = (
-    "name", "wake_words", "voice", "voice_name", "voice_speed", "follow_up", "timeline",
+    "name", "wake_words", "voice", "microphone", "voice_name", "voice_speed", "follow_up",
+    "timeline",
     "clipboard_history",
     "provider", "model", "url", "folders", "blocked_folders", "projects", "websites",
     "email_address", "email_server", "hotkey", "web", "browser",
@@ -89,6 +90,8 @@ class App:
         self.make_voice = make_voice
         self.voice = None
         self.voice_note = ""
+        self.make_microphone = Microphone
+        self._helper = ""  # another microphone that stands in, once the user was told
         self.questions: dict[int, Question] = {}
         self.spoken: dict[int, Narrator] = {}  # tasks that were asked for aloud
         self._numbers = itertools.count(1)
@@ -105,7 +108,8 @@ class App:
 
     def start(self) -> None:
         self.brain.start()
-        if self.config.voice and models.ready():
+        if self.config.voice and models.ready() and not self.voice:
+            self.voice_note = "Getting ready to listen. This takes a few seconds."
             threading.Thread(target=self._start_voice, daemon=True).start()
         if not self._checking:
             self._checking = True
@@ -122,7 +126,7 @@ class App:
         "hello", "ask", "stop", "answer", "pick", "listen", "hush", "mute", "lists", "change",
         "settings", "save_settings", "test_ai", "get_voice", "save_routine", "pick_folder",
         "open_data", "connect_claude", "finish_setup", "try_voice", "open_link", "open_window",
-        "update",
+        "update", "save_key", "test_microphone",
     )
 
     def call(self, name: str, arguments: list) -> object:
@@ -293,7 +297,7 @@ class App:
         return values | {
             "keys": {p: bool(vault.get(p)) for p in PROVIDERS if p != "local"},
             "email_ready": bool(vault.get("email")), "startup": windows.starts_with_windows(),
-            "voices": list(VOICES), "local_ai": local_ai.is_running(),
+            "voices": list(VOICES), "microphones": microphones(), "local_ai": local_ai.is_running(),
         }
 
     def save_settings(self, given: dict) -> str:
@@ -335,18 +339,38 @@ class App:
     def _replace(self, config: Config) -> None:
         config.save()
         self.brain.close()
+        # Loading the voice takes seconds, so it only starts again if that is needed.
+        same = all(getattr(config, k) == getattr(self.config, k)
+                   for k in ("voice", "wake_words", "microphone"))
         with self._voice_lock:
-            if self.voice:
+            if self.voice and not same:
                 self.voice.close()
                 self.voice = None
-        self.config = config
+            elif self.voice:
+                self.voice.hush()
+                self.voice.rest()
+        self.config, told = config, self.brain.told
         self.questions.clear()
         self.spoken.clear()
         self._current = (0, 0.0)
         self.brain = Brain(config, self._emit)
+        self.brain.told = told
+        if self.voice:
+            self._join_voice()
+            self._voice_changed()
         self.start()
         self.send({"kind": "settings"})
-        self.send({"kind": "voice", "state": self.voice_state()})
+        self.send({"kind": "voice", "state": self.voice_state(), "note": self.voice_note})
+
+    def save_key(self, name: str, secret: str) -> str:
+        """As soon as it is typed or pasted, so it cannot be lost by closing the window."""
+        if name not in (*PROVIDERS, "email") or not secret.strip():
+            return ""
+        try:
+            vault.save(name, secret.strip().replace(" ", ""))
+        except Exception as error:  # keyring backends raise many different types
+            return f"Windows did not save it: {error}"
+        return "" if vault.get(name) else "Windows did not keep it. Paste it again."
 
     def test_ai(self, provider: str, key: str = "", model: str = "", url: str = "") -> str:
         from .agent import AgentError
@@ -408,10 +432,9 @@ class App:
                 on_level=lambda value: self.send({"kind": "level", "value": round(value, 3)}),
                 on_wake=self._woken, on_ears=self._ears, wake_words=self.config.wake_words,
                 voice=self.config.voice_name, speed=self.config.voice_speed,
+                microphone=self.make_microphone(self.config.microphone),
             )
-            self.voice.quick = self._needs_no_more
-            self.brain.hear_everything = self._hear_everything
-            self.brain.voice_changed = self._voice_changed
+            self._join_voice()
             self.voice.start()
             self.voice_note = ""
         except Exception as error:  # no microphone, or Windows does not allow using it
@@ -420,6 +443,34 @@ class App:
                 "I can't use the microphone. Check that one is connected, and that Windows allows "
                 f"it under Settings > Privacy > Microphone. ({type(error).__name__})"
             )
+
+    def _join_voice(self) -> None:
+        self.voice.quick = self._needs_no_more
+        self.voice.notes = None
+        self.brain.hear_everything = self._hear_everything
+        self.brain.voice_changed = self._voice_changed
+
+    def test_microphone(self) -> str:
+        """Ask the user to say the wake phrase first. Says what arrived, in plain words."""
+        if not self.voice:
+            return self.voice_note or "Listening is off. Tick \"Listen and speak\" and save."
+        if self.voice.muted:
+            return "The microphone is paused. Click \"Resume\" first."
+        name = self.config.microphone or "Your microphone"
+        loudest, words = self.voice.test_sound()
+        if loudest < 1e-5:
+            return (f"{name} sends no sound at all. Look for a microphone key on the keyboard, "
+                    "often F4 or F8, and allow desktop apps in Windows Settings > Privacy > "
+                    "Microphone. Or choose another one above.")
+        quiet = " It is very quiet. Turn it up in Windows Settings > System > Sound > Input." \
+            if loudest < 0.03 else ""
+        if not words:
+            return f"{name} works, but I heard no words. Speak right after you click.{quiet}"
+        phrase = self.config.wake_words[0] if self.config.wake_words else ""
+        if is_called(words, self.config.wake_words):
+            return f"{name} works, and I heard my name: \"{words}\".{quiet}"
+        return (f"{name} works. I understood \"{words}\". To call me, begin with "
+                f"\"{phrase}\".{quiet}")
 
     def _voice_changed(self) -> None:
         """By a spoken or typed request. The answer to it already sounds new."""
@@ -434,7 +485,8 @@ class App:
             "keyboard, often F4 or F8 with a small light, and check Windows Settings > System > "
             "Sound > Input.") if found == "silent" else ""
         self.send({"kind": "voice", "state": self.voice_state(), "note": self.voice_note})
-        if found and found != "silent":
+        if found not in ("", "silent", self._helper):
+            self._helper = found
             self.send({"kind": "notice", "text": f"Your usual microphone is silent, so I'm "
                        f"listening through {found}."})
 

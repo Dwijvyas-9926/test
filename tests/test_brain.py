@@ -188,3 +188,23 @@ def test_invented_days_are_ignored(make_brain, ai):
         brain.run(request)
         question = [value for kind, value in brain.events if kind == "approval"][-1]
         assert days in question.request.detail
+
+
+def test_a_warning_is_not_repeated_after_a_restart(make_brain):
+    text = "Less than 5 GB of disk space is left."
+    first = make_brain()
+    first.notice(text, every=86400)
+    first.close()
+    again = make_brain()
+    again.notice(text, every=86400)
+    assert ("notice", text) in first.events and ("notice", text) not in again.events
+    again.told[text] -= 90000  # a day later
+    again.notice(text, every=86400)
+    assert ("notice", text) in again.events
+
+
+def test_damaged_settings_never_stop_a_start(home, make_brain):
+    from benchmate.config import data_dir
+    data_dir().mkdir(parents=True, exist_ok=True)
+    (data_dir() / "told.json").write_text("{half")
+    assert make_brain().told == {}

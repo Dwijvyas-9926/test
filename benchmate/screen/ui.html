@@ -561,6 +561,7 @@ async function show(name) {
 function ask(text) { if (state.page !== "talk") show("talk"); call("ask", text); }
 
 /* Settings and the first run share these parts */
+const SAVED = "••••••••••••  saved";
 const providers = [
   ["groq", "Groq, fast and free", "The fastest choice. Free with a daily limit. What the AI reads is sent to Groq. When you're offline or over the limit, it switches to the private one.", "https://console.groq.com/keys"],
   ["local", "On this laptop, private and free", "Works offline and nothing leaves the laptop. Takes 5 to 15 seconds for anything that needs thinking. Everyday commands are instant either way."],
@@ -569,15 +570,20 @@ const providers = [
 ];
 function aiChoice(s, few) {
   const box = el("div"), rest = el("div");
-  const key = el("input", { type: "password", autocomplete: "off", id: "key" }), result = el("p", { className: "lead", role: "status" });
+  const key = el("input", { type: "password", autocomplete: "off", id: "key", on: { change: () => keep() } }), result = el("p", { className: "lead", role: "status" });
+  const keep = async () => {
+    const id = s.provider, value = key.value.trim(); if (!value || id === "local") return true;
+    const problem = await call("save_key", id, value); result.textContent = problem || "The key is saved.";
+    if (!problem) { s.keys[id] = true; key.value = ""; key.placeholder = SAVED; } return !problem;
+  };
   const paint = () => {
-    const p = providers.find(x => x[0] === s.provider); rest.replaceChildren(); result.textContent = "";
+    const p = providers.find(x => x[0] === s.provider); rest.replaceChildren(); result.textContent = ""; key.placeholder = s.keys[p[0]] ? SAVED : "Paste it here";
     if (p[3]) rest.append(el("div", { className: "field" }, el("label", { htmlFor: "key", textContent: "Key" }), key,
-      el("small", { textContent: s.keys[p[0]] ? "A key is saved. Paste a new one to replace it." : "Kept in Windows' own password store." }),
+      el("small", { textContent: s.keys[p[0]] ? "Your key is saved, and hidden. Paste a new one only to replace it." : "Kept in Windows' own password store." }),
       el("button", { type: "button", className: "link", textContent: "Get a free key".replace("free ", p[0] === "claude" ? "" : "free "), style: "justify-self:start", on: { click: () => call("open_link", p[3]) } })));
     rest.append(el("div", { className: "field" }, el("button", { type: "button", className: "button", textContent: "Test it", style: "justify-self:start", on: { click: async ev => {
       ev.target.disabled = true; result.textContent = "Asking it to say hello...";
-      try { result.textContent = await call("test_ai", s.provider, key.value.trim()); } finally { ev.target.disabled = false; }
+      try { if (await keep()) { result.textContent = "Asking it to say hello..."; const said = await call("test_ai", s.provider, ""); result.textContent = said.startsWith("It works") ? `${said} Now click ${few ? "Start" : "Save"} to use it.` : said; } } finally { ev.target.disabled = false; }
     } } }), result));
   };
   for (const [id, title, about] of providers.slice(0, few ? 2 : 4))
@@ -594,6 +600,14 @@ const pick = (s, name, options) => el("select", { on: { change: ev => s[name] = 
 const wakeInput = s => el("input", { type: "text", value: s.wake_words.join(", "), on: { input: ev => s.wake_words = ev.target.value.split(",").map(x => x.trim()).filter(Boolean) } });
 const folderField = (s, name, label, hint) => { const area = lines(s, name);
   return el("div", {}, field(label, area, hint), el("button", { type: "button", className: "link", textContent: "Add a folder", on: { click: async () => { const f = await call("pick_folder"); if (f) { s[name].push(f); area.value = s[name].join("\n"); } } } })); };
+function micParts(s) {
+  const names = [["", "The one chosen in Windows"], ...(s.microphones || []).map(n => [n, n])], said = el("p", { className: "lead", role: "status" });
+  if (s.microphone && !names.some(n => n[0] === s.microphone)) names.push([s.microphone, `${s.microphone} (not connected)`]);
+  const list = el("select", { on: { change: ev => { s.microphone = ev.target.value; said.textContent = "Click Save to use it, then check it."; } } }, ...names.map(([v, t]) => el("option", { value: v, textContent: t, selected: (s.microphone || "") === v })));
+  return [field("Microphone", list), el("button", { type: "button", className: "link", textContent: "Check it", on: { click: async ev => {
+    ev.target.disabled = true; said.textContent = `Listening for 4 seconds. Say "${state.hello.wake || "hey jarvis"}" now.`;
+    try { said.textContent = await call("test_microphone"); } finally { ev.target.disabled = false; } } } }), said];
+}
 function voiceParts(s) {
   const hear = () => call("try_voice", s.voice_name, s.voice_speed);
   const times = v => `${(+v).toFixed(2).replace(/0$/, "")} times normal`, shown = el("small", { textContent: times(s.voice_speed) });
@@ -616,11 +630,11 @@ function paintDownload() {
     el("div", { className: "addrow" }, el("button", { type: "button", className: "button", textContent: d?.error ? "Try again" : "Download the voice", on: { click: () => { state.download = { part: 0 }; paintDownload(); call("get_voice"); } } })));
 }
 async function settingsPage() {
-  const s = await call("settings"), ai = aiChoice(s), mail = el("input", { type: "password", autocomplete: "off" }), result = el("span", { className: "lead", role: "status" });
+  const s = await call("settings"), ai = aiChoice(s), mail = el("input", { type: "password", autocomplete: "off", placeholder: s.email_ready ? SAVED : "" }), result = el("span", { className: "lead", role: "status" });
   setTimeout(paintDownload);
   const parts = {
     "Voice": [field("What should I call you?", text(s, "name")), field("Wake phrase", wakeInput(s), "Two words or more. Separate several with commas."), toggle(s, "voice", "Listen and speak"),
-      toggle(s, "follow_up", "Keep listening for a moment after I answer", "So you can go on without repeating the wake phrase."), ...voiceParts(s), downloadBox()],
+      toggle(s, "follow_up", "Keep listening for a moment after I answer", "So you can go on without repeating the wake phrase."), ...micParts(s), ...voiceParts(s), downloadBox()],
     "AI": [head("Which AI thinks"), ai.node],
     "Email": [el("p", { className: "lead", style: "margin-top:18px", textContent: "So I can read and send mail. Gmail needs an app password, not your normal one." }), el("button", { type: "button", className: "link", textContent: "Make a Gmail app password", on: { click: () => call("open_link", "https://myaccount.google.com/apppasswords") } }),
       el("div", { className: "two" }, field("Address", text(s, "email_address")), field("App password", mail, s.email_ready ? "Saved. Paste a new one to replace it." : "")), field("Mail server", text(s, "email_server"))],

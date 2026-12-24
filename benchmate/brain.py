@@ -163,7 +163,9 @@ class Brain:
         self._ai = None
         self._ai_lock = threading.Lock()
         self._closing = threading.Event()
-        self._told: dict[str, float] = {}
+        self.told: dict[str, float] = {}  # when each warning was last given
+        with contextlib.suppress(OSError, ValueError):  # nothing yet, or damaged
+            self.told = dict(json.loads((data_dir() / "told.json").read_text(encoding="utf-8")))
         self.focus_until = 0.0
         self._held: list[str] = []  # notices waiting for the end of a focus session
 
@@ -422,9 +424,13 @@ class Brain:
 
     def notice(self, text: str, every: float = 0) -> None:
         """Tell the user something they did not ask for, at most once per `every` seconds."""
-        if every and time.time() - self._told.get(text, 0) < every:
+        if every and time.time() - self.told.get(text, 0) < every:
             return
-        self._told[text] = time.time()
+        self.told[text] = time.time()
+        if every:
+            self.told = {t: at for t, at in self.told.items() if at > time.time() - 7 * 86400}
+            with contextlib.suppress(OSError):  # no disk space
+                (data_dir() / "told.json").write_text(json.dumps(self.told), encoding="utf-8")
         if time.time() < self.focus_until:
             self._held.append(text)
             return
