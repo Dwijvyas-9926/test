@@ -32,7 +32,14 @@ jobs:
   jobs:
     if: github.ref_name == 'jobs'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        ai: [web, laptop]
+    permissions:
+      contents: read
+      models: read  # the free test access to a web AI that GitHub gives a repository
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,11 +48,18 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e .
+      - if: matrix.ai == 'web'
+        env:
+          BENCHMATE_GROQ_KEY: ${{ github.token }}
+        run: python evals/work.py --provider groq --url https://models.github.ai/inference --model openai/gpt-4.1-mini
+        timeout-minutes: 40
       - uses: actions/cache@v4
+        if: matrix.ai == 'laptop'
         with:
           path: ~\.ollama\models
           key: models-${{ hashFiles('benchmate/local_ai.py') }}
       - name: Install Ollama
+        if: matrix.ai == 'laptop'
         timeout-minutes: 8
         shell: pwsh
         run: |
@@ -54,6 +68,8 @@ jobs:
           $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
           foreach ($i in 1..60) { if (Test-Path $exe) { break }; Start-Sleep 5 }
           Start-Sleep 30
-      - run: python -m benchmate.local_ai --yes
-      - run: python evals/jobs.py --url http://localhost:11434/v1 --model benchmate
-        timeout-minutes: 30
+      - if: matrix.ai == 'laptop'
+        run: python -m benchmate.local_ai --yes
+      - if: matrix.ai == 'laptop'
+        run: python evals/work.py --url http://localhost:11434/v1 --model benchmate
+        timeout-minutes: 60
