@@ -51,6 +51,18 @@ jobs:
           Start-Sleep 30
           & $exe --version
       - run: python -m benchmate.local_ai --yes
+      - name: Run setup.bat like a user, and see the app start
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          cmd /c "setup.bat < NUL"
+          Start-Sleep 20
+          Get-CimInstance Win32_Process -Filter "name='pythonw.exe'" | Select-Object CommandLine | Format-List
+          if (-not (Get-Process pythonw -ErrorAction SilentlyContinue)) { throw "not running" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Benchmate.lnk")) { throw "no shortcut" }
+          Get-Content "$env:APPDATA\Benchmate\config.json"
+          Stop-Process -Name pythonw
+        continue-on-error: true
       - run: python evals/window.py
         continue-on-error: true
       - uses: actions/upload-artifact@v4

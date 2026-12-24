@@ -256,9 +256,16 @@ def test_model_fits_the_laptop():
 
 
 def test_search_falls_back_when_engines_refuse(monkeypatch):
-    def refuse(self, query, max_results):
-        raise web.DDGSException("No results found.")
-    monkeypatch.setattr(web.DDGS, "text", refuse)
+    tried = []
+
+    class Refusing:
+        def __init__(self, timeout):
+            pass
+
+        def text(self, query, max_results):
+            tried.append(query)
+            raise web.DDGSException("No results found.")
+    monkeypatch.setattr(web, "DDGS", Refusing)
     feed = (
         b"<?xml version='1.0'?><rss><channel><item><title>T</title><link>https://a.com/1</link>"
         b"<description>D</description></item></channel></rss>"
@@ -266,7 +273,7 @@ def test_search_falls_back_when_engines_refuse(monkeypatch):
     monkeypatch.setattr(web, "fetch", lambda url: (feed, "text/xml", url))
     reader = Web()
     assert reader.search("a b") == [{"title": "T", "url": "https://a.com/1", "text": "D"}]
-    assert reader.allow("https://a.com/1")
+    assert reader.allow("https://a.com/1") and tried == ["a b"]
     monkeypatch.setattr(web, "fetch", lambda url: (b"<html>blocked", "text/html", url))
     with pytest.raises(WebError, match="no results"):
         reader.search("a b")
