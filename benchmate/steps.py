@@ -75,6 +75,7 @@ def parse(line) -> Step:
     if m := re.fullmatch(
             r"(?:press|hit|use|keys?)\s+(?:the\s+)?(.+?)(?:\s+keys?)?[.]?", text, re.I):
         keys = re.sub(r"\s*\+\s*", "+", _bare(m[1]).lower())
+        keys = re.sub(r"\b(ctrl|control|alt|shift)[ -](?:and )?(?=\S)", r"\1+", keys)  # as spoken
         if KEYS.fullmatch(keys) and not keys.isdigit():
             return Step("press", re.sub(r"page (up|down)", r"page\1", keys))
     if m := _WAIT.fullmatch(text):

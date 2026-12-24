@@ -48,8 +48,7 @@ def rows(*listed):
     view = View("WhatsApp")
     for n, (name, *parts) in enumerate(listed):
         view.items.append(Found("item", name, (0, 50 * n, 300, 50 * n + 50)))
-        view.texts += [(p, (10, 50 * n + 5 + 9 * i, 90, 50 * n + 12 + 9 * i))
-                       for i, p in enumerate(parts)]
+        view.items[-1].element = parts
     return view
 
 
@@ -59,6 +58,7 @@ def chats(monkeypatch, *names, whole_row=False):
     view = rows(*((f"{n} hello there 10:41", *(() if whole_row else (n, "hello there", "10:41")))
                   for n in names))
     desk._see = lambda ui: view
+    desk._first_text = lambda ui, row: row.element[0] if row.element else ""
     desk.look = lambda person, exact=None: [
         r.label.split(" hello")[0]
         for r in desk._one_chat(desk._chat_rows(None, person), person, exact)]
@@ -236,6 +236,7 @@ def test_clicking_a_name_that_fits_two_things(two, monkeypatch):
     view.items += [Found("button", n, (400, 0, 500, 20)) for n in ("Slice plate", "Slice all")]
     monkeypatch.setattr(box, "use_front", lambda look=True: None)
     monkeypatch.setattr(box, "_call", lambda job: job(None))
+    monkeypatch.setattr(box, "_first_text", lambda ui, row: row.element[0])
     monkeypatch.setattr(
         box, "click", lambda number, look: clicked.append(box.label(number)["label"]))
     box._window, box._view, box._items = (1, "Bambu Studio", "bambu-studio.exe"), view, view.items

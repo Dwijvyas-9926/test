@@ -80,12 +80,6 @@ class View:
             left <= box[0] and top <= box[1] and box[3] <= bottom + 2000
             for box in (*(i.box for i in self.items), *(b for _, b in self.texts)))
 
-    def first_text(self, found: Found) -> str:
-        """The first words inside a row of a list, which is the name in every chat program."""
-        left, top, right, bottom = found.box
-        return next((text for text, (a, b, c, d) in self.texts if left <= (a + c) / 2 <= right
-                     and top <= (b + d) / 2 <= bottom and re.search(r"[^\W\d_]{2}", text)), "")
-
 
 @dataclass
 class Part:
@@ -120,6 +114,8 @@ class Reader:
         self.request = self._request(1, TYPE, NAME, BOX, HIDDEN, ENABLED, ID, PASSWORD, VALUE,
                                      READ_ONLY, CHECKED, SELECTED)
         self.whole = self._request(SUBTREE, TYPE, NAME, BOX, HIDDEN)
+        # Also the pieces a row or a button is made of, which are left out otherwise
+        self.whole.TreeFilter = self.windows.RawViewCondition
         self.walker = self.windows.RawViewWalker
         is_ = self.windows.CreatePropertyCondition
         kinds = None
@@ -149,6 +145,16 @@ class Reader:
     def tree(self, handle: int) -> Part:
         """Everything in a window, with what is inside what."""
         return _part(self.windows.ElementFromHandleBuildCache(handle, self.whole))
+
+    def first_text(self, found: Found) -> str:
+        """The first words inside a row of a list, which is the name in every chat program."""
+        waiting, looked = [_part(found.element.BuildUpdatedCache(self.whole))], 0
+        while waiting and looked < 40:
+            looked, part = looked + 1, waiting.pop()
+            if part.kind == TEXT and re.search(r"[^\W\d_]{2}", name := plain(part.name)):
+                return name
+            waiting.extend(reversed(part.children()))
+        return ""
 
     def same(self, found: Found) -> bool:
         """Whether it is still there and still says the same."""

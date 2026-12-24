@@ -57,16 +57,23 @@ def nth(brain, m) -> Callable[[], str]:
         desk = brain.desktop
         desk.use_front()
         found, end = [], time.monotonic() + 5
+        called = f"{m['nth']} {kind}".lower()
+        if by_name := [i for i in desk.items() if i.label.lower() == called]:
+            desk.do(Step("click", called), by_name[0])  # a button really called "Second page"
+            return f"Clicked {by_name[0].label}."
         while not found:  # the page may still be on its way
             items = desk.items()
             found = results(items, desk.address(), "video" if "video" in kind else "result")
-            if found or time.monotonic() > end or "link" in kind and any(
-                    i.kind == "link" and not i.minor for i in items):
+            links = [i for i in items if i.kind == "link" and not i.minor]
+            if found or links and "link" in kind:
+                break
+            # A page that is there and shows no results will not show any later
+            if time.monotonic() > (end - 3.5 if len(links) > 5 else end):
                 break
             stopping.sleep(0.3)
             desk.read()
         if not found and "video" not in kind:
-            found = [i for i in items if i.kind == "link" and not i.minor and len(i.label) > 2]
+            found = [i for i in links if len(i.label) > 2]
         try:
             wanted = found[number - 1 if number > 0 else number]
         except IndexError:

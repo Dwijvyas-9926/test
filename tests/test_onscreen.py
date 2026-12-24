@@ -83,6 +83,12 @@ def test_requests_about_the_page(page, ai, said, done):
     assert page.did == done and ai.seen == []
 
 
+def test_a_button_that_is_really_called_second_page(page, ai):
+    page.shows = [*SEARCH, link("Second page", "", "button")]
+    page.run("click second page")
+    assert page.did == ["click Second page"]
+
+
 def test_the_first_video(page, ai):
     page.shows, page.address = list(VIDEOS), "https://www.youtube.com/results?search_query=x"
     page.run("play the first video")

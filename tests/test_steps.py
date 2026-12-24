@@ -33,6 +33,12 @@ def test_steps_in_plain_words(line, meant):
     assert str(parse(line)) == meant
 
 
+def test_keys_as_they_are_spoken():
+    said = ("press ctrl a", "press control shift s", "hit alt and f4", "press ctrl and c")
+    assert [str(parse(t)) for t in said] == [
+        "press ctrl+a", "press control+shift+s", "press alt+f4", "press ctrl+c"]
+
+
 def test_enter_belongs_to_what_was_typed_before_it():
     assert [str(s) for s in parse_all('type "x" in Search\npress enter\nclick 3')] == [
         'type "x" in Search and press enter', "click 3"]

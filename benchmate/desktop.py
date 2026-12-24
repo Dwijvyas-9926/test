@@ -415,8 +415,8 @@ class Desktop:
         if score in (1.5, 2) and len({plain(t) for t in labels.values()}) > 1:
             # A row such as "Ravi, see you, 9:10" is called Ravi, and nothing else is.
             wanted = wanted_name(label)
-            whole = [n for n in best if self._items[n - 1].kind == "item" and plain(
-                self._first_text(self._items[n - 1])) == wanted]
+            whole = [n for n in best if self._items[n - 1].kind == "item" and plain(self._call(
+                lambda ui, n=n: self._first_text(ui, self._items[n - 1]))) == wanted]
             if whole:
                 return whole[0]
             raise system.Several(label, [
@@ -530,11 +530,11 @@ class Desktop:
     def _chat_rows(self, ui, person: str) -> list[tuple[str, str, Found]]:
         """Rows in the list of chats that can be this person: name, the rest of the row, itself."""
         wanted, found = plain(person), []
-        view = self._see(ui)
-        for item in view.items:
-            if item.kind not in ("item", "button", "link"):
+        for item in self._see(ui).items:
+            if item.kind not in ("item", "button", "link") or (
+                    wanted.replace(" ", "") not in plain(item.label).replace(" ", "")):
                 continue
-            label, name = item.label, view.first_text(item)
+            label, name = item.label, self._first_text(ui, item)
             if not name or f" {wanted} " not in f" {plain(name)} ":
                 if not f"{plain(label)} ".startswith(f"{wanted} "):
                     continue
@@ -542,6 +542,12 @@ class Desktop:
             detail = label[len(name):] if label.startswith(name) else label
             found.append((name[:60], " ".join(detail.split())[:80], item))
         return found
+
+    def _first_text(self, ui, row: Found) -> str:
+        try:
+            return self._reader(ui).first_text(row)
+        except Exception:  # the list was just drawn again
+            return ""
 
     @staticmethod
     def _one_chat(rows: list, person: str, exact: tuple[str, str] | None) -> list:
@@ -809,8 +815,15 @@ class Desktop:
             raise ControlError("That window was closed.")
         if system.not_answering(handle):
             raise ControlError(self._no_answer(self._place()))
-        place = self._place()
-        place.view = self._reader(ui).view(handle, program, hidden)
+        place, end = self._place(), time.monotonic() + 1.5
+        while True:
+            try:
+                place.view = self._reader(ui).view(handle, program, hidden)
+                break
+            except Exception as error:  # a page that is just being replaced by another
+                if not _gone(error) or time.monotonic() > end:
+                    raise
+                stopping.sleep(0.05)
         place.items, place.at = place.view.items, time.monotonic()
         return place.view
 
@@ -905,9 +918,6 @@ class Desktop:
                  if plain(text) and plain(text) not in known]
         self._items = self._items + found[:120]
         return len(found)
-
-    def _first_text(self, found: Found) -> str:
-        return self._view.first_text(found) if self._view else ""
 
     # The steps themselves. Each returns how long the window may take to show a reaction.
 
