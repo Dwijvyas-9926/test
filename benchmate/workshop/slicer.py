@@ -47,7 +47,10 @@ class Slicer:
         except (OSError, ValueError):
             return {}
         presets = data.get("presets") if isinstance(data, dict) else None
-        return presets if isinstance(presets, dict) else {}
+        if not isinstance(presets, dict):
+            return {}
+        many = presets.get("filaments") or [""]
+        return {"filament": many[0] if isinstance(many, list) else many} | presets
 
 
 @dataclass
@@ -203,6 +206,8 @@ def cut(models: list[Path], out: Path, printer: str = "", material: str = "", in
                 600, cwd=room, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise SliceError("Slicing took more than ten minutes, so I stopped it.") from None
+        except OSError as error:
+            raise SliceError(f"{slicer.name} did not start: {error.strerror}.") from None
         made = _result(room, out, done.returncode, name, quality, filament, slicer)
         made.plate = plate
         return made

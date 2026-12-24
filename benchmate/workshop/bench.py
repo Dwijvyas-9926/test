@@ -671,7 +671,14 @@ class Bench:
                                     if line.number != line.value else "") if w)
 
     def country(self) -> str:
-        return windows.country() or "IN"
+        """Where to buy. Many laptops in India are set to the United States, so the clock and
+        what the user has said count more than that."""
+        told = " ".join(fact for _, fact in self.brain.memory.facts()).lower()
+        if re.search(r"\b(?:india|indian|rupees?|inr)\b", told):
+            return "IN"
+        set_to = windows.country()
+        india = -time.timezone == 5.5 * 3600
+        return "IN" if not set_to or india and set_to in ("US", "GB") else set_to
 
     def cart(self, wish: Wish) -> str:
         sch, needs = self._needs(wish)
@@ -681,11 +688,11 @@ class Bench:
         self.brain.step(f"looking up {len(missing)} parts")
         country = self.country()
         found = shops.look_all([n.line for n in missing], self.brain.web, country, self.brain.step)
-        home = {"IN": "INR", "US": "USD", "GB": "GBP"}.get(country, "")
+        home = {"IN": "INR", "US": "USD", "GB": "GBP"}.get(country, "EUR")
         head = ["Part", "Package", "For", "Need", "Have", "Order", "Shop", "Name in the shop",
                 "Price", "Currency", "Total", "In stock", "Number in the shop", "Lifecycle",
                 "Lead time", "Link", "Checked at"]
-        rows, total, good, links = [head], 0.0, 0, []
+        rows, totals, good, links = [head], {}, 0, []
         for need, offers in zip(missing, found, strict=True):
             line, order = need.line, stock.spare(need)
             start = [self._called(line) if line.number else line.value,
@@ -699,8 +706,9 @@ class Bench:
             packs = -(-order // best.pack)
             cost = round(best.price * packs, 2)
             links.append(best.url)
-            if best.stock == "in stock" and best.currency == home:
-                good, total = good + 1, total + cost
+            if best.stock == "in stock":
+                good += 1
+                totals[best.currency] = totals.get(best.currency, 0) + cost
             rows.append([*start, packs * best.pack, best.shop, best.name, best.price, best.currency,
                          cost, best.stock, best.number or "not stated", best.life, "not stated",
                          best.url, best.at])
@@ -714,9 +722,10 @@ class Bench:
         sheets.write(out, rows)
         self.linked.record("shopping list", sch.stem, sch.parent / name, [sch], [out],
                            {"boards": wish.boards, "name": wish.name})
+        money = " and ".join(f"{neat(v, 6)} {k}".strip() for k, v in totals.items())
         said = [f"The cart is prepared and nothing is ordered. {len(missing)} parts are missing, "
-                f"and {good} of them are in stock at a shop for {neat(total, 6)} {home} together, "
-                "without shipping."]
+                f"and {good} of them are in stock at a shop"
+                + (f", for {money} together, without shipping." if good else ".")]
         if len(links) < len(missing):
             said.append(f"{len(missing) - len(links)} I could not find under their exact name. "
                         f"They "

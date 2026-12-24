@@ -4,6 +4,7 @@ The boxes are built by the real CAD kernel. The slicer is a stand-in that writes
 Bambu Studio does; the real one is tried in evals/bench.py on Windows."""
 
 import json
+import os
 import shutil
 import stat
 import sys
@@ -68,12 +69,17 @@ def slices(tmp_path, monkeypatch):
             (folder / f"{name}.json").write_text(json.dumps(data | {"name": name}))
     program = place / "bambu-studio"
 
+    start = place / "bambu-studio.cmd" if os.name == "nt" else program
+
     def takes(seconds):
         program.write_text(STAND_IN.format(python=sys.executable, wait=seconds))
-        program.chmod(program.stat().st_mode | stat.S_IEXEC)
+        if start == program:
+            program.chmod(program.stat().st_mode | stat.S_IEXEC)
+        else:  # Windows does not read the first line of a script
+            start.write_text(f'@"{sys.executable}" "{program}" %*\n')
     takes(0)
     monkeypatch.setattr(slicer, "installed", lambda: slicer.Slicer(
-        "Bambu Studio", program, tmp_path / "BambuStudio"))
+        "Bambu Studio", start, tmp_path / "BambuStudio"))
     return takes
 
 
@@ -83,6 +89,7 @@ def bench(make_brain, project, slices):
     brain.memory.remember("My printer is a Bambu Lab A1")
     brain.shown = []
     brain.bench._show = brain.shown.append
+    brain.bench.country = lambda: "IN"
     return brain
 
 
@@ -555,3 +562,17 @@ def test_known_boards():
     for name in ("Arduino Uno", "esp32", "pico", "raspberry pi 4", "nano"):
         assert not enclosure.Case(boards.known(name)).problems()
     assert boards.known("sensor board") is None
+
+
+def test_where_to_buy(make_brain, monkeypatch):
+    brain = make_brain()
+    from benchmate import windows
+    monkeypatch.setattr(windows, "country", lambda: "US")
+    monkeypatch.setattr(time, "timezone", 5 * 3600)
+    assert brain.bench.country() == "US"
+    monkeypatch.setattr(time, "timezone", -19800)  # the clock of India on a laptop set to the US
+    assert brain.bench.country() == "IN"
+    monkeypatch.setattr(windows, "country", lambda: "DE")
+    assert brain.bench.country() == "DE"
+    brain.memory.remember("I live in India")
+    assert brain.bench.country() == "IN"
