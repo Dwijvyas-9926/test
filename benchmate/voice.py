@@ -219,6 +219,8 @@ class Voice:
         self._to_say: queue.Queue = queue.Queue()
         self._round = 0  # goes up when it is told to be quiet, which makes queued words stale
         self.working = False  # an answer is still being made
+        self.notes: Callable[[str], None] | None = None  # gets everything said in a lecture
+        self.quick: Callable[[str], bool] = lambda text: False  # needs no wait for more words
         self._closing = threading.Event()
         self._wanted = threading.Event()  # someone asked to listen without the wake word
         self._until = NO_SPEECH
@@ -280,6 +282,7 @@ class Voice:
 
     def _hear(self) -> None:
         silent_since = time.monotonic()
+        segment: list[np.ndarray] = []
         while not self._closing.is_set():
             block = self._next()
             if block is None:
@@ -291,6 +294,8 @@ class Voice:
                     continue
             else:
                 silent_since = time.monotonic()
+            if block is not None and self.notes and not self.muted and not self.busy_speaking:
+                self._write_down(block, segment)
             if block is None:
                 pass
             elif not self.muted:
@@ -304,6 +309,18 @@ class Voice:
                 self._wanted.clear()
                 if not self.muted:
                     self._listen()
+
+    def _write_down(self, block: np.ndarray, segment: list[np.ndarray]) -> None:
+        """Collect speech up to a pause, then pass on the words."""
+        speech = self.detector.speech(block)
+        self._quiet = 0 if speech else getattr(self, "_quiet", 0) + 1
+        if speech or segment:
+            segment.append(block)
+        if segment and (self._quiet >= 8 or len(segment) > 250):
+            sound = np.concatenate(segment)
+            segment.clear()
+            if len(sound) > RATE and (text := self.transcriber.text(sound).strip()):
+                self.notes(text)
 
     def _reopen(self) -> None:
         try:
@@ -322,6 +339,7 @@ class Voice:
             self.detector.speech(block)
         began = last_speech = last_partial = time.monotonic()
         spoke, heard, silent = False, 0.0, 0.0
+        early = ""  # the words so far, worked out during the pause and not after it
         while not self._closing.is_set() and not self.muted:
             block = self._next()
             now = time.monotonic()
@@ -333,9 +351,13 @@ class Voice:
             heard += len(block) / RATE
             self.on_level(min(1.0, float(np.sqrt(np.mean(block ** 2))) * 8))
             if self.detector.speech(block):
-                spoke, silent, last_speech = True, 0.0, now
+                spoke, silent, last_speech, early = True, 0.0, now, ""
             else:
                 silent += len(block) / RATE
+            if spoke and not early and silent >= 0.35 and self.microphone.blocks.qsize() < 3:
+                early = self.clean(self.transcriber.text(np.concatenate(sound))) or " "
+                if self.quick(early):
+                    break
             if spoke and now - last_partial > 0.6 and last_speech == now:
                 last_partial = now
                 self.on_partial(self.clean(self.transcriber.text(np.concatenate(sound))))
@@ -345,7 +367,9 @@ class Voice:
                 break
         self._recent.clear()
         self.wake.reset()
-        text = self.clean(self.transcriber.text(np.concatenate(sound))) if spoke else ""
+        if spoke and not early:
+            early = self.clean(self.transcriber.text(np.concatenate(sound)))
+        text = early.strip()
         self._called = False
         if text:
             self._set("thinking")

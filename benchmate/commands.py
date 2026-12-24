@@ -15,6 +15,7 @@ from urllib.parse import quote_plus
 
 from . import system
 from .companion import numbers, parse_when, said
+from .engineering import convert, electrical
 
 SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
@@ -73,6 +74,19 @@ def find(brain, text: str) -> Callable[[], str] | None:
     if not all(jobs):
         return None
     return lambda: "\n".join(job() for job in jobs)
+
+
+COMPLETE = re.compile(
+    r"(?:un)?mute|louder|quieter|brighter|dimmer|play|pause|resume|skip|next (?:song|track)"
+    r"|screenshot|take a screenshot|dark mode|light mode|show (?:the )?desktop|battery"
+    r"|what time is it|what's the time|my list|what's on my list|where was i|good (?:morning"
+    r"|night|afternoon|evening)|summari[sz]e this(?: page)?|explain this(?: error)?|done"
+    r"|(?:set |turn )?(?:the )?(?:volume|brightness)(?: to)? \d+(?: ?%| percent)", re.I)
+
+
+def is_complete(text: str) -> bool:
+    """Short commands that nobody continues after a pause."""
+    return bool(COMPLETE.fullmatch(numbers(text)))
 
 
 def _single(brain, text: str) -> Callable[[], str] | None:
@@ -149,6 +163,19 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
     add("what's on my clipboard|what is on my clipboard|read my clipboard|read the clipboard"
         "|what did i copy", system.clipboard)
     add("reminders|my reminders|my timers|what reminders do i have", lambda: _reminders(brain))
+    add("watch me|watch this|watch what i do|watch and learn|learn this|let me show you"
+        "|let me teach you|i'll show you", brain.watch_me)
+    add("stop taking notes|stop the notes|stop recording|stop recording the lecture|end notes"
+        "|stop notes|the lecture is over|the meeting is over", brain.stop_notes)
+    add("tell me when it's done|tell me when it is done|tell me when it's finished"
+        "|tell me when it finishes|tell me when this is done|tell me when this finishes"
+        "|let me know when it's done|let me know when it finishes|let me know when this is done"
+        "|let me know when it's finished|watch this for me|keep an eye on this"
+        "|keep an eye on it", brain.tell_me_when)
+    add("write my report|write my project report|write the report|write up my project"
+        "|make a project report|make my report|write a project report", brain.project_report)
+    if brain.teacher.watching or brain.lesson:
+        add("done|i'm done|that's it|finished|stop watching|that's all", brain.finish_teaching)
     add("stop focus|stop focusing|end focus|end focus mode|i'm done focusing", brain.stop_focus)
     add("what's on my screen|what is on my screen|read the screen|read my screen|read this"
         "|read this page|what does this say",
@@ -353,6 +380,21 @@ def _message(brain, m):
     return lambda: brain.tool("send_whatsapp", {"person": m["person"], "text": _said(m["text"])})
 
 
+def _last(brain, person: str) -> str:
+    title, message = brain.last_from(person)
+    return f"{title}, {message.time}: {message.text}"
+
+
+def _known(answer: str | None):
+    return (lambda: answer) if answer else None
+
+
+def _report(brain, name: str):
+    if any(name.lower() in p.folder.name.lower() for p in brain.projects):
+        return lambda: brain.project_report(name)
+    return None
+
+
 def _export(brain, design: str, ending: str):
     return lambda: brain.tool(
         "fusion", {"action": "export", "design": design,
@@ -423,6 +465,9 @@ def _days_until(brain, m):
     return lambda: f"{days} day{'s' if days != 1 else ''}."
 
 
+LAST_FROM = (r"(?:the |my )?(?:last|latest|newest|most recent) (?:whats ?app )?(?:message|msg|text"
+             r"|reply)(?: (?:that )?(?:i )?(?:received|recieved|got))? (?:from|by|of)"
+             r" (?P<person>.+?)(?: (?:on|from|in) whats ?app)?")
 PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:set |turn |put |change )?(?:the )?volume (?:to |at )?(\d+)(?: ?%| percent)?", _volume),
     (r"(?:turn )?(?:the )?(?:volume )?(up|down|increase|raise|decrease|lower)(?: the)?(?: volume)?"
@@ -461,6 +506,30 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"(s|sec|seconds?|m|min|minutes?|h|hours?)(?: timer)", _timer),
     (r"(?:set |start )?(?:a |an )?timer (?:for |of )?(\d+(?:\.\d+)?)[ -]?"
      r"(s|sec|seconds?|m|min|minutes?|h|hours?)", _timer),
+    (r"(?:tell me|let me know|notify me|alert me) when (?:the |my )?(.+?) (?:is|has|are)? ?"
+     r"(?:done|finished|complete|completed|ready|finishes|completes|ends)",
+     lambda b, m: lambda: b.tell_me_when(m[1])),
+    (rf"copy {LAST_FROM}(?:,? (?:and |then )*(?:paste|past|put|type|drop|write|enter) (?:it|that"
+     r"|this) (?:in to|into|inside|in|to|on) (?P<app>.+))?",
+     lambda b, m: lambda: b.copy_last(m["person"], m["app"] or "")),
+    (rf"(?:read|show|tell|get|check)(?: me)? {LAST_FROM}",
+     lambda b, m: lambda: _last(b, m["person"])),
+    (r"what did (?P<person>.+?) (?:last )?(?:say|send|text|write|message)(?: me)?(?: last)?"
+     r" (?:on|in) whats ?app", lambda b, m: lambda: _last(b, m["person"])),
+    (r"(?:done|finished|that's it|stop)?[ ,]*(?:and )?(?:call it|save it as|name it) (.+)",
+     lambda b, m: (lambda: b.finish_teaching(m[1])) if b.teacher.watching or b.lesson else None),
+    (r"(?:start )?(?:taking |take )notes(?: (?:of|for|on|in|about) (?:this |the |my )?(.+))?",
+     lambda b, m: lambda: b.take_notes(m[1] or "")),
+    (r"(?:record|transcribe) (?:this |the |my )?((?:.+ )?(?:lecture|meeting|class|talk|seminar))",
+     lambda b, m: lambda: b.take_notes(m[1])),
+    (r"(?:log|journal|log that|log this)[ :,]+(?:that )?(.+)",
+     lambda b, m: lambda: b.log(m[1])),
+    (r"write (?:up |a |the |my )*(?:project )?report (?:for|on|about) (?:my |the )?(.+?)"
+     r"(?: project)?", lambda b, m: _report(b, m[1])),
+    (r"(.*\d.*(?:in|to|into|as|per) .+|how many .+)", lambda b, m: _known(convert(m[1]))),
+    (r"(.*\d.*\b(?:divider|resistors?|current|voltage|power|how long|last|amps|volts|drop"
+     r"|flight time|run ?time|resistance).*|.*\b(?:divider|current|resistor|power|how long|voltage"
+     r"|resistance|volts|amps)\b.*\d.*)", lambda b, m: _known(electrical(m[1]))),
     (r"(?:remind me|set a reminder|wake me up?)(?: to)? (.+)", _remind),
     (r"add (.+?) to (?:my |the )?(?:to-?do |to do |task )?(?:list|to-?dos|tasks)", _todo),
     (r"(?:to-?do|new task|add (?:a )?task|add (?:a )?to-?do)[ :,]+(.+)", _todo),

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import TYPE_CHECKING
 
 from . import sites, system, windows
 from .browser import BrowserError
 from .companion import parse_when
-from .desktop import IMPORT_KEYS, SAFE_FIELD, needs_care, needs_yes
+from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
 from .fusion import FORMATS
 from .mail import MailError
 from .research import research
@@ -111,8 +112,8 @@ def build(brain: Brain) -> list[Tool]:
     # Working in pages and programs. The user agrees to each site or program once. After that,
     # ordinary clicks just happen, and anything that sends, buys, deletes or confirms still asks.
 
-    def press_approval(label, place):
-        if not needs_yes(label):
+    def press_approval(label, place, read=False):
+        if not (looks_risky(label) if read else needs_yes(label)):
             return None
         return Approval(
             f"Press this in {place}?", label, always_ask=True, careful=needs_care(label),
@@ -264,14 +265,14 @@ def build(brain: Brain) -> list[Tool]:
         item = app_item(number)
         return Plan(
             _guard(lambda: brain.desktop.click(number)),
-            press_approval(item["label"], "the program"),
+            press_approval(item["label"], "the program", item["kind"] == "seen"),
         )
 
     def plan_app_type(number, text, press_enter=False):
         item = app_item(number)
         if item["kind"] == "password":
             raise ToolError("Passwords are for the user to type. Ask them to do it themselves.")
-        if item["kind"] != "field":
+        if item["kind"] not in ("field", "seen"):
             raise ToolError(f"Item {number} is a {item['kind']}, not a text field.")
         return Plan(
             _guard(lambda: brain.desktop.type(number, text, press_enter)),
@@ -319,6 +320,66 @@ def build(brain: Brain) -> list[Tool]:
         if action == "picture":
             return f"Saved {brain.fusion.picture(design, brain.stopped)}"
         return f"Saved {brain.fusion.export(design, format, brain.stopped)}"
+
+    def plan_put(app, text):
+        window = brain.writing_window(app)
+
+        def run():
+            with brain.desktop.quietly():
+                return brain.desktop.put_text(window, text)
+        return Plan(_guard(run), Approval(
+            "Put this text into this window?", f"{window[1]}\n\n{text}", named=f"{app} {window[1]}",
+            spoken=f"Put it into {app}?",
+        ))
+
+    def do_journal(action, text="", project=""):
+        if action == "log":
+            return brain.log(text, project)
+        if action == "report":
+            return brain.project_report(project)
+        name = brain.project(project).folder.name if brain.projects else "Lab"
+        return brain.journal.read(name, brain.toolbox.read_chars) or "The journal is empty."
+
+    def plan_document(title, text):
+        from . import wordfile
+        folder = brain.config.output_dir / "Documents"
+        name = re.sub(r"[^\w -]+", "", title).strip()[:80] or "Document"
+        path, n = folder / f"{name}.docx", 2
+        while path.exists():
+            path, n = folder / f"{name} {n}.docx", n + 1
+
+        def run():
+            folder.mkdir(parents=True, exist_ok=True)
+            wordfile.write(path, title, text)
+            return f"Saved {path}"
+        return Plan(_guard(run))
+
+    def plan_step(program, action, label, text=""):
+        """Repeat something the user showed with "watch me"."""
+        def run():
+            try:
+                window = next(w for w in system.windows_open()
+                              if w[2].lower().removesuffix(".exe") == program)
+            except StopIteration:
+                brain.toolbox.plan("start_app", {"name": program}).run()
+                window = brain.wait_for_window(program)
+            for attempt in range(6):  # the next page or dialog may still be opening
+                brain.desktop.use(brain.desktop.find_exactly(window))
+                try:
+                    if action == "keys":
+                        brain.desktop.press(label)
+                    elif action == "type":
+                        brain.desktop.type(brain.desktop.named(label), text, False)
+                    else:
+                        brain.desktop.click(brain.desktop.named(label))
+                    return f"{action} {label}"
+                except ControlError:
+                    if attempt == 5:
+                        raise
+                    time.sleep(0.8)
+        risky = press_approval(label, program) if action == "click" else None
+        return Plan(_guard(run), risky or Approval(
+            "Repeat this step?", f"{action} {label} in {program}\n{text}".strip()))
 
     def plan_control(action, value=0, name=""):
         actions = {
@@ -541,6 +602,39 @@ def build(brain: Brain) -> list[Tool]:
         simple(
             "note", "Save a note for the user.", {"text": TEXT}, ["text"],
             lambda text: brain.companion.add_note(text), "brain",
+        ),
+        simple(
+            "journal",
+            "The lab journal of a project: log a result or event, read it, or make a Word report "
+            "from it.",
+            {"action": {"type": "string", "enum": ["log", "read", "report"]}, "text": TEXT,
+             "project": TEXT}, ["action"], do_journal, "project",
+        ),
+        simple(
+            "tell_me_when", "Watch a program or download and tell the user when it is finished.",
+            {"what": {"type": "string", "description": "Program name, or 'download'."}}, ["what"],
+            lambda what: brain.tell_me_when(what), "desktop",
+        ),
+        simple(
+            "read_chat", "Read the latest WhatsApp messages with a contact, in the background.",
+            {"person": TEXT, "count": NUMBER}, ["person"],
+            lambda person, count=5: brain.read_chat(person, count), "mail",
+        ),
+        Tool(
+            "put_text",
+            "Write text into the message box of another open program or web page, in the "
+            "background. It is not sent.",
+            {"app": TEXT, "text": TEXT}, ["app", "text"], plan_put, "desktop",
+        ),
+        Tool(
+            "write_document",
+            "Create a Word document. Text may use '## ' headings, '- ' lists and | tables |.",
+            {"title": TEXT, "text": TEXT}, ["title", "text"], plan_document, "brain",
+        ),
+        Tool(
+            "app_step", "One step of a job the user showed.",
+            {"program": TEXT, "action": TEXT, "label": TEXT, "text": TEXT},
+            ["program", "action", "label"], plan_step, "routine", True,
         ),
         Tool(
             "draft_email", "Save an email draft without sending it.",

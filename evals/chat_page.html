@@ -2,7 +2,8 @@
 body{margin:0;font:16px sans-serif;display:grid;grid-template-columns:300px 1fr;height:100vh}
 aside{border-right:1px solid #ccc;padding:10px}main{display:grid;grid-template-rows:50px 1fr 60px}
 input{width:90%;padding:8px}li{list-style:none;padding:12px;cursor:pointer}ul{padding:0}
-header{padding:12px;background:#eee}[contenteditable]{border:1px solid #888;padding:10px;margin:8px}
+#log{overflow:auto;padding:0 60px}.m{max-width:65%;padding:8px;margin:6px 0;background:#eee;width:fit-content}
+.m.you{margin-left:auto;background:#d9f7d0}.day{text-align:center}header{padding:12px;background:#eee}[contenteditable]{border:1px solid #888;padding:10px;margin:8px}
 </style></head><body><aside><input id="find" type="text" aria-label="Search or start a new chat">
 <ul id="chats"></ul></aside><main id="main"></main><script>
 // Built like WhatsApp: search, a list of chats, a header with the name, and a message box.
@@ -10,7 +11,12 @@ const people=["Ravi Kumar","Ravina","Mum","Project group"],find=document.getElem
 const make=(t,p={},...c)=>{const n=document.createElement(t);Object.assign(n,p);n.append(...c);return n};
 function list(){chats.replaceChildren(...people.filter(p=>p.toLowerCase().includes(find.value.toLowerCase()))
  .map(p=>{const b=make("li",{textContent:p,onclick:()=>open_(p)});b.setAttribute("role","listitem");b.tabIndex=0;return b}))}
-function open_(p){const log=make("div",{id:"log"}),box=make("div",{contentEditable:"plaintext-only"});
+const said={"Ravi Kumar":[["Ravi Kumar","Is the drone ready?","10:41 AM"],["You","Almost, the motors are in.","10:44 AM"],
+ ["Ravi Kumar","Use 2300 KV motors with\n5 inch props 👍","10:52 AM"],["You","Will do","10:53 AM"]]};
+function bubble([who,text,time]){const you=who==="You",b=make("div",{className:"m"+(you?" you":"")}),tag=make("span");
+ tag.setAttribute("aria-label",who+":");tag.setAttribute("role","group");b.append(tag,...text.split("\n").map(t=>make("div",{textContent:t})),make("small",{textContent:time}));
+ if(you){const tick=make("span",{textContent:" "});tick.setAttribute("role","img");tick.setAttribute("aria-label"," Read ");b.append(tick)}return b}
+function open_(p){const log=make("div",{id:"log"},make("div",{className:"day",textContent:"TODAY"}),...(said[p]||[]).map(bubble)),box=make("div",{contentEditable:"plaintext-only"});
  box.setAttribute("role","textbox");box.setAttribute("aria-label","Type a message");
  box.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(box.textContent){log.append(make("p",{textContent:"SENT "+box.textContent}));box.textContent=""}}};
  box.onpaste=e=>{const f=[...e.clipboardData.files];if(f.length){e.preventDefault();

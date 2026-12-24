@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__, local_ai, models, system, update, vault, windows
 from .brain import HELP, Brain, Question
-from .commands import tidy
+from .commands import is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
 from .tools import ToolError, printable
 from .voice import VOICES, speakable
@@ -388,6 +388,8 @@ class App:
                 on_wake=self._woken, wake_words=self.config.wake_words,
                 voice=self.config.voice_name, speed=self.config.voice_speed,
             )
+            self.voice.quick = self._needs_no_more
+            self.brain.hear_everything = self._hear_everything
             self.voice.start()
             self.voice_note = ""
         except Exception as error:  # no microphone, or Windows does not allow using it
@@ -396,6 +398,18 @@ class App:
                 "I can't use the microphone. Check that one is connected, and that Windows allows "
                 f"it under Settings > Privacy > Microphone. ({type(error).__name__})"
             )
+
+    def _hear_everything(self, listener) -> None:
+        if self.voice:
+            self.voice.notes = listener
+        self.send({"kind": "taking_notes", "on": bool(listener)})
+
+    def _needs_no_more(self, text: str) -> bool:
+        """True for words that are complete as they are, so there is no wait for a longer pause."""
+        said = tidy(text) or text
+        if self.questions and (YES.fullmatch(said) or NO.fullmatch(said)):
+            return True
+        return bool(STOP.fullmatch(said) or DONE.fullmatch(said) or is_complete(said))
 
     def try_voice(self, name: str, speed: float) -> None:
         if self.voice:
@@ -432,7 +446,7 @@ class App:
             self.voice.hush()
             self.voice.rest()
             return
-        if DONE.fullmatch(said):
+        if DONE.fullmatch(said) and not self.brain.teacher.watching:
             self._say(random.choice(("Any time.", "Anytime.", "I'm here if you need me.")),
                       listen=False)
             return

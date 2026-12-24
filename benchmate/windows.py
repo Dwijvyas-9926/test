@@ -170,7 +170,7 @@ def start_with_windows(on: bool) -> None:
     _require_windows()
     import winreg
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
         if on:
             python = Path(sys.executable).with_name("pythonw.exe")
             command = f'"{python}" -m benchmate --hidden'

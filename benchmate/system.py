@@ -150,6 +150,47 @@ def cancel_shutdown() -> str:
     return "Cancelled." if done.returncode == 0 else "Nothing was shutting down."
 
 
+def in_front() -> int:
+    return ctypes.windll.user32.GetForegroundWindow() if IS_WINDOWS else 0
+
+
+def show_behind(handle: int) -> None:
+    """A minimised window does not draw or load. Open it behind all others, without focus."""
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(handle):
+        user32.ShowWindow(handle, 4)
+        user32.SetWindowPos(handle, 1, 0, 0, 0, 0, 0x13)  # bottom, same place, no focus
+        time.sleep(0.8)
+
+
+def click_behind(handle: int, x: int, y: int) -> None:
+    """Hand a click to a window directly. The user's own mouse does not move."""
+    from ctypes import wintypes
+
+    user32, target = ctypes.windll.user32, handle
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(child, _):
+        nonlocal target
+        name = ctypes.create_unicode_buffer(80)
+        user32.GetClassNameW(child, name, 80)
+        if name.value == "Chrome_RenderWidgetHostHWND" and user32.IsWindowVisible(child):
+            target = child
+            return False
+        return True
+    user32.EnumChildWindows(handle, each, 0)
+    point = wintypes.POINT(x, y)
+    user32.ScreenToClient(target, ctypes.byref(point))
+    place = (point.y & 0xFFFF) << 16 | point.x & 0xFFFF
+    for message, buttons in ((0x200, 0), (0x201, 1), (0x202, 0)):
+        user32.PostMessageW(target, message, buttons, place)
+        time.sleep(0.05)
+
+
+def minimised(handle: int) -> bool:
+    return bool(ctypes.windll.user32.IsIconic(handle))
+
+
 def screenshot(folder: Path, window: str = "") -> str:
     """The whole screen, or one program's window."""
     from PIL import ImageGrab

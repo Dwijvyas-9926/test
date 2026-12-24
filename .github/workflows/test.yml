@@ -62,17 +62,13 @@ jobs:
       - run: pip install -e .
       - name: Install Bambu Studio, and software 3D because test machines have no graphics card
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download -R bambulab/BambuStudio -p "*win*.exe" -D bambu
-          Get-ChildItem bambu
-          $setup = Get-ChildItem bambu\*.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          gh release download -R pal1000/mesa-dist-win -p "*release-msvc.7z" -D mesa
-          7z x (Get-ChildItem mesa\*.7z).FullName -omesa -y | Out-Null
+          winget install --id Bambulab.Bambustudio --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-mesa"
           $place = "C:\Program Files\Bambu Studio"
-          Copy-Item mesa\x64\opengl32.dll, mesa\x64\libgallium_wgl.dll $place
+          Copy-Item C:\msys64\mingw64\bin\opengl32.dll $place
+          Get-ChildItem C:\msys64\mingw64\bin\libgallium*.dll | Copy-Item -Destination $place
+          "C:\msys64\mingw64\bin" | Out-File -Append $env:GITHUB_PATH
           Get-ChildItem $place\*.exe
       - shell: pwsh
         run: |

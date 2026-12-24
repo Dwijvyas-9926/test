@@ -1,0 +1,8 @@
+<!doctype html><title>Assistant test</title>
+<body style="font:16px sans-serif;padding:20px"><h3>A page with a rich text box</h3>
+<div id="box" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Write your prompt"
+ style="border:1px solid #888;min-height:60px;padding:10px"></div><p id="state"></p><script>
+// Like the editors in chat pages: it watches its own content, and shows what it understood.
+new MutationObserver(() => { state.textContent = "The page has: " + box.innerText.replace(/\s+/g, " "); })
+  .observe(box, {childList: true, characterData: true, subtree: true});
+</script>

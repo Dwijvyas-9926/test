@@ -1,0 +1,23 @@
+<!doctype html><title>Slicer test</title>
+<body style="margin:0"><canvas id="c" width="880" height="520"></canvas><script>
+// Draws its buttons as a picture, so Windows is told nothing about them, like many CAD programs.
+const pen = c.getContext("2d");
+let line = "Ready";
+function paint() {
+  pen.fillStyle = "#fff"; pen.fillRect(0, 0, 880, 520);
+  pen.font = "22px Segoe UI"; pen.fillStyle = "#111";
+  pen.fillText("Prepare", 40, 50); pen.fillText("Preview", 180, 50);
+  pen.fillStyle = "#0a7d4f"; pen.fillRect(640, 430, 200, 60);
+  pen.fillStyle = "#fff"; pen.fillText("Slice plate", 685, 468);
+  pen.fillStyle = "#111"; pen.fillText(line, 40, 468);
+}
+c.onclick = e => {
+  if (e.offsetX < 640 || e.offsetY < 430) return;
+  let done = 0;
+  const timer = setInterval(() => {
+    done += 10; line = done < 100 ? `Slicing ${done}%` : "Slicing complete"; paint();
+    if (done >= 100) clearInterval(timer);
+  }, 1000);
+};
+paint();
+</script>

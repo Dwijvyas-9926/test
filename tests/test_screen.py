@@ -22,6 +22,7 @@ def screen(home, ai, monkeypatch):
     monkeypatch.setattr("benchmate.brain.vault.get", lambda name: "")
     monkeypatch.setattr("benchmate.app.vault.get", lambda name: "")
     monkeypatch.setattr("benchmate.app.models.ready", lambda: False)
+    monkeypatch.setattr("benchmate.app.windows.start_with_windows", lambda on: None)
     events = queue.Queue()
     options = {} if BROWSER == "chromium" else {"channel": "msedge"}
     with sync_playwright() as playwright:
@@ -34,7 +35,7 @@ def screen(home, ai, monkeypatch):
             page.on("pageerror", lambda error: problems.append(str(error)))
             page.expose_function("fromPage", lambda name, given: app.call(name, given))
             page.set_content(ui.page(view))
-            page.evaluate("window.pywebview = {api: {call: (n, g) => fromPage(n, g)}}")
+            page.evaluate("window.pywebview = {api: {ask: (n, g) => fromPage(n, g)}}")
             page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
 
             def pump(seconds=0.4):

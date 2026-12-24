@@ -241,7 +241,7 @@ function paintVoice() {
   document.querySelectorAll("[data-voice]").forEach(n => n.dataset.voice = state.voice);
   const words = {
     off: state.hello.voice_note || (state.hello.voice_ready ? "Voice is off" : "Voice is not installed yet"),
-    muted: "Microphone paused", asleep: `Say "${wake()}", or tap the microphone`, listening: "Listening",
+    muted: "Microphone paused", asleep: state.notes ? `Taking notes. Say "${wake()}, stop taking notes"` : `Say "${wake()}", or tap the microphone`, listening: "Listening",
     thinking: "Working", speaking: "Speaking",
   };
   const heard = $("#heard");
@@ -264,8 +264,9 @@ function toast(text) {
 const tries = [
   "Open Bambu Studio and import test.stl",
   "Export the AVION design from Fusion 360 as STEP",
-  "Message Ravi on WhatsApp saying I'll be ten minutes late",
-  "Summarise this page", "Where was I?",
+  "Tell me when the print is sliced",
+  "Log that the new prop gave 620 grams of thrust",
+  "Take notes of this lecture",
 ];
 function turn(id) {
   let t = state.turns.get(id);
@@ -324,6 +325,7 @@ const on = {
   changed() { if (["today", "memory", "routines"].includes(state.page)) show(state.page); },
   async settings() { state.hello = await call("hello"); paintVoice(); },
   download(e) { state.download = e; paintDownload(); },
+  taking_notes(e) { state.notes = e.on; paintVoice(); },
   update(e) { state.hello.newer = e.version; paintStatus(); },
 };
 let early = [];  // events that arrive before the page is ready
@@ -408,7 +410,8 @@ const pages = {
   },
   async routines() {
     const d = await call("lists");
-    return [el("h1", { textContent: "Routines" }), el("p", { className: "lead", textContent: "Jobs I repeat for you. After a task you'd do again, choose \"Save as routine\" under the answer." }),
+    return [el("h1", { textContent: "Routines" }), el("p", { className: "lead", textContent: "Jobs I repeat for you. After a task you'd do again, choose \"Save as routine\" under the answer. Or show me: I watch you do it once and repeat it." }),
+      el("div", { className: "addrow" }, el("button", { className: "button", textContent: "Watch me", on: { click: () => ask("watch me") } })),
       list(d.routines.map(r => [span(r), el("button", { className: "link", textContent: "Run", on: { click: () => ask(r) } }), remove("routine_remove", r)]), "No routines yet."),
       head("Scheduled"), list(d.jobs.map(j => [span(j.text), small(`${j.at}, ${j.days.split(",").length === 7 ? "every day" : j.days.replaceAll(",", ", ")}`), remove("job_remove", j.id)]), 'Nothing yet. Say "every weekday at 8, brief me".')];
   },
@@ -546,7 +549,7 @@ async function begin(given) {
   if (!isBar) { await show("talk"); if (!state.hello.ready) firstRun(); }
 }
 if (window.benchmateBridge) begin(window.benchmateBridge);
-else window.addEventListener("pywebviewready", () => begin((name, given) => window.pywebview.api.call(name, given)));
+else window.addEventListener("pywebviewready", () => begin((name, given) => window.pywebview.api.ask(name, given)));
 }
 </script>
 </body>

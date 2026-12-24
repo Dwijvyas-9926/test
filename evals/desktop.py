@@ -5,10 +5,12 @@ python evals/desktop.py [--program PATH --keys ctrl+i --file FILE]
 """
 
 import argparse
+import ctypes
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +18,8 @@ from show import picture
 
 from benchmate import system, windows
 from benchmate.desktop import ControlError, Desktop
+from benchmate.patience import Watch, wait
+from benchmate.teach import Teacher
 
 options = argparse.ArgumentParser()
 options.add_argument("--program")
@@ -75,6 +79,7 @@ seen = check("read Notepad", lambda: desktop.use(notepad))
 print(seen)
 check("type into it", lambda: need(
     desktop.type(desktop.named("text editor"), "Typed by Benchmate", False), "Typed"))
+check("see what a field holds", lambda: need(desktop.read(), "Typed by Benchmate"))
 check("select all by key", lambda: desktop.press("ctrl+a"))
 check("dictate at the cursor", lambda: desktop.write_here("Dictated words"))
 picture("notepad")
@@ -116,6 +121,81 @@ time.sleep(1)
 check("everything arrived", lambda: [need(desktop.read(), t) for t in (
     "SENT I'll be ten minutes late", "SENTFILE AVION v12.step", f"SENTFILE {photo.name}")][:0])
 picture("chat")
+# The same without coming to the front: Notepad stays there while the chat is read.
+def edge(name, size="900,600"):
+    subprocess.Popen([
+        windows._browser_path("edge"), f"--app={Path(__file__).with_name(name).resolve().as_uri()}",
+        "--no-first-run", f"--user-data-dir={folder / 'edge'}", f"--window-size={size}"])
+
+
+edge("writing_page.html")
+writing = check("find the page to write in", lambda: window("Assistant test"))
+time.sleep(3)
+fronts, over = set(), threading.Event()
+
+
+def watch_the_front():
+    while not over.wait(0.02):
+        fronts.add(system.in_front())
+
+
+for start in ("another chat is open", "the window is minimised"):
+    if start.startswith("another"):
+        desktop.open_chat(chat, "Mum")
+    else:
+        ctypes.windll.user32.ShowWindow(chat[0], 6)
+    system.bring_forward(second[0])
+    time.sleep(1)
+    fronts.clear()
+    over.clear()
+    threading.Thread(target=watch_the_front, daemon=True).start()
+    with desktop.quietly():
+        found = check(f"read the last message while {start}",
+                      lambda: desktop.read_chat(chat, "Ravi"))
+        print(found)
+        last = [m for m in found[1] if not m.mine][-1].text if found else ""
+        check("it is the right one", lambda: need(last, "2300 KV") and need(last, "5 inch props"))
+        if start.startswith("another"):
+            check("write it into the other page", lambda: desktop.put_text(writing, last))
+            check("the page took it", lambda: need(
+                desktop.peek(writing[0]), "The page has: Use 2300 KV"))
+    over.set()
+    check("nothing came to the front", lambda: need(str(fronts == {second[0]}), "True"))
+    print(fronts, second[0], chat[0], writing[0])
+
+art = Path(__file__).with_name("drawn_page.html").resolve().as_uri()
+subprocess.Popen([windows._browser_path("edge"), f"--app={art}", "--no-first-run",
+                  f"--user-data-dir={folder / 'edge'}", "--window-size=900,600"])
+drawn = check("find the program that draws its own buttons", lambda: window("Slicer test"))
+time.sleep(3)
+print(check("read text from the screen", lambda: need(desktop.use(drawn), "Slice plate")))
+picture("drawn")
+check("click text on the screen", lambda: desktop.click(desktop.named("slice plate")))
+desktop.use(window("whatsapp"))  # covers it, at least in part
+watch = Watch(desktop.peek(drawn[0]))
+check("notice when it is done", lambda: need(wait(
+    lambda: watch.look(desktop.peek(drawn[0])), threading.Event(), 1, 0.02), "Slicing complete"))
+
+teacher = Teacher()
+check("start watching", teacher.start)
+time.sleep(1)
+
+
+def click_like_a_person(label):
+    """The real mouse, so the watching sees what it would see from a person."""
+    control = desktop._items[desktop.named(label) - 1]["control"]
+    box = desktop._call(lambda ui: control.BoundingRectangle)
+    ctypes.windll.user32.SetCursorPos((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+    for flag in (2, 4):
+        ctypes.windll.user32.mouse_event(flag, 0, 0, 0, 0)
+        time.sleep(0.15)
+    time.sleep(1)
+
+
+desktop.use(window("whatsapp"))
+check("click as a person", lambda: click_like_a_person("Ravi Kumar"))
+steps = check("learn a click", lambda: need(teacher.stop(), "Ravi Kumar"))
+print(steps, teacher.skipped)
 check("an unknown person stops it", lambda: need(
     attempt(lambda: desktop.open_chat(chat, "Nobody Here")), "nothing was sent"))
 check("battery, lock state, idle time", lambda: (system.locked(), system.idle_seconds()))

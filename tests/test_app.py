@@ -47,6 +47,7 @@ def app(home, ai, monkeypatch):
     monkeypatch.setattr("benchmate.brain.vault.get", lambda name: "")
     monkeypatch.setattr("benchmate.app.vault.get", lambda name: "")
     monkeypatch.setattr("benchmate.app.models.ready", lambda: False)
+    monkeypatch.setattr("benchmate.app.windows.start_with_windows", lambda on: None)
     monkeypatch.setattr("benchmate.app.random.choice", lambda options: options[0])
     events = []
     app = App(Config(folders=[str(home)], url=ai.url), events.append, FakeVoice)

@@ -275,7 +275,8 @@ class Toolbox:
 
     def definitions(self, groups: set[str] | None = None) -> list[dict]:
         return [
-            t.definition() for t in self.tools.values() if groups is None or t.group in groups
+            t.definition() for t in self.tools.values()
+            if t.group != "routine" and (groups is None or t.group in groups)
         ]
 
     def execute(

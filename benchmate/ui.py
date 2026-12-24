@@ -31,14 +31,26 @@ def page(view: str) -> str:
     return text.replace("<html ", f'<html data-view="{view}" ', 1)
 
 
+def badge():
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((0, 0, 255, 255), 56, fill="#0d6650")
+    points = [(32, 136), (72, 136), (96, 80), (128, 192), (160, 56), (184, 136), (224, 136)]
+    draw.line(points, fill="#f8f9f7", width=20, joint="curve")
+    return picture
+
+
 class Bridge:
     """What the page can reach: one function. App.call only accepts the actions in its list."""
 
     def __init__(self, call):
         self._call = call
 
-    def call(self, name: str, arguments: list) -> object:
-        return self._call(name, arguments)
+    def ask(self, name: str, given: list) -> object:
+        # Not called "call" or "arguments": pywebview makes JavaScript functions of these names.
+        return self._call(name, given)
 
 
 class Screen:
@@ -66,7 +78,8 @@ class Screen:
 
     @property
     def handle(self) -> int:
-        return self.window.native.Handle.ToInt64()
+        native = self.window.native
+        return native.Handle.ToInt64() if native else 0
 
 
 class Shell:
@@ -77,8 +90,13 @@ class Shell:
         self.idle_since = time.time()
         self.app = App(config, self.send)
         self.app.shell = self
+        user32 = ctypes.windll.user32
+        user32.SetProcessDPIAware()
+        scale = user32.GetDpiForSystem() / 96
+        width, height = (user32.GetSystemMetrics(i) / scale for i in (0, 1))
         self.main = Screen(
-            webview, "Benchmate", "main", self.app.call, width=1080, height=760,
+            webview, "Benchmate", "main", self.app.call, width=int(min(1080, width * 0.94)),
+            height=int(min(760, height * 0.86)),
             min_size=(420, 520), hidden=hidden,
         )
         self.main.window.events.closing += self._closing
@@ -89,7 +107,11 @@ class Shell:
         )
 
     def run(self) -> None:
-        self.webview.start(self._started)
+        icon = data_dir() / "benchmate.ico"
+        if not icon.exists():
+            badge().save(icon, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)])
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Benchmate")
+        self.webview.start(self._started, icon=str(icon))
 
     def _started(self) -> None:
         self.app.start()
@@ -135,6 +157,8 @@ class Shell:
             voice, brain = self.app.voice, self.app.brain
             active = voice and voice.state in ("listening", "speaking", "thinking")
             working = any(t.id in self.app.spoken for t in list(brain.tasks.values()) if t.busy)
+            if not self.bar.handle:
+                continue
             if active or working or self.app.questions:
                 self.idle_since = time.time()
             if self.in_front() or time.time() - self.idle_since > 7:
@@ -179,11 +203,8 @@ class Shell:
 
     def _tray(self) -> None:
         import pystray
-        from PIL import Image, ImageDraw
 
-        picture = Image.new("RGBA", (64, 64), "#0d6650")
-        points = [(8, 34), (18, 34), (24, 20), (32, 48), (40, 14), (46, 34), (56, 34)]
-        ImageDraw.Draw(picture).line(points, fill="#f8f9f7", width=5, joint="curve")
+        picture = badge().resize((64, 64))
         item = pystray.MenuItem
         self.tray = pystray.Icon("Benchmate", picture, "Benchmate", pystray.Menu(
             item("Open Benchmate", lambda: self.open_window(), default=True),
