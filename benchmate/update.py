@@ -12,7 +12,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import __version__
+from . import __version__, rules
 
 REPOSITORY = "Dwijvyas-9926/test"
 VERSION_AT = f"https://raw.githubusercontent.com/{REPOSITORY}/main/benchmate/__init__.py"
@@ -37,6 +37,8 @@ def _version(text: str) -> tuple[int, ...]:
 
 def newer() -> str:
     """The version waiting on GitHub if it is newer than this one, otherwise ''."""
+    if rules.off("updates"):
+        return ""
     try:
         found = _version(_get(VERSION_AT).decode())
     except (OSError, UnicodeDecodeError):
@@ -47,6 +49,8 @@ def newer() -> str:
 
 def install(home: Path = HOME, pip: list[str] | None = None) -> None:
     """Replace the program's files and its packages. On any problem the old files come back."""
+    if rules.off("updates"):
+        raise UpdateError(rules.SAID)
     if (home / ".git").exists():
         raise UpdateError("This copy is a git checkout. Update it with git pull.")
     with tempfile.TemporaryDirectory() as folder:

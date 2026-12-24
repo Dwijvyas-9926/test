@@ -7,6 +7,8 @@ import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import rules
+
 # "local" runs on the laptop. The others are web services; groq and openrouter have free plans.
 PROVIDERS = {
     "local": {"url": "http://localhost:11434/v1", "model": "benchmate"},
@@ -88,6 +90,7 @@ class Config:
         path = data_dir() / "config.json"
         if not path.exists():
             config = cls()
+            rules.fixed(config)
             config.save()
             return config
         # utf-8-sig: Notepad may save the file with a byte-order mark.
@@ -95,6 +98,7 @@ class Config:
         config = cls(**{k: v for k, v in saved.items() if k in cls.__dataclass_fields__})
         if config.provider not in PROVIDERS:
             raise ValueError(f"provider in config.json must be one of {', '.join(PROVIDERS)}.")
+        rules.fixed(config)
         return config
 
     def save(self) -> None:

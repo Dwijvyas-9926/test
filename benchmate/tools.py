@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from send2trash import send2trash
 
-from . import documents, stopping, system, windows
+from . import documents, rules, stopping, system, windows
 from .actionlog import ActionLog
 from .index import Index
 from .memory import Memory
@@ -343,6 +343,8 @@ class Toolbox:
         """
         text, ok, outcome, plan = "", False, "failed", None
         try:
+            if rules.off(name):
+                raise ToolError(rules.SAID)
             plan = self.plan(name, arguments)
             request = plan.approval
             allowed = not request or not request.always_ask and (

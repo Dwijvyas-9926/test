@@ -44,7 +44,8 @@ def test_bad_calls_come_back_as_messages_and_loops_end(make_brain, ai, home):
 def test_ai_errors_are_explained(make_brain, ai):
     brain = make_brain()
     ai.replies.append((404, "application/json", b'{"error":{"message":"no model"}}'))
-    assert brain.run("tell me a story")[1] == "The AI is not installed. Click Install in Settings > AI."
+    assert brain.run("tell me a story")[1] == (
+        "The AI is not installed. Click Install in Settings > AI.")
     other = make_brain(url="http://127.0.0.1:9/v1")
     assert "not running" in other.run("tell me a story")[1]
     web = make_brain(provider="groq")

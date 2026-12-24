@@ -31,6 +31,7 @@ from . import (
     local_ai,
     office,
     onscreen,
+    rules,
     schedule,
     seeing,
     sites,
@@ -1321,6 +1322,8 @@ class Brain:
             f"Which address for {named(person)}?", list(found.items()), f"email:{person}")
 
     def _whatsapp(self) -> tuple[int, str, str]:
+        if rules.off("messages"):
+            raise ToolError(rules.SAID)
         try:
             return self.desktop.find("whatsapp")
         except ControlError:

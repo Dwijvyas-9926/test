@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import __version__, leaving, local_ai, models, system, update, vault, windows
+from . import __version__, leaving, local_ai, models, rules, system, update, vault, windows
 from .brain import BACKGROUND, HELP, Brain, Question
 from .choosing import Choice, which
 from .commands import BESIDE, find, is_complete, tidy
@@ -394,7 +394,8 @@ class App:
         return values | {
             "keys": {p: bool(vault.get(p)) for p in PROVIDERS if p != "local"},
             "email_ready": bool(vault.get("email")), "startup": windows.starts_with_windows(),
-            "leaves": leaving.rules(self.config), "left": self.brain.leaving.today(),
+            "company": rules.summary(), "leaves": leaving.rules(self.config),
+            "left": self.brain.leaving.today(),
             "voices": list(VOICES), "microphones": microphones(), "local_ai": local_ai.is_running(),
             "local_ready": local_ai.is_ready(), "local_size": local_ai.what_fits()[1],
         }
@@ -404,6 +405,8 @@ class App:
         if self.busy():
             return "Wait for running tasks to finish."
         values = {k: v for k, v in given.items() if k in SETTINGS}
+        if name := rules.against(values):
+            return f"Your company has set the {name}, so it stays as it is."
         for name in ("folders", "projects"):
             missing = [p for p in values.get(name, []) if not Path(p).expanduser().is_dir()]
             if missing:
@@ -425,7 +428,9 @@ class App:
                 windows.start_with_windows(bool(given["startup"]))
         except Exception as error:  # keyring backends raise many different types
             return f"Could not save: {error}"
-        self._replace(dataclasses.replace(self.config, **values))
+        config = dataclasses.replace(self.config, **values)
+        rules.fixed(config)
+        self._replace(config)
         return ""
 
     def finish_setup(self, given: dict) -> str:
