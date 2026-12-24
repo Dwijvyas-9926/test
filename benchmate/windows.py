@@ -108,3 +108,35 @@ def listen_for_hotkey(text: str, on_press) -> None:
     ready.wait(5)
     if registered != [True]:
         raise OSError(f"{text} is already used by another program.")
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def starts_with_windows() -> bool:
+    if not IS_WINDOWS:
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, "Benchmate")
+        return True
+    except OSError:
+        return False
+
+
+def start_with_windows(on: bool) -> None:
+    _require_windows()
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if on:
+            python = Path(sys.executable).with_name("pythonw.exe")
+            command = f'"{python}" -m benchmate --hidden'
+            winreg.SetValueEx(key, "Benchmate", 0, winreg.REG_SZ, command)
+        else:
+            try:
+                winreg.DeleteValue(key, "Benchmate")
+            except FileNotFoundError:
+                pass

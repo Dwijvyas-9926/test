@@ -4,17 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "benchmate"
-version = "0.1.0"
-description = "A desktop assistant for people who build hardware. It acts on your laptop, and asks first."
+version = "0.2.0"
+description = "A free brain for your Windows laptop. It acts, remembers and watches, and asks first."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["anthropic>=2.25,<3", "Send2Trash>=1.8"]
+dependencies = [
+    "Send2Trash>=1.8", "keyring>=24", "ddgs>=9", "trafilatura>=2", "lxml>=5", "pypdf>=5",
+    "pyserial>=3.5", "psutil>=5.9", "playwright>=1.50", "mcp>=2.4,<3",
+]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+claude = ["anthropic>=2.25,<3"]
+dev = ["pytest", "ruff", "anthropic>=2.25,<3"]
 
 [project.scripts]
 benchmate-cli = "benchmate.cli:main"
+benchmate-mcp = "benchmate.mcp_server:main"
 
 [project.gui-scripts]
 benchmate = "benchmate.ui:main"

@@ -7,6 +7,7 @@ approval, nothing happens until the user accepts exactly what the approval shows
 from __future__ import annotations
 
 import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,13 +16,26 @@ from urllib.parse import urlsplit
 
 from send2trash import send2trash
 
-from . import windows
+from . import documents, windows
+from .actionlog import ActionLog
 from .index import Index
+from .memory import Memory
 from .policy import VIEW_ONLY, Denied, Policy
 
-MAX_READ_LINES = 400
-MAX_READ_CHARS = 60_000
-MAX_LISTED = 300
+MAX_LISTED = 150
+
+
+KINDS = {
+    "Pictures": ".jpg .jpeg .png .gif .webp .bmp .svg .heic",
+    "Documents": ".pdf .doc .docx .ppt .pptx .txt .md .odt .rtf",
+    "Data": ".csv .xls .xlsx .json .log .mat .db",
+    "Code": ".py .ino .c .cpp .h .v .sv .m .js .html .css .ipynb",
+    "Designs": ".stl .step .stp .f3d .dxf .gcode .3mf .kicad_pcb .kicad_sch .brd .sch",
+    "Archives": ".zip .rar .7z .tar .gz",
+    "Installers": ".exe .msi .msix .iso",
+    "Audio and video": ".mp3 .wav .m4a .mp4 .mkv .mov .avi",
+}
+KIND_OF = {ending: kind for kind, endings in KINDS.items() for ending in endings.split()}
 
 
 class ToolError(Exception):
@@ -32,6 +46,7 @@ class ToolError(Exception):
 class Approval:
     title: str
     detail: str
+    remember: str = ""  # if set, the user may choose to always allow this
 
 
 @dataclass
@@ -47,6 +62,8 @@ class Tool:
     properties: dict
     required: list[str]
     plan: Callable[..., Plan]
+    group: str = "basic"  # small models are only shown the groups a request needs
+    repeatable: bool = False  # makes sense in a saved routine, on another day
 
     def definition(self) -> dict:
         return {
@@ -61,11 +78,18 @@ class Tool:
         }
 
 
+@dataclass
+class Result:
+    text: str
+    ok: bool
+    outcome: str
+
+
 def validate(value, schema: dict, where: str = "input") -> None:
     """Check model-written input against the small part of JSON Schema used in this file."""
     kind = schema["type"]
-    expected = {"string": str, "integer": int, "object": dict, "array": list}[kind]
-    if not isinstance(value, expected) or isinstance(value, bool):
+    expected = {"string": str, "integer": int, "object": dict, "array": list, "boolean": bool}
+    if not isinstance(value, expected[kind]) or (isinstance(value, bool) and kind != "boolean"):
         raise ToolError(f"{where} must be a {kind}.")
     if "enum" in schema and value not in schema["enum"]:
         raise ToolError(f"{where} must be one of {schema['enum']}.")
@@ -73,7 +97,7 @@ def validate(value, schema: dict, where: str = "input") -> None:
         for i, item in enumerate(value):
             validate(item, schema["items"], f"{where}[{i}]")
     if kind == "object":
-        missing = [k for k in schema["required"] if k not in value]
+        missing = [k for k in schema.get("required", []) if k not in value]
         unknown = [k for k in value if k not in schema["properties"]]
         if missing or unknown:
             raise ToolError(f"{where}: missing {missing}, unknown {unknown}.")
@@ -102,17 +126,23 @@ def _when(timestamp: float) -> str:
 
 
 class Toolbox:
-    def __init__(self, policy: Policy, index: Index, backups: Path):
+    def __init__(
+        self, policy: Policy, index: Index, backups: Path, log: ActionLog,
+        memory: Memory | None = None, read_chars: int = 60_000,
+    ):
         self.policy = policy
         self.index = index
         self.backups = backups
+        self.log = log
+        self.memory = memory
+        self.read_chars = read_chars
         self._apps: list[dict] | None = None
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
             Tool(
                 "search_files",
-                "Search the user's files by name, folder and the text inside code and notes. "
-                "PDF and Office files are found by name only. Use a few distinctive words.",
+                "Find files on this laptop by name, folder or the text inside them. Use one to "
+                "three distinctive words.",
                 {"query": {"type": "string"}}, ["query"], self._search,
             ),
             Tool(
@@ -120,30 +150,41 @@ class Toolbox:
                 {"path": path}, ["path"], self._list,
             ),
             Tool(
-                "read_text_file",
-                f"Read a text or code file, up to {MAX_READ_LINES} lines at a time.",
-                {"path": path, "first_line": {"type": "integer", "description": "Default 1."}},
+                "read_file",
+                "Read a text, code, PDF or Word file. Long files come in parts.",
+                {"path": path, "start": {
+                    "type": "integer", "description": "First line, or first page of a PDF.",
+                }},
                 ["path"], self._read,
             ),
             Tool(
                 "open_path",
                 "Open a folder in Explorer, or a file in its default program, on the user's "
                 "screen. File types that can run code need the user's approval.",
-                {"path": path}, ["path"], self._open,
+                {"path": path}, ["path"], self._open, repeatable=True,
             ),
             Tool(
                 "start_app", "Start an installed program by its Start menu name.",
                 {"name": {"type": "string"}}, ["name"], self._start_app,
+                repeatable=True,
             ),
             Tool(
                 "open_url",
-                "Open a web page in a browser on the user's screen. To read a page yourself, use "
-                "web_fetch instead.",
+                "Show the user a web page in their own browser. This does not let you read it.",
                 {
                     "url": {"type": "string"},
                     "browser": {"type": "string", "enum": ["default", *windows.BROWSERS]},
                 },
-                ["url"], self._open_url,
+                ["url"], self._open_url, repeatable=True,
+            ),
+            Tool(
+                "sort_folder",
+                "Tidy a messy folder: move its loose files into subfolders by type (Pictures, "
+                "Documents, Code and so on). Use this to sort or organise a folder.",
+                {"path": path, "older_than_days": {
+                    "type": "integer", "description": "Leave newer files alone. Default 0.",
+                }},
+                ["path"], self._sort, repeatable=True,
             ),
             Tool(
                 "move_files",
@@ -164,8 +205,7 @@ class Toolbox:
             ),
             Tool(
                 "write_text_file",
-                "Create a text file, or replace all of an existing one. A replaced file is "
-                "backed up first.",
+                "Create a text or code file, or replace all of an existing one.",
                 {"path": path, "content": {"type": "string"}}, ["path", "content"], self._write,
             ),
             Tool(
@@ -175,8 +215,39 @@ class Toolbox:
             ),
         )}
 
-    def definitions(self) -> list[dict]:
-        return [t.definition() for t in self.tools.values()]
+    def add(self, tools: list[Tool]) -> None:
+        self.tools |= {t.name: t for t in tools}
+
+    def definitions(self, groups: set[str] | None = None) -> list[dict]:
+        return [
+            t.definition() for t in self.tools.values() if groups is None or t.group in groups
+        ]
+
+    def execute(
+        self, name: str, arguments, approve: Callable[[Approval], bool], trusted: bool = False,
+    ) -> Result:
+        """Plan, ask if needed, act and log. Never raises for a tool that fails.
+
+        trusted: the user already approved this exact step, or typed the command themselves.
+        """
+        text, ok, outcome = "", False, "failed"
+        try:
+            plan = self.plan(name, arguments)
+            request = plan.approval
+            allowed = not request or trusted or (
+                self.memory is not None and self.memory.is_allowed(request.remember)
+            )
+            if not allowed and not approve(request):
+                outcome, text = "declined", "The user declined this."
+            else:
+                text, ok, outcome = plan.run(), True, "done"
+        except ToolError as error:
+            outcome, text = "refused or failed", str(error)
+        except Exception as error:  # one broken tool must not lose the conversation
+            text = f"{type(error).__name__}: {error}"
+        details = arguments if isinstance(arguments, dict) else {"input": str(arguments)}
+        self.log.write(name, outcome, details | ({} if ok else {"error": text}))
+        return Result(text, ok, outcome)
 
     def plan(self, name: str, arguments: dict) -> Plan:
         if name not in self.tools:
@@ -224,34 +295,49 @@ class Toolbox:
             return "\n".join(lines) or "The folder is empty."
         return Plan(run)
 
-    def _read(self, path: str, first_line: int = 1) -> Plan:
+    def _read(self, path: str, start: int = 1) -> Plan:
         file = self.policy.check(path)
         if not file.is_file():
             raise ToolError(f"{file} is not a file.")
-        if first_line < 1:
-            raise ToolError("first_line starts at 1.")
+        if start < 1:
+            raise ToolError("start begins at 1.")
 
         def run():
-            with file.open("rb") as f:
-                if b"\0" in f.read(8192):
-                    raise ToolError(f"{file.name} is not a text file.")
-            lines, used, more = [], 0, False
-            with file.open(encoding="utf-8", errors="replace") as f:
-                for number, line in enumerate(f, 1):
-                    if number < first_line:
-                        continue
-                    if len(lines) == MAX_READ_LINES or used >= MAX_READ_CHARS:
-                        more = True
-                        break
-                    if len(line) > MAX_READ_CHARS:
-                        line = line[:MAX_READ_CHARS] + " [rest of this long line not shown]\n"
-                    used += len(line)
-                    lines.append(line)
-            text = "".join(lines)
-            if more:
-                text += f"\n[More follows. Continue with first_line={first_line + len(lines)}.]"
-            return text or "[Nothing at that point in the file.]"
+            kind = file.suffix.lower()
+            try:
+                if kind == ".pdf":
+                    pages = documents.pdf_pages(file)
+                    parts = [f"[page {n}]\n{t}\n" for n, t in enumerate(pages, 1)]
+                    if not any(pages):
+                        raise ToolError("This PDF is scanned pictures, with no text to read.")
+                elif kind == ".docx":
+                    parts = documents.word_text(file).splitlines(keepends=True)
+                else:
+                    with file.open("rb") as f:
+                        if b"\0" in f.read(8192):
+                            raise ToolError(f"{file.name} is not a text file.")
+                    with file.open(encoding="utf-8", errors="replace") as f:
+                        parts = f.readlines()
+            except documents.Unreadable as error:
+                raise ToolError(str(error)) from error
+            return self._part(parts, start)
         return Plan(run)
+
+    def _part(self, parts: list[str], start: int) -> str:
+        """As many whole lines or pages as fit, and how to get the rest."""
+        chosen, used = [], 0
+        for part in parts[start - 1:]:
+            if chosen and used + len(part) > self.read_chars:
+                break
+            if len(part) > self.read_chars:
+                part = part[:self.read_chars] + " [rest of this part not shown]\n"
+            used += len(part)
+            chosen.append(part)
+        following = start + len(chosen)
+        text = "".join(chosen) or "[Nothing at that point in the file.]"
+        if following <= len(parts):
+            text += f"\n[{len(parts) - following + 1} more. Continue with start={following}.]"
+        return text
 
     # Acting on the laptop.
 
@@ -283,7 +369,9 @@ class Toolbox:
         def run():
             windows.start_app(app["AppID"])
             return f"Started {app['Name']}."
-        return Plan(run, Approval("Start this program?", f"{app['Name']}\n{app['AppID']}"))
+        return Plan(run, Approval(
+            "Start this program?", f"{app['Name']}\n{app['AppID']}", f"app:{app['AppID']}"
+        ))
 
     def _open_url(self, url: str, browser: str = "default") -> Plan:
         try:
@@ -297,8 +385,10 @@ class Toolbox:
         def run():
             windows.open_url(url, browser)
             return f"Opened {url} in the {browser} browser."
-        # Asks every time: an address can carry private data to whoever runs the site.
-        return Plan(run, Approval(f"Open this page in the {browser} browser?", url))
+        # Asks for each new site: an address can carry private data to whoever runs the site.
+        return Plan(run, Approval(
+            f"Open this page in the {browser} browser?", url, f"site:{parts.hostname}"
+        ))
 
     def _move(self, moves: list[dict]) -> Plan:
         if not moves:
@@ -329,6 +419,31 @@ class Toolbox:
                 f"Move {len(pairs)} item(s)?", "\n\n".join(f"{s}\n  -> {d}" for s, d in pairs)
             ),
         )
+
+    def _sort(self, path: str, older_than_days: int = 0) -> Plan:
+        folder = self.policy.check(path)
+        if not folder.is_dir():
+            raise ToolError(f"{folder} is not a folder.")
+        moves, taken = [], set()
+        for item in sorted(folder.iterdir()):
+            kind = KIND_OF.get(item.suffix.lower())
+            try:
+                self.policy.check(item)
+                age = time.time() - item.stat().st_mtime
+            except (Denied, OSError):
+                continue
+            # Files changed in the last two minutes may still be downloading.
+            if not kind or not item.is_file() or age < max(120, older_than_days * 86400):
+                continue
+            target, number = folder / kind / item.name, 2
+            while target.exists() or target in taken:
+                target = folder / kind / f"{item.stem} ({number}){item.suffix}"
+                number += 1
+            taken.add(target)
+            moves.append({"source": str(item), "destination": str(target)})
+        if not moves:
+            return Plan(lambda: f"{folder} is already tidy.")
+        return self._move(moves)
 
     def _write(self, path: str, content: str) -> Plan:
         file = self.policy.check_change(path)

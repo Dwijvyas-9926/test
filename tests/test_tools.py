@@ -1,3 +1,6 @@
+import os
+import time
+
 import pytest
 
 from benchmate import tools, windows
@@ -46,14 +49,14 @@ def test_write_backs_up_the_old_version(toolbox, home):
 
 def test_read_in_parts(toolbox, home):
     file = home / "long.log"
-    file.write_text("".join(f"line {i}\n" for i in range(1, 1001)))
-    first = toolbox.plan("read_text_file", {"path": str(file)}).run()
-    assert "line 400\n" in first and "line 401\n" not in first and "first_line=401" in first
-    last = toolbox.plan("read_text_file", {"path": str(file), "first_line": 801}).run()
-    assert last.startswith("line 801\n") and last.endswith("line 1000\n")
+    file.write_text("".join(f"line {i:04}\n" for i in range(1, 1001)))  # 5000 of 10000 characters
+    first = toolbox.plan("read_file", {"path": str(file)}).run()
+    assert "line 0500\n" in first and "line 0501\n" not in first and "start=501" in first
+    last = toolbox.plan("read_file", {"path": str(file), "start": 801}).run()
+    assert last.startswith("line 0801\n") and last.endswith("line 1000\n")
     (home / "b.bin").write_bytes(b"\0\1")
     with pytest.raises(ToolError):
-        toolbox.plan("read_text_file", {"path": str(home / "b.bin")}).run()
+        toolbox.plan("read_file", {"path": str(home / "b.bin")}).run()
 
 
 def test_opening_asks_only_when_it_can_run_code(toolbox, home):
@@ -108,3 +111,35 @@ def test_recycle_reports_each_failure(toolbox, home, monkeypatch):
     plan = toolbox.plan("recycle_files", {"paths": [str(home / "a"), str(home / "b")]})
     with pytest.raises(ToolError, match="(?s)Recycled 1 of 2.*locked"):
         plan.run()
+
+
+def test_sort_folder_groups_by_type_and_leaves_the_rest(toolbox, home):
+    old = time.time() - 3600
+    for name in ("a.pdf", "b.png", "c.ino", "strange.xyz", ".env"):
+        (home / name).write_text("")
+        os.utime(home / name, (old, old))
+    (home / "still-downloading.zip").write_text("")
+    (home / "Documents").mkdir()
+    (home / "Documents" / "a.pdf").write_text("other")
+    (home / "project").mkdir()
+    plan = toolbox.plan("sort_folder", {"path": str(home)})
+    assert plan.approval
+    plan.run()
+    assert (home / "Documents" / "a (2).pdf").exists() and (home / "Code" / "c.ino").exists()
+    assert (home / "Pictures" / "b.png").exists()
+    stays = {p.name for p in home.iterdir() if p.is_file()}
+    assert stays == {"strange.xyz", ".env", "still-downloading.zip"}
+    assert toolbox.plan("sort_folder", {"path": str(home)}).approval is None
+
+
+def test_always_allow_covers_only_that_thing(toolbox, monkeypatch):
+    opened, asked = [], []
+    monkeypatch.setattr(windows, "open_url", lambda url, browser: opened.append(url))
+
+    def approve(request):
+        asked.append(request)
+        return False
+    toolbox.memory.allow("site:good.com")
+    assert toolbox.execute("open_url", {"url": "https://good.com/a"}, approve).ok
+    assert toolbox.execute("open_url", {"url": "https://bad.com/a"}, approve).outcome == "declined"
+    assert opened == ["https://good.com/a"] and len(asked) == 1

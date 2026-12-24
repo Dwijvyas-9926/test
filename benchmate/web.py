@@ -1,0 +1,184 @@
+"""Web search and page reading without any API key."""
+
+from __future__ import annotations
+
+import csv
+import ipaddress
+import re
+import socket
+import ssl
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+import lxml.html
+import trafilatura
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException
+
+from .documents import Unreadable, pdf_pages
+
+AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Benchmate"
+MAX_PAGE = 5_000_000
+MAX_DOWNLOAD = 200_000_000
+URL = re.compile(r"https?://[^\s<>\"'\])}]+")
+
+
+class WebError(Exception):
+    """The page or search did not work. The message says why."""
+
+
+@dataclass
+class Page:
+    url: str
+    title: str
+    text: str
+    links: list[str] = field(default_factory=list)
+
+
+def clean(url: str) -> str:
+    """Check that this is a web address on the public internet, not the router or this laptop."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise WebError("That is not a valid web address.") from None
+    if parts.scheme not in ("http", "https") or not host or any(c.isspace() for c in url):
+        raise WebError("Only http and https addresses work.")
+    try:
+        found = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise WebError(f"{host} could not be found.") from None
+    if not all(ipaddress.ip_address(item[4][0].split("%")[0]).is_global for item in found):
+        raise WebError("Addresses on the local network are not allowed.")
+    return url
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        clean(newurl)
+        return super().redirect_request(request, fp, code, message, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_CheckedRedirects)
+
+
+def fetch(url: str, limit: int = MAX_PAGE, timeout: float = 20) -> tuple[bytes, str, str]:
+    """Returns the body, its content type and the final address."""
+    request = urllib.request.Request(clean(url), headers={"User-Agent": AGENT})
+    try:
+        with _opener.open(request, timeout=timeout) as response:
+            body = response.read(limit + 1)
+            kind = response.headers.get_content_type()
+            final = response.geturl()
+    except urllib.error.HTTPError as error:
+        raise WebError(f"{urlsplit(url).hostname} answered with error {error.code}.") from error
+    except (OSError, ssl.SSLError, ValueError) as error:
+        raise WebError(f"Could not load {url}: {getattr(error, 'reason', error)}") from error
+    except Exception as error:  # http.client raises several unrelated types on broken servers
+        raise WebError(f"Could not load {url}: {type(error).__name__}") from error
+    if len(body) > limit:
+        raise WebError(f"{url} is larger than {limit // 1_000_000} MB.")
+    return body, kind, final
+
+
+class Web:
+    """Search and reading. Only opens addresses the user gave or that came up while searching.
+
+    Without that rule, a malicious page could tell the AI to load an address that has the user's
+    private data written into it.
+    """
+
+    def __init__(self):
+        self.known: set[str] = set()
+
+    def learn(self, text: str) -> None:
+        self.known.update(u.rstrip(".,;:!?") for u in URL.findall(text))
+
+    def search(self, query: str, limit: int = 6) -> list[dict]:
+        for attempt in range(2):
+            try:
+                results = DDGS(timeout=15).text(query, max_results=limit)
+                break
+            except DDGSException as error:
+                if attempt or "No results" in str(error):
+                    if "No results" in str(error):
+                        return []
+                    raise WebError(
+                        "Web search is not answering right now. Try again in a few minutes."
+                    ) from error
+                time.sleep(2)
+        found = [
+            {"title": r["title"], "url": r["href"], "text": r["body"]}
+            for r in results if r.get("href", "").startswith("http")
+        ]
+        self.known.update(r["url"] for r in found)
+        return found
+
+    def allow(self, url: str) -> str:
+        if url not in self.known:
+            raise WebError(
+                "That address did not come from the user or a search. Search for the page first."
+            )
+        return url
+
+    def read(self, url: str) -> Page:
+        body, kind, final = fetch(self.allow(url), limit=30_000_000 if ".pdf" in url else MAX_PAGE)
+        if kind == "application/pdf" or body[:5] == b"%PDF-":
+            try:
+                pages = pdf_pages(body)
+            except Unreadable as error:
+                raise WebError(str(error)) from error
+            text = "\n\n".join(f"[page {n}]\n{t}" for n, t in enumerate(pages, 1))
+            return Page(final, final.rsplit("/", 1)[-1], text)
+        if not kind.startswith("text/") and "json" not in kind and "xml" not in kind:
+            raise WebError(f"{url} is a {kind} file, not a page.")
+        if "html" not in kind:
+            return Page(final, final, body.decode("utf-8", "replace"))
+        try:
+            tree = lxml.html.fromstring(body)
+        except (lxml.etree.LxmlError, ValueError):
+            raise WebError(f"{url} is empty or broken.") from None
+        links = []
+        for link in tree.iter("a"):
+            try:
+                target = urljoin(final, link.get("href") or "")
+            except ValueError:
+                continue
+            if target.startswith("http"):
+                links.append(target)
+        self.known.update(links)
+        text = trafilatura.extract(body, url=final, include_tables=True, favor_recall=True)
+        text = text or "\n".join(t.strip() for t in tree.itertext() if t.strip())
+        return Page(final, (tree.findtext(".//title") or final).strip(), text, links)
+
+    def tables(self, url: str) -> list[list[list[str]]]:
+        body, _, _ = fetch(self.allow(url))
+        try:
+            tree = lxml.html.fromstring(body)
+        except (lxml.etree.LxmlError, ValueError):
+            raise WebError(f"{url} is empty or broken.") from None
+        tables = []
+        for table in tree.iter("table"):
+            rows = [
+                [" ".join(cell.text_content().split()) for cell in row.xpath("./td|./th")]
+                for row in table.iter("tr")
+            ]
+            rows = [r for r in rows if any(r)]
+            if len(rows) > 1 and max(map(len, rows)) > 1:
+                tables.append(rows)
+        return tables
+
+
+def save_table(rows: list[list[str]], path: Path) -> None:
+    with path.open("x", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows([_safe(cell) for cell in row] for row in rows)
+
+
+def _safe(cell: str) -> str:
+    """Stop Excel from running a cell from a web page as a formula."""
+    is_number = re.fullmatch(r"[+-]?[\d.,]+%?", cell)
+    return f"'{cell}" if cell[:1] in ("=", "+", "-", "@") and not is_number else cell

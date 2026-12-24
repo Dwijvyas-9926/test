@@ -7,7 +7,10 @@ where py >nul 2>nul || (
     exit /b 1
 )
 if not exist .venv py -3 -m venv .venv || goto failed
+echo Installing Benchmate. The first time takes a few minutes.
 .venv\Scripts\python -m pip install --quiet --disable-pip-version-check -e . || goto failed
+.venv\Scripts\python -m benchmate.local_ai || goto failed
+powershell -NoProfile -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\Benchmate.lnk'); $s.TargetPath = '%CD%\.venv\Scripts\pythonw.exe'; $s.Arguments = '-m benchmate'; $s.Save()"
 start "" .venv\Scripts\pythonw -m benchmate
 exit /b 0
 

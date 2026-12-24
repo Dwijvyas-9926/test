@@ -1,4 +1,4 @@
-"""Local search over file names and the text inside code and notes. Nothing leaves the laptop."""
+"""Local search over file names and the text inside them. Nothing leaves the laptop."""
 
 from __future__ import annotations
 
@@ -7,18 +7,15 @@ import re
 import sqlite3
 from pathlib import Path
 
+from . import documents
 from .policy import Denied, Policy
 
 SKIP_FOLDERS = {
     ".git", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vs", ".pio",
 }
-TEXT_TYPES = {
-    ".txt", ".md", ".rst", ".csv", ".log", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-    ".xml", ".html", ".css", ".js", ".ts", ".py", ".ipynb", ".c", ".h", ".cpp", ".hpp", ".cc",
-    ".ino", ".s", ".asm", ".v", ".sv", ".vhd", ".vhdl", ".xdc", ".m", ".java", ".rs", ".go",
-    ".sh", ".bat", ".ps1", ".tex", ".gcode", ".param",
-}
 MAX_TEXT_BYTES = 1_000_000
+MAX_DOCUMENT_BYTES = 40_000_000
+MAX_PDF_PAGES = 60  # enough to find a datasheet by its contents without a slow first scan
 # Windows attributes OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS: the file is only in OneDrive,
 # and reading it would download it.
 CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000
@@ -28,6 +25,7 @@ class Index:
     def __init__(self, db_path: Path, policy: Policy):
         self.db_path = db_path
         self.policy = policy
+        self.closing = False
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(
@@ -47,6 +45,8 @@ class Index:
             seen: set[str] = set()
             for count, (path, stat) in enumerate(self._walk(), 1):
                 key = str(path)
+                if self.closing:
+                    return 0
                 if key in seen:  # one approved folder inside another
                     continue
                 seen.add(key)
@@ -63,7 +63,7 @@ class Index:
                     "INSERT INTO search(rowid, name, folder, body) VALUES (?,?,?,?)",
                     (row, path.name, str(path.parent), self._body(path, stat)),
                 )
-                if count % 200 == 0:
+                if count % 50 == 0:
                     db.commit()  # let searches see progress during the first scan
             # A folder on an unplugged drive keeps its entries until the drive is back.
             offline = [r for r in self.policy.roots if not r.is_dir()]
@@ -104,14 +104,20 @@ class Index:
 
     @staticmethod
     def _body(path: Path, stat: os.stat_result) -> str:
-        if path.suffix.lower() not in TEXT_TYPES or stat.st_size > MAX_TEXT_BYTES:
-            return ""
         if getattr(stat, "st_file_attributes", 0) & CLOUD_ONLY:
             return ""
+        kind = path.suffix.lower()
         try:
-            return path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
+            if kind in documents.TEXT_TYPES and stat.st_size <= MAX_TEXT_BYTES:
+                return path.read_text(encoding="utf-8", errors="replace")
+            if stat.st_size <= MAX_DOCUMENT_BYTES:
+                if kind == ".pdf":
+                    return "\n".join(documents.pdf_pages(path, MAX_PDF_PAGES))
+                if kind == ".docx":
+                    return documents.word_text(path)
+        except (OSError, documents.Unreadable):
+            pass  # still found by name
+        return ""
 
     def search(self, query: str, limit: int = 20) -> list[dict]:
         words = re.findall(r"\w+", query.replace("_", " "))
@@ -131,6 +137,18 @@ class Index:
             for p, m, s, snip in rows
             if self._allowed(p)
         ]
+
+    def folders(self, name: str) -> list[str]:
+        """Indexed folders with exactly this name."""
+        found = set()
+        db = self._connect()
+        try:
+            for (folder,) in db.execute("SELECT DISTINCT folder FROM search"):
+                path = Path(folder)
+                found.update(p for p in (path, *path.parents) if p.name.lower() == name.lower())
+        finally:
+            db.close()
+        return sorted(str(p) for p in found if self._allowed(p))
 
     @staticmethod
     def _match(db: sqlite3.Connection, expression: str, limit: int):

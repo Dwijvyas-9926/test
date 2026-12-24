@@ -1,4 +1,4 @@
-"""Settings, stored as JSON the user can edit by hand."""
+"""Settings, stored as JSON the user can edit by hand or in the Settings window."""
 
 from __future__ import annotations
 
@@ -6,6 +6,14 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+# "local" runs on the laptop. The others are web services; groq and openrouter have free plans.
+PROVIDERS = {
+    "local": {"url": "http://localhost:11434/v1", "model": "benchmate"},
+    "groq": {"url": "https://api.groq.com/openai/v1", "model": "openai/gpt-oss-120b"},
+    "openrouter": {"url": "https://openrouter.ai/api/v1", "model": "openrouter/free"},
+    "claude": {"url": "", "model": "claude-opus-5-6"},
+}
 
 
 def data_dir() -> Path:
@@ -34,17 +42,51 @@ class Config:
     folders: list[str] = field(default_factory=default_folders)
     blocked_folders: list[str] = field(default_factory=list)
     hotkey: str = "ctrl+alt+space"
-    model: str = "claude-opus-5-6"
-    effort: str = "medium"
+    provider: str = "local"
+    model: str = ""  # empty: the provider's default
+    url: str = ""  # empty: the provider's default
+    effort: str = "medium"  # claude only
     web: bool = True
+    browser: str = "edge"  # used when Benchmate itself works inside web pages
+    projects: list[str] = field(default_factory=list)
+    websites: list[str] = field(default_factory=list)
+    email_address: str = ""
+    email_server: str = "imap.gmail.com"
+    output_folder: str = ""  # empty: Documents\Benchmate
+
+    @property
+    def model_name(self) -> str:
+        return self.model or PROVIDERS[self.provider]["model"]
+
+    @property
+    def base_url(self) -> str:
+        return (self.url or PROVIDERS[self.provider]["url"]).rstrip("/")
+
+    @property
+    def is_local(self) -> bool:
+        return self.provider == "local"
+
+    @property
+    def output_dir(self) -> Path:
+        if self.output_folder:
+            return Path(self.output_folder).expanduser()
+        documents = [f for f in self.folders if Path(f).name.lower() == "documents"]
+        return Path((documents or self.folders or [str(data_dir())])[0]) / "Benchmate"
 
     @classmethod
     def load(cls) -> Config:
         path = data_dir() / "config.json"
         if not path.exists():
             config = cls()
-            path.write_text(json.dumps(asdict(config), indent=2), encoding="utf-8")
+            config.save()
             return config
         # utf-8-sig: Notepad may save the file with a byte-order mark.
         saved = json.loads(path.read_text(encoding="utf-8-sig"))
-        return cls(**{k: v for k, v in saved.items() if k in cls.__dataclass_fields__})
+        config = cls(**{k: v for k, v in saved.items() if k in cls.__dataclass_fields__})
+        if config.provider not in PROVIDERS:
+            raise ValueError(f"provider in config.json must be one of {', '.join(PROVIDERS)}.")
+        return config
+
+    def save(self) -> None:
+        path = data_dir() / "config.json"
+        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")

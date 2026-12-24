@@ -13,3 +13,32 @@ jobs:
       - run: pip install -e .[dev]
       - run: ruff check .
       - run: pytest -v
+        env:
+          BENCHMATE_TEST_BROWSER: edge
+
+  # Real search engines and a real model. The internet has bad days, so this never blocks.
+  live:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .[dev] pillow
+      - run: python evals/live_web.py
+        continue-on-error: true
+      - name: Install Ollama
+        shell: pwsh
+        run: |
+          curl.exe -sSL -o OllamaSetup.exe https://ollama.com/download/OllamaSetup.exe
+          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+      - run: python -m benchmate.local_ai --yes
+      - run: python evals/window.py
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: "*.png"
+      - run: python evals/pick_tool.py --url http://localhost:11434/v1 --model benchmate
