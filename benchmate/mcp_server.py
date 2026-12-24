@@ -75,6 +75,9 @@ async def serve() -> None:
     def emit(kind: str, task_id: int, value) -> None:
         if kind == "approval":
             ask_in_popup(value)
+        elif kind == "choice":  # Claude asks the user, and calls again with the full name
+            value.nobody = True
+            value.answered.set()
 
     brain = Brain(Config.load(), emit)
     # Nobody types web addresses to Benchmate here, so downloads rely on the approval, which

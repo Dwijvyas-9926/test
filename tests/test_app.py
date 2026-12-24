@@ -122,6 +122,47 @@ def test_careful_things_need_a_click(app, ai):
     assert done == [1]
 
 
+def test_which_one_by_voice_and_by_typing(app):
+    picked = []
+    names = [("Ravi Kumar", ""), ("Ravi Shah", "")]
+    app.brain.quick = lambda text: picked.append(
+        app.brain.choose("Which Ravi?", names, "person:ravi")) or "Done."
+
+    def start(ask):
+        ask()
+        app.until(lambda: app.questions)
+    start(lambda: app.heard("message ravi"))
+    assert app.voice.said[-1] == "Which Ravi? One, Ravi Kumar. Two, Ravi Shah."
+    assert app._needs_no_more("the second one") and not app._needs_no_more("ravi")
+    app.heard("ravi")
+    assert app.questions and "didn't get which one" in app.voice.said[-1]
+    app.heard("Shah.")
+    app.finished()
+    start(lambda: app.call("ask", ["message ravi"]))
+    app.call("ask", ["kumar"])  # typed, while the question is open
+    app.finished()
+    start(lambda: app.call("ask", ["message ravi"]))
+    app.call("pick", [next(iter(app.questions)), 0, False])
+    app.finished()
+    assert picked == ["Ravi Shah", "Ravi Kumar", "Ravi Kumar"]
+    start(lambda: app.heard("message ravi"))
+    app.heard("none of them")
+    app.finished()
+    assert len(picked) == 3 and not app.questions
+    assert app.kinds("reply")[-1]["text"] == "Okay, I left it."
+
+
+def test_no_can_be_one_of_the_options(app):
+    picked = []
+    app.brain.quick = lambda text: picked.append(
+        app.brain.choose("Glue it?", ["Yes", "No"])) or "Ok."
+    app.heard("ask me")
+    app.until(lambda: app.questions)
+    app.heard("No.")
+    app.finished()
+    assert picked == ["No"]
+
+
 def test_unclear_words_never_approve(app):
     for said in ("yesterday was nice", "no yes", "ok so what is this", "sure whatever that means"):
         from benchmate.app import YES

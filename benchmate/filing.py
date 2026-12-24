@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from difflib import get_close_matches
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -75,8 +76,9 @@ class Filing:
         if re.fullmatch(r"(?:usb|pen|thumb|flash|external)(?: ?(?:drive|stick|disk))?", name, re.I):
             drives = system.removable_drives()
             if len(drives) != 1:
-                raise ToolError("I see no USB drive." if not drives else
-                                "Which drive? " + ", ".join(drives))
+                if not drives:
+                    raise ToolError("I see no USB drive.")
+                drives = [self.brain.choose("Which drive?", drives)]
             return self._allowed(Path(drives[0]))
         if re.search(r"[\\/]", name):
             path = self._allowed(Path(name))
@@ -93,8 +95,19 @@ class Filing:
         near = [p for r in roots if r.is_dir() for p in r.iterdir()
                 if p.is_dir() and _plain(p.name) == _plain(name)]
         found = near or [p for p in map(Path, self.brain.index.folders(name))
-                         if _plain(p.name) == _plain(name)]
+                         if _plain(p.name) == _plain(name)] or self._walk(name)
         return self._one(found, f"I know no folder called {name}.")
+
+    def _walk(self, name: str, seconds: float = 2) -> list[Path]:
+        """Look on the disk itself, for a folder that is new or empty and so not in the index."""
+        found, end = [], time.time() + seconds
+        for root in self.brain.policy.roots:
+            for here, folders, _ in os.walk(root):
+                folders[:] = [f for f in folders if not f.startswith((".", "node_modules", "$"))]
+                found += [Path(here, f) for f in folders if _plain(f) == _plain(name)]
+                if time.time() > end:
+                    break
+        return found
 
     def things(self, text: str, source: Path | None) -> list[Path]:
         """The files and folders that "test.stl", "all pdfs" or "these" stand for."""
@@ -170,14 +183,12 @@ class Filing:
             found = [names[close[0]]] if close else []
         return policy.check_change(self._one(found, f"I can't find {name}."))
 
-    @staticmethod
-    def _one(found: list[Path], missing: str) -> Path:
+    def _one(self, found: list[Path], missing: str) -> Path:
         found = list(dict.fromkeys(found))
         if not found:
             raise ToolError(missing)
         if len(found) > 1:
-            raise ToolError("Which one? Say it with \"from\" and its folder.\n"
-                            + "\n".join(map(str, found[:10])))
+            return self.brain.pick_path(found)
         return found[0]
 
     def _allowed(self, path: Path) -> Path:

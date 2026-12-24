@@ -13,6 +13,12 @@ def show(kind: str, task_id: int, value) -> None:
     if kind == "approval":
         print(f"\n{value.request.title}\n{printable(value.request.detail)}")
         value.answer(input("Type yes to approve: ").strip().lower() == "yes")
+    elif kind == "choice":
+        print(f"\n{value.title}")
+        for number, option in enumerate(value.options, 1):
+            print(f"  {number}. {printable(option.label)}  {printable(option.detail)}")
+        if not value.say(input("> ").strip()):
+            value.answer(False)
     elif kind in ("step", "reply", "error", "notice"):
         print(("  " if kind == "step" else "\n") + printable(value).expandtabs(32), flush=True)
 

@@ -148,17 +148,18 @@ class Index:
             db.close()
         return [p for (p,) in rows if Path(p).name.lower() == name.lower() and self._allowed(p)]
 
-    def closest(self, name: str) -> str | None:
-        """The file a spoken name most likely means: "test stl" finds test.stl."""
+    def closest(self, name: str) -> list[str]:
+        """The files a spoken name most likely means, newest first: "test stl" finds test.stl.
+        More than one if they fit equally well."""
         wanted = re.sub(r"[\W_]+", " ", name.lower()).strip()
         if not wanted:
-            return None
+            return []
         db = self._connect()
         try:
             rows = db.execute("SELECT path, mtime FROM files ORDER BY mtime DESC").fetchall()
         finally:
             db.close()
-        best, score = None, 0.0
+        best, score = [], 0.0
         matcher = SequenceMatcher(None, "", wanted, autojunk=False)
         for path, _ in rows:
             whole = re.sub(r"[\W_]+", " ", Path(path).name.lower()).strip()
@@ -174,8 +175,8 @@ class Index:
                 if matcher.real_quick_ratio() < 0.8 or matcher.quick_ratio() < 0.8:
                     continue
                 points = matcher.ratio()
-            if points > score and points >= 0.8 and self._allowed(path):  # newest wins a tie
-                best, score = path, points
+            if points >= max(score, 0.8) and self._allowed(path):
+                best, score = [*best, path] if points == score else [path], points
         return best
 
     def folders(self, name: str) -> list[str]:

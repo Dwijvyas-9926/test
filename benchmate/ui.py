@@ -24,7 +24,7 @@ SCREEN = Path(__file__).with_name("screen")
 BAR = (470, 176)  # with something to read
 AWAY = -20000  # The bar waits outside the screen. A hidden window is never drawn by WebView2.
 PILL = (420, 64)  # only listening
-SHOWS_BAR = {"approval", "reminder", "notice"}
+SHOWS_BAR = {"approval", "choice", "reminder", "notice"}
 GROWS_BAR = {"reply", "error", "text"}  # if it is on screen already
 
 
@@ -37,7 +37,7 @@ def background() -> str:
             light = winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
     except OSError:
         light = True
-    return "#F8F9F7" if light else "#181D1A"
+    return "#F8F9F7" if light else "#1A201D"
 
 
 def page(view: str) -> str:

@@ -98,10 +98,10 @@ class Mail:
             )
         return message
 
-    def find_address(self, person: str) -> str:
-        """The address someone last wrote from, so "email Ravi" works without typing it."""
+    def find_addresses(self, person: str) -> dict[str, str]:
+        """The addresses someone wrote from, with their name, so "email Ravi" works."""
         if re.fullmatch(r"[^@\s]+@[^@\s]+\.\w+", person.strip()):
-            return person.strip()
+            return {person.strip(): ""}
         words = [w for w in re.findall(r"\w+", person.lower())]
         if not words:
             raise MailError("Who should it go to?")
@@ -109,7 +109,7 @@ class Mail:
         if not name:
             raise MailError("Please give the email address.")
         box = self._connect()
-        found: dict[str, int] = {}
+        found: dict[str, str] = {}
         try:
             box.select("INBOX", readonly=True)
             _, data = box.uid("SEARCH", None, f'(FROM "{name}")')
@@ -119,17 +119,14 @@ class Mail:
                 sender = str(email.message_from_bytes(raw, policy=email.policy.default)["From"])
                 for shown, address in getaddresses([sender]):
                     if all(w in f"{shown} {address}".lower() for w in words):
-                        found[address.lower()] = found.get(address.lower(), 0) + 1
+                        found[address.lower()] = shown
         except (imaplib.IMAP4.error, OSError) as error:
             raise MailError(f"Searching email failed: {error}") from error
         finally:
             _close(box)
         if not found:
             raise MailError(f"No email from {person} was found. Give me the address.")
-        if len(found) > 1:
-            raise MailError(f"Several addresses match {person}: {', '.join(sorted(found))}. "
-                            "Say which one.")
-        return next(iter(found))
+        return found
 
     def send(self, to: str, subject: str, body: str, file: Path | None = None) -> str:
         if not (self.address and self.password):

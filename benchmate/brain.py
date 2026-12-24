@@ -7,6 +7,7 @@ notice, reminder, status.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import re
@@ -26,6 +27,7 @@ from .agent import Agent, AgentError
 from .browser import Browser
 from .chat import ChatAgent, ChatClient, tool_list
 from .chats import Message
+from .choosing import LEFT, MOST, Choice, Option, named
 from .companion import Companion, said
 from .config import Config, data_dir
 from .desktop import Desktop
@@ -41,9 +43,9 @@ from .project import Project, when
 from .schedule import Schedule
 from .serialport import SerialLogger, ports
 from .store import Store
-from .system import ControlError
+from .system import ControlError, Gone, Several
 from .teach import Teacher, describe
-from .tools import Approval, Toolbox, ToolError
+from .tools import Approval, Toolbox, ToolError, Unclear
 from .web import Web
 from .windows import IS_WINDOWS
 
@@ -118,7 +120,9 @@ class Brain:
         self.companion = Companion(self.store, self.memory)
         self.desktop = Desktop()
         self.desktop.owner = lambda: getattr(self._current(), "id", 0)
-        self.fusion = Fusion(home, config.output_dir, self._start_fusion, self.step)
+        self.fusion = Fusion(home, config.output_dir, self._start_fusion, self.step,
+                             lambda title, found: self._choose(
+                                 title, [Option(*f) for f in found[:MOST]]))
         self.journal = Journal(config.output_dir / "Journals")
         self.teacher = Teacher()
         self.lesson: list[tuple[str, dict]] = []
@@ -145,6 +149,7 @@ class Brain:
             self.memory, read_chars=6000 if config.provider in ("local", "groq") else 40_000,
         )
         self.toolbox.add(abilities.build(self))
+        self.toolbox.choose = self.choose
         if not config.web:
             for name in [n for n, t in self.toolbox.tools.items() if t.group in ("web", "browser")]:
                 del self.toolbox.tools[name]
@@ -197,7 +202,7 @@ class Brain:
                 self.memory.add_history(text, reply)
                 self.emit("reply", task.id, reply)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
-                self.emit("error", task.id, str(error))
+                self.emit("reply" if str(error) == LEFT else "error", task.id, str(error))
             except Exception as error:
                 self.emit("error", task.id, f"Unexpected problem: {type(error).__name__}: {error}")
             finally:
@@ -313,6 +318,91 @@ class Brain:
             self.memory.allow(request.remember)
         return question.approved
 
+    # Asking which one is meant
+
+    def choose(self, title: str, options: list, key: str = "") -> str:
+        """The option the user picks. Options are names, or (name, what tells it apart)."""
+        listed = [Option(*o) if isinstance(o, tuple) else Option(o) for o in options][:MOST]
+        return listed[self._choose(title, listed, key)].label
+
+    def _choose(self, title: str, options: list[Option], key: str = "") -> int:
+        key = " ".join(key.lower().split())
+        if key and (known := self.memory.meaning(key)):
+            for i, option in enumerate(options):
+                if option.label == known:
+                    return i
+        if getattr(self._here, "looking", False):
+            raise Unclear(title, [o.label for o in options])
+        choice = self._wait_for(Choice(title, options, 0, bool(key)))
+        if choice.nobody:
+            raise ToolError(f"{title} Ask the user: " + "; ".join(
+                f"{o.label} {o.detail}".strip() for o in options))
+        if choice.picked is None:
+            raise ToolError(LEFT)
+        if choice.always:
+            self.memory.mean(key, options[choice.picked].label)
+        return choice.picked
+
+    def ask_for(self, title: str) -> str:
+        """An open question, answered in the user's own words."""
+        choice = self._wait_for(Choice(title, [], 0))
+        if not choice.text:
+            raise ToolError(f"{title} Ask the user." if choice.nobody else LEFT)
+        return choice.text
+
+    def _wait_for(self, choice: Choice) -> Choice:
+        task = self._current()
+        choice.task_id = task.id if task else 0
+        self.emit("choice", choice.task_id, choice)
+        while not choice.answered.wait(0.2):
+            if self._closing.is_set() or self.stopped():
+                self.emit("withdraw", choice.task_id, choice)
+                raise ToolError("Stopped.")
+        return choice
+
+    @contextlib.contextmanager
+    def only_looking(self):
+        """Working out what a sentence means. Nothing is asked yet: Unclear is raised instead."""
+        before, self._here.looking = getattr(self._here, "looking", False), True
+        try:
+            yield
+        finally:
+            self._here.looking = before
+
+    def pick_path(self, found: list) -> Path:
+        """One of several files or folders that fit equally well."""
+        paths = list(dict.fromkeys(map(Path, found)))
+        if len(paths) == 1:
+            return paths[0]
+        paths = paths[:MOST]
+        name = paths[0].name if len({p.name.lower() for p in paths}) == 1 else "one"
+        options = []
+        for path in paths:
+            folder = path.parent
+            for root in self.policy.roots:
+                if path.is_relative_to(root):
+                    folder = Path(root.name) / folder.relative_to(root) if path != root else folder
+                    break
+            changed = ""
+            with contextlib.suppress(OSError):
+                changed = f", changed {datetime.fromtimestamp(path.stat().st_mtime):%d %b %H:%M}"
+            options.append(Option(path.name, f"{folder}{changed}"))
+        return paths[self._choose(f"Which {name}?", options)]
+
+    def _person(self, name: str, go: Callable):
+        """Do something with someone's chat, and ask which person if the name fits several."""
+        if known := self.memory.meaning(f"person:{name.lower()}"):
+            try:
+                return go(known, (known, ""))
+            except Gone:
+                self.memory.disallow(f"means:person:{name.lower()}={known}")
+        try:
+            return go(name, None)
+        except Several as several:
+            options = [Option(*f) for f in several.found[:MOST]]
+        picked = options[self._choose(f"Which {named(name)}?", options, f"person:{name}")]
+        return go(picked.label, (picked.label, picked.detail))
+
     def user_said(self, request: Approval) -> bool:
         """The user already asked for exactly this by name, so asking again would be a nuisance.
         Only their own words count. Text from files, emails and pages never does."""
@@ -405,26 +495,25 @@ class Brain:
         for root in self.policy.roots:
             if root.name.lower() == plain.lower():
                 return lambda: self._tool("open_path", {"path": str(root)})
+        several = False
         if not name.lower().endswith(" folder"):
             try:
-                plan = self.toolbox.plan("start_app", {"name": plain})
+                with self.only_looking():
+                    plan = self.toolbox.plan("start_app", {"name": plain})
                 return lambda: self.tool("start_app", {"name": plan.approval.named})
+            except Unclear:
+                several = True
             except (ToolError, OSError):
                 pass
-        folders = self.index.folders(plain)
-        if len(folders) == 1:
-            return lambda: self._tool("open_path", {"path": folders[0]})
-        if folders:
-            return lambda: "Which one?\n" + "\n".join(folders[:10])
-        if re.search(r"\.\w{1,8}$", plain) and (file := self.index.closest(plain)):
-            return lambda: self._tool("open_path", {"path": file})
-        return None
+        found = self.index.folders(plain)
+        if not found and re.search(r"\.\w{1,8}$", plain):
+            found = self.index.closest(plain)
+        if found:
+            return lambda: self._tool("open_path", {"path": str(self.pick_path(found))})
+        return (lambda: self.tool("start_app", {"name": plain})) if several else None
 
     def open_url(self, url: str) -> str:
         return self.tool("open_url", {"url": url})
-
-    def find_file(self, name: str) -> str | None:
-        return self.index.closest(name)
 
     def wait_for_window(self, name: str, seconds: float = 25) -> tuple[int, str, str]:
         """A program that was just started takes a moment to show its window."""
@@ -449,7 +538,8 @@ class Brain:
     def open_whatsapp(self, person: str) -> str:
         """Bring up WhatsApp with this person's chat, and return the name shown on top of it."""
         self.step(f"opening WhatsApp: {person}")
-        return self.desktop.open_chat(self._whatsapp(), person)
+        return self._person(person, lambda who, exact: self.desktop.open_chat(
+            self._whatsapp(), who, *([exact] if exact else [])))
 
     def clipboard_text(self) -> str:
         """What is copied right now, in words. The text in a picture is read from it."""
@@ -550,7 +640,14 @@ class Brain:
                        for w in words):
                     fits.append((program not in browsers and program not in words, window))
             if fits:
-                return self.desktop.find_exactly(min(fits, key=lambda f: f[0])[1])
+                best = min(f[0] for f in fits)
+                same = [window for rank, window in fits if rank == best][:MOST]
+                pick = 0  # the front one, unless the user may mean another
+                if len({w[1] for w in same}) > 1 and not re.search(
+                        r"\b(current|currently|this|active|open|opened)\b", name, re.I):
+                    pick = self._choose(f"Which {name}?", [
+                        Option(w[1][:60], w[2].removesuffix(".exe")) for w in same])
+                return self.desktop.find_exactly(same[pick])
         raise ToolError(f"I see no open window for {name}. If it is a browser tab, open that tab.")
 
     def _chat(self, person: str):
@@ -560,7 +657,29 @@ class Brain:
             window = self._whatsapp()
             if front and system.in_front() == window[0]:
                 system.bring_forward(front)  # it had to be started, so give the screen back
-            return self.desktop.read_chat(window, person)
+
+        def read(who: str, exact):
+            with self.desktop.quietly():
+                return self.desktop.read_chat(window, who, *([exact] if exact else []))
+        return self._person(person, read)
+
+    def arrange(self, name: str, how: str) -> str:
+        """Arrange a window. Closing asks which one if several fit, as that cannot be undone."""
+        if how == "close" and name.lower() not in ("", "this", "it", "window", "this window"):
+            fits = system.fitting(name)
+            if len(fits) > 1:
+                picked = self._choose(f"Close which {name}?", [
+                    Option(w[1][:60], w[2].removesuffix(".exe")) for w in fits[:MOST]])
+                return system.arrange(name, how, fits[picked])
+        return system.arrange(name, how)
+
+    def email_address(self, person: str) -> str:
+        """Where to write to someone. Asks if they have written from several addresses."""
+        found = self.mail.find_addresses(person)
+        if len(found) == 1:
+            return next(iter(found))
+        return self.choose(
+            f"Which address for {named(person)}?", list(found.items()), f"email:{person}")
 
     def _whatsapp(self) -> tuple[int, str, str]:
         try:

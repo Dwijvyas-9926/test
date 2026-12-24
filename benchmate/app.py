@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import __version__, local_ai, models, system, update, vault, windows
 from .brain import HELP, Brain, Question
+from .choosing import Choice, which
 from .commands import is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
 from .tools import ToolError, printable
@@ -118,7 +119,7 @@ class App:
     # What the screen can ask for
 
     ACTIONS = (
-        "hello", "ask", "stop", "answer", "listen", "hush", "mute", "lists", "change",
+        "hello", "ask", "stop", "answer", "pick", "listen", "hush", "mute", "lists", "change",
         "settings", "save_settings", "test_ai", "get_voice", "save_routine", "pick_folder",
         "open_data", "connect_claude", "finish_setup", "try_voice", "open_link", "open_window",
         "update",
@@ -155,6 +156,11 @@ class App:
         if self.voice:
             self.voice.hush()
         chosen = task.id if task else None
+        for number, question in list(self.questions.items()):
+            if isinstance(question, Choice) and not aloud and task_id is None and (
+                    question.options or not STOP.fullmatch(text)) and question.say(text):
+                self._settled(number)
+                return question.task_id
         # Known before it starts, because an instant command answers before submit returns.
         self._next_aloud = aloud
         task = self.brain.submit(text, chosen)
@@ -170,6 +176,17 @@ class App:
         if question := self.questions.pop(number, None):
             question.answer(bool(approved), bool(always))
             self.send({"kind": "answered", "id": number, "approved": bool(approved)})
+
+    def pick(self, number: int, option: int, always: bool = False) -> None:
+        """One of the options of a question was clicked."""
+        question = self.questions.get(number)
+        if isinstance(question, Choice):
+            question.pick(int(option), bool(always))
+            self._settled(number)
+
+    def _settled(self, number: int) -> None:
+        if self.questions.pop(number, None):
+            self.send({"kind": "answered", "id": number, "approved": True})
 
     def listen(self) -> None:
         if self.voice:
@@ -204,7 +221,7 @@ class App:
             ],
             "routines": brain.routine_names(),
             "allowed": [k for (k,) in brain.store.rows("SELECT key FROM allowed ORDER BY key")],
-            "today": companion.day(), "laptop": brain.laptop_status(),
+            "today": companion.day(), "strip": companion.strip(), "laptop": brain.laptop_status(),
             "timeline": self.config.timeline,
             "clipboard_history": self.config.clipboard_history,
         }
@@ -413,6 +430,10 @@ class App:
         said = tidy(text) or text
         if self.questions and (YES.fullmatch(said) or NO.fullmatch(said)):
             return True
+        waiting = next(iter(self.questions.values()), None)
+        if isinstance(waiting, Choice) and waiting.options and which(said, waiting.options) is not (
+                None):
+            return True
         return bool(STOP.fullmatch(said) or DONE.fullmatch(said) or is_complete(said))
 
     def try_voice(self, name: str, speed: float) -> None:
@@ -436,6 +457,8 @@ class App:
         self._turns += 1
         if self.questions:
             number, question = next(iter(self.questions.items()))
+            if isinstance(question, Choice):
+                return self._heard_choice(number, question, text, said)
             if YES.fullmatch(said):
                 if question.request.careful:
                     self._say("This one needs a click on Approve.", listen=False)
@@ -455,6 +478,20 @@ class App:
                       listen=False)
             return
         self.ask(text, aloud=True)
+
+    def _heard_choice(self, number: int, question: Choice, text: str, said: str) -> None:
+        if question.options and question.say(text):  # first, as "no" can be one of the options
+            self._settled(number)
+        elif STOP.fullmatch(said) or question.options and (
+                NO.fullmatch(said) or re.fullmatch(r"(?:none|neither)(?: of (?:them|these|those))?",
+                                                   said, re.I)):
+            self.answer(number, False)
+        elif question.say(text):
+            self._settled(number)
+        else:
+            self._turns = 0
+            self._say("I didn't get which one. Say its name, or first, second and so on. "
+                      "Or say cancel.")
 
     def _say(self, text: str, listen: bool = True) -> None:
         if self.voice:
@@ -539,6 +576,19 @@ class App:
             "id": number, "title": request.title, "detail": printable(request.detail),
             "always": bool(request.remember) and not request.always_ask,
             "careful": request.careful,
+        }
+
+    def _on_choice(self, task_id: int, question: Choice) -> dict:
+        number = next(self._numbers)
+        self.questions[number] = question
+        question.number = number
+        if task_id in self.spoken:
+            self._turns = 0
+            self._say(question.spoken)
+        return {
+            "id": number, "title": printable(question.title), "remember": question.remember,
+            "options": [{"label": printable(o.label), "detail": printable(o.detail)}
+                        for o in question.options],
         }
 
     def _on_withdraw(self, task_id: int, question: Question) -> dict:

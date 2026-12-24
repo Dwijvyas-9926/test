@@ -148,3 +148,24 @@ def test_export_picture_and_send_in_one_go(make_brain, home, monkeypatch, said, 
     name, given = sent[0]
     assert name == "send_whatsapp" and given["person"].lower() == "ravi"
     assert [Path(f).stem for f in given["files"]] == ["avion"] * files
+
+
+def test_two_designs_with_a_similar_name(bridge, monkeypatch):
+    """The add-in lists them, the user says which, and one job asks only once."""
+    asked = []
+    bridge.choose = lambda title, found: asked.append((title, found)) or 1
+    bridge.export("avion", "step")
+    assert not asked  # only one is open
+    app = sys.modules["adsk.core"].Application.get()
+    folder = app.data.dataProjects[0].rootFolder.dataFolders[0]
+    where = Thing(name="Racing")
+    folder.dataFiles[:] = [
+        Thing(name=n, fileExtension="f3d", id=n, parentFolder=where)
+        for n in ("Frame left", "Frame right", "Frame right old")]
+    bridge.export("frame", "step")
+    bridge.picture("frame")
+    assert [title for title, _ in asked] == ["Which frame?"]
+    assert asked[0][1][1] == ("Frame right", "in Racing")
+    assert app.documents[-1].name == "Frame right"
+    bridge.export("frame right", "step")  # a full name is clear
+    assert len(asked) == 1

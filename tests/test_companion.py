@@ -81,3 +81,16 @@ def test_large_spoken_numbers():
         ("rock and roll", "rock and roll"), ("chapter 2 and 3", "chapter 2 and 3"),
     ):
         assert numbers(said) == written
+
+
+def test_the_day_as_blocks(make_brain):
+    brain = make_brain()
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    for program, since, until in (("chrome.exe", 0, 600), ("chrome.exe", 660, 1200),
+                                  ("code.exe", 1200, 1210), ("Fusion360.exe", 1300, 1900)):
+        brain.store.run("INSERT INTO activity(program, title, since, until) VALUES (?,?,?,?)",
+                        program, "x", midnight + since, midnight + until)
+    strip = brain.companion.strip()
+    assert strip["blocks"] == [["Chrome", midnight, midnight + 1200],
+                               ["Fusion360", midnight + 1300, midnight + 1900]]
+    assert list(strip["spent"]) == ["Chrome", "Fusion360", "VS Code"]

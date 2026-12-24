@@ -105,6 +105,21 @@ def _holds(item: dict) -> str:
     return f' (holds "{text[:120]}")' if text and text != item["label"] else ""
 
 
+def _first_text(control) -> str:
+    """The first words inside a row of a list, which is the name in every chat program."""
+    waiting, looked = [control], 0
+    while waiting and looked < 40:
+        looked, part = looked + 1, waiting.pop()
+        try:
+            name = " ".join((part.Name or "").split())
+            if part.ControlTypeName == "TextControl" and re.search(r"[^\W\d_]{2}", name):
+                return name
+            waiting.extend(reversed(part.GetChildren()))
+        except Exception:
+            continue
+    return ""
+
+
 def _plain(text: str) -> str:
     return re.sub(r"[^\w]+", " ", text.lower()).strip()
 
@@ -359,37 +374,73 @@ class Desktop:
 
     # Messages, in WhatsApp or any chat program built the same way
 
-    def open_chat(self, window: tuple[int, str, str], person: str) -> str:
+    # exact: the user has said which one, as (name, what tells it apart). Without it, a name that
+    # fits more than one chat raises Several, so that nobody gets a message meant for another.
+
+    def open_chat(self, window: tuple[int, str, str], person: str,
+                  exact: tuple[str, str] | None = None) -> str:
         """Find a chat by the person's name and open it. Returns the name on top of the chat."""
         self._window = window
 
-        return self._call(lambda ui: self._search_chat(ui, person))
+        return self._call(lambda ui: self._search_chat(ui, person, exact))
 
-    def _search_chat(self, ui, person: str) -> str:
+    def _search_chat(self, ui, person: str, exact: tuple[str, str] | None = None) -> str:
         self._front(ui)
         box = self._field(ui, r"search")
         self._paste(ui, box, person)
         time.sleep(1.5)
-        rows = self._chat_rows(ui, person)
+        rows = self._one_chat(self._chat_rows(ui, person), person, exact)
         if rows:
             self._activate(ui, rows[0])
+        elif exact:
+            raise system.Gone(f"I no longer see the chat with {person}, so nothing was sent.")
         else:
             box.SendKeys("{Enter}", waitTime=0.2)
         time.sleep(1.2)
-        return self._chat_title(ui, person)
+        return self._chat_title(ui, person, exact=bool(exact))
 
-    def _chat_rows(self, ui, person: str) -> list:
-        return [i["control"] for i in self._scan(ui) if i["kind"] in ("item", "button", "link")
-                and f"{_plain(i['label'])} ".startswith(f"{_plain(person)} ")]
+    def _chat_rows(self, ui, person: str) -> list[tuple[str, str, object]]:
+        """Rows in the list of chats that can be this person: name, the rest of the row, control."""
+        wanted, found = _plain(person), []
+        for item in self._scan(ui):
+            if item["kind"] not in ("item", "button", "link"):
+                continue
+            label = item["label"]
+            name = _first_text(item["control"])
+            if not name or f" {wanted} " not in f" {_plain(name)} ":
+                if not f"{_plain(label)} ".startswith(f"{wanted} "):
+                    continue
+                name = label  # the row is one text, with the name in front
+            detail = label[len(name):] if label.startswith(name) else label
+            found.append((name[:60], " ".join(detail.split())[:80], item["control"]))
+        return found
 
-    def read_chat(self, window: tuple[int, str, str], person: str) -> tuple[str, list[Message]]:
+    @staticmethod
+    def _one_chat(rows: list, person: str, exact: tuple[str, str] | None) -> list:
+        """The controls of the chat that is meant. Raises Several if the user has to say which."""
+        if exact:
+            same = [r for r in rows if _plain(r[0]) == _plain(exact[0])]
+            return [r[2] for r in sorted(same, key=lambda r: r[1] != exact[1])]
+        different = {_plain(r[0]): r for r in reversed(rows)}
+        wanted = _plain(person)
+        # "Mum" is Mum, also with a group called "For Mum". But "Ravi" can also be Ravi Kumar.
+        if wanted in different and (" " in wanted or not any(
+                re.match(rf"{re.escape(wanted)}\s+\w", r[0].lower()) for r in rows)):
+            return [different[wanted][2]]
+        if len(different) > 1:
+            keep = [r for r in rows if different[_plain(r[0])] is r]
+            raise system.Several(person, [(r[0], r[1]) for r in keep])
+        return [r[2] for r in rows]
+
+    def read_chat(self, window: tuple[int, str, str], person: str,
+                  exact: tuple[str, str] | None = None) -> tuple[str, list[Message]]:
         """The name on top of the chat and the messages in it. Stays behind when quiet."""
         self._window = window
 
         def job(ui):
             if self.quiet:
                 system.show_behind(window[0])
-            title = self._chat_from_behind(ui, person)
+            title = self._chat_from_behind(ui, person, exact)
             found = self._messages(ui, title)
             received = [m for m in found if not m.mine]
             if received and received[-1].cut:
@@ -402,16 +453,18 @@ class Desktop:
             return title, found
         return self._call(job)
 
-    def _chat_from_behind(self, ui, person: str) -> str:
+    def _chat_from_behind(self, ui, person: str, exact: tuple[str, str] | None) -> str:
         """Open the chat without coming to the front, if the program allows it."""
+        rows = self._one_chat(self._chat_rows(ui, person), person, exact)
         with contextlib.suppress(ControlError):
-            return self._chat_title(ui, person, 1)
-        rows = self._chat_rows(ui, person)
+            return self._chat_title(ui, person, 1, bool(exact))
         if not rows:  # not in the list on screen, so search without taking the keyboard
+            seen = []
             with contextlib.suppress(Exception), self._unseen():
                 self._field(ui, r"search", 1).GetValuePattern().SetValue(person)
                 time.sleep(1.5)
-                rows = self._chat_rows(ui, person)
+                seen = self._chat_rows(ui, person)
+            rows = self._one_chat(seen, person, exact)
         for row in rows[:1]:
             box = row.BoundingRectangle
             for way in (lambda: self._invoke(ui, row), lambda: system.click_behind(
@@ -420,8 +473,8 @@ class Desktop:
                     way()
                     time.sleep(1.2)
                 with contextlib.suppress(ControlError):
-                    return self._chat_title(ui, person, 1)
-        return self._search_chat(ui, person)
+                    return self._chat_title(ui, person, 1, bool(exact))
+        return self._search_chat(ui, person, exact)
 
     def _messages(self, ui, title: str) -> list[Message]:
         frame = self._root(ui).BoundingRectangle
@@ -540,7 +593,7 @@ class Desktop:
             time.sleep(0.2)
             control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
 
-    def _chat_title(self, ui, person: str, tries: int = 3) -> str:
+    def _chat_title(self, ui, person: str, tries: int = 3, exact: bool = False) -> str:
         """The name shown above the open conversation. A message is never sent without it."""
         frame = self._root(ui).BoundingRectangle
         box = self._field(ui, r"^type |message", tries).BoundingRectangle
@@ -554,7 +607,8 @@ class Desktop:
                 beside = area.left >= box.left - frame.width() * 0.12
                 # A comma means the list of people in a group, which is not this person's chat.
                 if (name and len(name) < 60 and "," not in name and above and beside
-                        and wanted in f" {_plain(name)} "):
+                        and (wanted == f" {_plain(name)} " if exact
+                             else wanted in f" {_plain(name)} ")):
                     return name
                 waiting.extend(control.GetChildren())
             except Exception:

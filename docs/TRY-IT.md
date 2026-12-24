@@ -31,6 +31,7 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 
 **7. Messages** (use your own chat, "Message yourself")
 - "message NAME on WhatsApp saying hello". Say no the first time, and check that nothing was sent. Then say yes.
+- If two of your contacts share a first name, use only that name. It should ask which one. Answer "the second one", the surname, or a click.
 - "copy the last message from NAME on WhatsApp and paste it in my open Claude chat, in the background". Keep typing elsewhere while it works.
 - Email, after adding it in Settings: "anything new in my mail", "email myself saying test"
 

@@ -317,6 +317,22 @@ class Companion:
             out.append("Finished: " + "; ".join(t for (t,) in done) + ".")
         return "\n".join(out)
 
+    def strip(self) -> dict:
+        """Today as blocks of time, for the drawing on the Today page."""
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        blocks, spent = [], {}
+        for program, since, until in self.store.rows(
+                "SELECT program, since, until FROM activity WHERE until>=? ORDER BY since", start):
+            name, since = _program(program), max(since, start)
+            spent[name] = spent.get(name, 0) + until - since
+            if blocks and blocks[-1][0] == name and since - blocks[-1][2] < 180:
+                blocks[-1][2] = max(until, blocks[-1][2])
+            else:
+                blocks.append([name, since, until])
+        blocks = [b for b in blocks if b[2] - b[1] >= 60]
+        return {"blocks": blocks, "spent": {
+            n: _length(s) for n, s in sorted(spent.items(), key=lambda item: -item[1])}}
+
     def last_worked_on(self, limit: int = 4) -> list[str]:
         """The windows most time went to in the last day of use, before the past few minutes."""
         rows = self.store.rows(

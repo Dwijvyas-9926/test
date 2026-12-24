@@ -63,7 +63,7 @@ def test_typing_a_request_and_approving(screen, ai):
     app.page.fill("#text", "tell ravi hi in a nice way")
     app.page.keyboard.press("Enter")
     app.pump(1)
-    assert "To: Ravi <b>x</b>" in app.page.inner_text("#approvals")  # shown as text, not markup
+    assert "Ravi <b>x</b>" in app.page.inner_text("#approvals dd")  # shown as text, not markup
     app.page.keyboard.press("Enter")
     app.page.keyboard.press("Space")
     app.pump()
@@ -127,4 +127,66 @@ def test_the_small_bar_shows_what_is_said_and_asked(screen, ai):
     app.ask("what is a BMI270 exactly")
     app.pump(1)
     assert app.page.inner_text(".words") == "It is a sensor."
+    app.close()
+
+
+def test_the_buttons_of_a_question_are_always_in_view(screen):
+    app = screen("bar", ready=True)
+    page = app.page
+    page.set_viewport_size({"width": 470, "height": 176})
+    app.send({"kind": "bar", "small": False})
+    app.send({"kind": "approval", "id": 7, "title": "Send this on WhatsApp?", "always": True,
+              "careful": False, "detail": "To: Ravi\nFile: a.step\n\n" + "A long message. " * 60})
+    app.pump(0.4)
+    for name in ("Approve", "Decline"):
+        box = page.locator(f"#approvals button:text-is('{name}')").bounding_box()
+        assert box["y"] + box["height"] <= 176 and box["x"] + box["width"] <= 470
+    assert page.locator("#approvals .detail").bounding_box()["height"] > 60
+    app.send({"kind": "answered", "id": 7})
+    app.pump(0.4)
+    assert page.locator(".words").is_visible()
+    app.close()
+
+
+def test_an_earlier_request_comes_back_with_the_up_key(screen, ai):
+    app = screen(ready=True)
+    page = app.page
+    page.fill("#text", "timer 5 minutes")
+    page.keyboard.press("Enter")
+    app.pump()
+    assert "instant" in page.inner_text(".at") or " s" in page.inner_text(".at")
+    page.keyboard.press("ArrowUp")
+    assert page.input_value("#text") == "timer 5 minutes"
+    page.keyboard.press("ArrowDown")
+    assert page.input_value("#text") == ""
+    app.close()
+
+
+@pytest.mark.parametrize("view", ["main", "bar"])
+def test_which_ravi_is_a_click(screen, view):
+    app = screen(view, ready=True)
+    page, picked = app.page, []
+    page.set_viewport_size({"width": 470, "height": 176} if view == "bar" else
+                           {"width": 1000, "height": 700})
+    names = [(n, "Is the drone ready? The motors came today and I have no time") for n in (
+        "Ravi Kumar", "Ravi Shah", "Ravi <b>Office</b>")]
+    app.brain.quick = lambda text: picked.append(
+        app.brain.choose("Which Ravi?", names, "person:ravi")) or "Done."
+    if view == "bar":
+        app.send({"kind": "bar", "small": False})
+    app.call("ask", ["message ravi"])
+    app.pump(0.6)
+    assert "Which Ravi?" in page.inner_text("#approvals")
+    size = page.viewport_size
+    for button in page.locator("#approvals button").all():
+        box = button.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= size["width"]
+    last = page.locator("#approvals .row button").bounding_box()
+    assert last["y"] + last["height"] <= size["height"]
+    page.keyboard.press("Enter")
+    app.pump(0.2)
+    assert not picked, "a key press picked something"
+    page.click("#approvals button:has-text('Ravi <b>Office</b>')")
+    app.pump(0.6)
+    assert picked == ["Ravi <b>Office</b>"] and page.locator("#approvals button").count() == 0
     app.close()

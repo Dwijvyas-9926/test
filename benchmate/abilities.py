@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from typing import TYPE_CHECKING
@@ -181,6 +182,8 @@ def build(brain: Brain) -> list[Tool]:
         return f"From: {m.sender}\nDate: {m.date}\nSubject: {m.subject}\n\n{m.text}"
 
     def plan_draft(to, subject, text):
+        with contextlib.suppress(MailError):  # a draft may also go without an address
+            to = brain.email_address(to)
         return Plan(
             _guard(lambda: brain.mail.save_draft(to, subject, text)),
             Approval(
@@ -196,7 +199,7 @@ def build(brain: Brain) -> list[Tool]:
             if not file.is_file() or file.stat().st_size > 20 * 2**20:
                 raise ToolError(f"{file} is missing or too large to email (20 MB).")
         try:
-            address = brain.mail.find_address(to)
+            address = brain.email_address(to)
         except MailError as error:
             raise ToolError(str(error)) from error
         added = f"\nAttached: {file}" if file else ""
@@ -425,7 +428,7 @@ def build(brain: Brain) -> list[Tool]:
     def arrange(action, name=""):
         if action == "list":
             return "\n".join(f"{t} ({p})" for _, t, p in system.windows_open()) or "None."
-        return system.arrange(name, action)
+        return brain.arrange(name, action)
 
     def plan_command(command):
         from pathlib import Path
@@ -639,6 +642,13 @@ def build(brain: Brain) -> list[Tool]:
             "tell_me_when", "Watch a program or download and tell the user when it is finished.",
             {"what": {"type": "string", "description": "Program name, or 'download'."}}, ["what"],
             lambda what: brain.tell_me_when(what), "desktop",
+        ),
+        simple(
+            "ask_user", "Ask the user one short question and get the answer. Give options if there "
+            "are a few to choose from.",
+            {"question": TEXT, "options": {"type": "array", "items": TEXT}}, ["question"],
+            lambda question, options=(): brain.choose(question, [str(o) for o in options])
+            if len(options) > 1 else brain.ask_for(question), "brain",
         ),
         simple(
             "read_chat", "Read the latest WhatsApp messages with a contact, in the background.",

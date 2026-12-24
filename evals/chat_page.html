@@ -7,12 +7,13 @@ input{width:90%;padding:8px}li{list-style:none;padding:12px;cursor:pointer}ul{pa
 </style></head><body><aside><input id="find" type="text" aria-label="Search or start a new chat">
 <ul id="chats"></ul></aside><main id="main"></main><script>
 // Built like WhatsApp: search, a list of chats, a header with the name, and a message box.
-const people=["Ravi Kumar","Ravina","Mum","Project group"],find=document.getElementById("find");
+const people=["Ravi Kumar","Ravi Shah","Ravina","Mum","Project group"],find=document.getElementById("find");
 const make=(t,p={},...c)=>{const n=document.createElement(t);Object.assign(n,p);n.append(...c);return n};
 function list(){chats.replaceChildren(...people.filter(p=>p.toLowerCase().includes(find.value.toLowerCase()))
- .map(p=>{const b=make("li",{textContent:p,onclick:()=>open_(p)});b.setAttribute("role","listitem");b.tabIndex=0;return b}))}
+ .map(p=>{const b=make("li",{onclick:()=>open_(p)},make("span",{textContent:p}),make("div",{textContent:last[p]||""}));b.setAttribute("role","listitem");b.tabIndex=0;return b}))}
 const said={"Ravi Kumar":[["Ravi Kumar","Is the drone ready?","10:41 AM"],["You","Almost, the motors are in.","10:44 AM"],
- ["Ravi Kumar","Use 2300 KV motors with\n5 inch props 👍","10:52 AM"],["You","Will do","10:53 AM"]]};
+ ["Ravi Kumar","Use 2300 KV motors with\n5 inch props 👍","10:52 AM"],["You","Will do","10:53 AM"]],"Ravi Shah":[["Ravi Shah","Lunch at two?","9:10 AM"]]};
+const last={"Ravi Kumar":"You: Will do 10:53 AM","Ravi Shah":"Lunch at two? 9:10 AM"};
 function bubble([who,text,time]){const you=who==="You",b=make("div",{className:"m"+(you?" you":"")}),tag=make("span");
  tag.setAttribute("aria-label",who+":");tag.setAttribute("role","group");b.append(tag,...text.split("\n").map(t=>make("div",{textContent:t})),make("small",{textContent:time}));
  if(you){const tick=make("span",{textContent:" "});tick.setAttribute("role","img");tick.setAttribute("aria-label"," Read ");b.append(tick)}return b}

@@ -69,6 +69,18 @@ class Memory:
     def disallow(self, key: str) -> None:
         self.store.run("DELETE FROM allowed WHERE key=?", key)
 
+    def meaning(self, key: str) -> str:
+        """What the user always means by a name, if they said so."""
+        start = f"means:{key}="
+        rows = self.store.rows("SELECT key FROM allowed WHERE substr(key, 1, ?)=?",
+                               len(start), start)
+        return rows[0][0][len(start):] if rows else ""
+
+    def mean(self, key: str, value: str) -> None:
+        if old := self.meaning(key):
+            self.disallow(f"means:{key}={old}")
+        self.allow(f"means:{key}={value}")
+
     def allow(self, key: str) -> None:
         self.store.run("INSERT OR IGNORE INTO allowed VALUES (?)", key)
 

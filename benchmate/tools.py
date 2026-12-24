@@ -113,6 +113,14 @@ def validate(value, schema: dict, where: str = "input") -> None:
             validate(item, schema["properties"][key], key)
 
 
+class Unclear(ToolError):
+    """The name fits several things. Only the user knows which."""
+
+    def __init__(self, text: str, names: list[str]):
+        super().__init__(text)
+        self.names = names
+
+
 def best_match(name: str, choices: list[dict]) -> dict:
     """The program a typed or spoken name means. "bamboo studio" finds Bambu Studio."""
     wanted = _squash(name)
@@ -139,8 +147,10 @@ def best_match(name: str, choices: list[dict]) -> dict:
         raise ToolError(f"No Start menu program matches {name!r}.")
     if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.05 and (
             scored[0][1]["Name"] != scored[1][1]["Name"]):
-        names = ", ".join(c["Name"] for _, c in scored[:8])
-        raise ToolError(f"Several programs match: {names}. Use the exact name.")
+        close = [c["Name"] for score, c in scored if scored[0][0] - score < 0.3][:8]
+        names = list(dict.fromkeys(close if scored[0][0] >= 1 else []))
+        text = f"Several programs match: {', '.join(close)}. Use the exact name."
+        raise Unclear(text, names) if names else ToolError(text)
     return scored[0][1]
 
 
@@ -193,6 +203,7 @@ class Toolbox:
         self.moved: list[tuple[Path, Path]] = []  # the last move, so it can be undone
         self._apps: list[dict] | None = None
         self._programs: list[dict] | None = None
+        self.choose: Callable | None = None  # asks the user which one is meant
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
             Tool(
@@ -423,7 +434,7 @@ class Toolbox:
         return self._apps
 
     def _start_app(self, name: str) -> Plan:
-        app = best_match(name, self.apps())
+        app = self._which(name, self.apps())
 
         def run():
             windows.start_app(app["AppID"])
@@ -433,6 +444,16 @@ class Toolbox:
             named=app["Name"], spoken=f"Start {app['Name']}?",
         ))
 
+    def _which(self, name: str, choices: list[dict]) -> dict:
+        """The one program that is meant. Asks the user if the name fits several."""
+        try:
+            return best_match(name, choices)
+        except Unclear as unclear:
+            if not self.choose:
+                raise
+            picked = self.choose(f"Which {name.strip()}?", unclear.names, f"program:{name}")
+            return next(c for c in choices if c["Name"] == picked)
+
     def program(self, name: str) -> dict | None:
         """The program file behind a spoken name, as {"Name", "Target"}."""
         if self._programs is None:
@@ -441,7 +462,9 @@ class Toolbox:
             except (OSError, ValueError, subprocess.SubprocessError):
                 return None
         try:
-            return best_match(name, self._programs)
+            return self._which(name, self._programs)
+        except Unclear:
+            raise
         except ToolError:
             return None
 

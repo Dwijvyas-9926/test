@@ -10,18 +10,21 @@
   --bg: #eceeeb; --surface: #f8f9f7; --raised: #ffffff; --ink: #18201c; --muted: #55625b;
   --line: #d2d8d3; --tick: #bcc5be; --accent: #0d6650; --accent-ink: #ffffff; --soft: #dbe9e2;
   --warn: #7a4d00; --warn-bg: #f7ecd3; --bad: #9c301b;
+  --ink-1: #0b7d61; --ink-2: #b06a00; --ink-3: #3a6fc4; --ink-4: #a24a86;
   --font: "Instrument Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #111513; --surface: #181d1a; --raised: #1f2521; --ink: #e6ebe7; --muted: #9aa8a0;
-  --line: #2b332e; --tick: #3c4740; --accent: #74c7a9; --accent-ink: #0c1a14; --soft: #1d3930;
-  --warn: #e6bb68; --warn-bg: #332912; --bad: #f0927d; color-scheme: dark; } }
+  --bg: #141916; --surface: #1a201d; --raised: #232a26; --ink: #e6ebe7; --muted: #9aa8a0;
+  --line: #303933; --tick: #47534b; --accent: #74c7a9; --accent-ink: #0c1a14; --soft: #1d3930;
+  --warn: #e6bb68; --warn-bg: #332912; --bad: #f0927d; color-scheme: dark;
+  --ink-1: #2f9d7e; --ink-2: #bd7f1e; --ink-3: #5a8bdc; --ink-4: #bf66a3; } }
 :root[data-theme="dark"] {
-  --bg: #111513; --surface: #181d1a; --raised: #1f2521; --ink: #e6ebe7; --muted: #9aa8a0;
-  --line: #2b332e; --tick: #3c4740; --accent: #74c7a9; --accent-ink: #0c1a14; --soft: #1d3930;
-  --warn: #e6bb68; --warn-bg: #332912; --bad: #f0927d; color-scheme: dark; }
+  --bg: #141916; --surface: #1a201d; --raised: #232a26; --ink: #e6ebe7; --muted: #9aa8a0;
+  --line: #303933; --tick: #47534b; --accent: #74c7a9; --accent-ink: #0c1a14; --soft: #1d3930;
+  --warn: #e6bb68; --warn-bg: #332912; --bad: #f0927d; color-scheme: dark;
+  --ink-1: #2f9d7e; --ink-2: #bd7f1e; --ink-3: #5a8bdc; --ink-4: #bf66a3; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
@@ -32,74 +35,104 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
 .app { display: grid; grid-template-columns: 208px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; }
-.rail { display: flex; flex-direction: column; padding: 22px 14px 16px; gap: 2px; border-right: 1px solid var(--line); }
-.brand { font-weight: 650; font-size: 19px; letter-spacing: -.015em; padding: 0 10px 20px; }
-.rail button { text-align: left; padding: 9px 10px; border-radius: 8px; color: var(--muted); font-weight: 500; min-height: 42px; }
-.rail button:hover { color: var(--ink); }
+.rail { display: flex; flex-direction: column; padding: 20px 12px 16px; gap: 2px; border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 18px; letter-spacing: -.015em; padding: 0 10px 22px; }
+.brand svg { width: 24px; height: 24px; flex: none; }
+.rail button { display: flex; gap: 7px; justify-content: space-between; align-items: center; text-align: left; padding: 8px 10px; border-radius: 7px; color: var(--muted); font-weight: 520; min-height: 40px; }
+.rail button:hover { color: var(--ink); background: color-mix(in srgb, var(--soft) 45%, transparent); }
 .rail button[aria-current="page"] { background: var(--soft); color: var(--ink); }
+.rail .count { font-size: 14px; font-variant-numeric: tabular-nums; }
 .rail .foot { margin-top: auto; padding: 0 10px; font-size: 14px; color: var(--muted); }
 .main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; background: var(--surface); height: 100%; }
-.page { overflow-y: auto; padding: 34px clamp(18px, 5vw, 56px) 28px; }
-.column { max-width: 720px; margin: 0 auto; }
+.page { overflow-y: auto; padding: 34px clamp(18px, 4vw, 48px) 40px; display: flex; flex-direction: column; }
+.column { width: 100%; max-width: 760px; margin: 0 auto; }
+.column.wide { max-width: 980px; }
 
-/* Talk */
-.hello h1 { font-size: clamp(27px, 4.4vw, 38px); font-weight: 560; letter-spacing: -.028em; line-height: 1.12; text-wrap: balance; }
-.hello p { color: var(--muted); margin-top: 12px; max-width: 54ch; }
-.tries { list-style: none; margin-top: 28px; border-top: 1px solid var(--line); }
-.tries button { width: 100%; text-align: left; padding: 13px 2px; border-bottom: 1px solid var(--line); border-radius: 0; min-height: 44px; }
-.tries button:hover { color: var(--accent); }
-.turn { margin-top: 26px; }
-.turn:first-child { margin-top: 0; }
-.asked { display: flex; justify-content: flex-end; }
-.asked p { background: var(--soft); padding: 10px 15px; border-radius: 14px 14px 4px 14px; max-width: 82%; white-space: pre-wrap; overflow-wrap: anywhere; }
-.steps { margin: 12px 0 0; list-style: none; color: var(--muted); font-size: 15px; }
-.steps li { padding: 2px 0 2px 20px; position: relative; overflow-wrap: anywhere; }
-.steps li::before { content: ""; position: absolute; left: 2px; top: 12px; width: 8px; height: 1.5px; background: var(--tick); }
+/* Talk: what happened is recorded along a ruled time line, like paper from a chart recorder */
+.hello { padding-top: clamp(0px, 4vh, 40px); }
+.hello h1 { font-size: clamp(30px, 4.4vw, 42px); font-weight: 560; letter-spacing: -.03em; line-height: 1.1; text-wrap: balance; }
+.hello > p { color: var(--muted); margin-top: 12px; max-width: 56ch; }
+.sheet { list-style: none; margin-top: 30px; }
+.sheet + .sheet { margin-top: 22px; }
+.sheet li { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 0 18px; border-top: 1px solid var(--line); align-items: baseline; }
+.sheet li:last-child { border-bottom: 1px solid var(--line); }
+.sheet span { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.sheet button, .sheet b { font-weight: 480; text-align: left; padding: 10px 0; min-height: 44px; overflow-wrap: anywhere; }
+.sheet button:hover { color: var(--accent); }
+.sheet button:focus-visible { outline-offset: -2px; }
+.log { position: relative; flex: 1 0 auto; --gutter: 80px; }
+.log::before { content: ""; position: absolute; left: var(--gutter); top: -34px; bottom: -40px; width: 9px; border-left: 1px solid var(--tick);
+  background: repeating-linear-gradient(var(--tick) 0 1px, transparent 1px 70px) 0 0 / 9px 100%, repeating-linear-gradient(var(--tick) 0 1px, transparent 1px 14px) 0 0 / 4px 100%; background-repeat: no-repeat; }
+.turn { position: relative; padding: 0 0 34px calc(var(--gutter) + 32px); }
+.at { position: absolute; left: 0; top: 2px; width: calc(var(--gutter) - 12px); font-size: 14px; line-height: 1.45; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.at b { display: block; font-weight: 480; color: var(--accent); }
+.asked { font-size: 17.5px; line-height: 1.42; font-weight: 600; letter-spacing: -.008em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { margin: 7px 0 0; list-style: none; color: var(--muted); font-size: 15px; }
+.steps li { padding: 2px 0; position: relative; overflow-wrap: anywhere; }
+.steps li::before, .said::before { content: ""; position: absolute; left: -32px; top: 12px; width: 15px; height: 2px; background: var(--muted); }
+.said { position: relative; margin-top: 9px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch; tab-size: 4; }
+.said::before { height: 9px; width: 9px; border-radius: 50%; background: var(--accent); left: -36px; top: 8px; }
 .busy .steps li:last-child::before { background: var(--accent); animation: tick 1s ease-in-out infinite alternate; }
-.said { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch; tab-size: 4; }
-.said.problem { color: var(--bad); }
-.under { margin-top: 8px; display: flex; gap: 16px; font-size: 15px; }
+.said.problem { color: var(--bad); } .said.problem::before { background: var(--bad); }
+.under { margin-top: 6px; display: flex; gap: 18px; font-size: 15px; }
 .link { color: var(--accent); font-weight: 550; min-height: 32px; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.note { margin-top: 22px; padding: 12px 15px; background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent); border-radius: 10px; white-space: pre-wrap; }
+.turn .under .link { opacity: .8; } .turn:hover .under .link, .turn .under .link:focus-visible { opacity: 1; }
+.note { padding: 11px 15px; background: var(--warn-bg); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Approval */
-.approval { max-width: 760px; margin: 0 auto 12px; background: var(--raised); border: 1px solid var(--warn); border-radius: 12px; padding: 16px 18px; }
+/* A question before something is sent or changed */
+.approval { max-width: 760px; margin: 0 auto 12px; background: var(--raised); border: 1px solid var(--warn); border-radius: 12px; padding: 15px 18px 14px; }
 .approval h2 { font-size: 17px; font-weight: 620; }
-.approval pre { margin: 10px 0 14px; max-height: 190px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 14.5px/1.5 var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.approval .detail { margin: 8px 0 12px; max-height: min(30vh, 220px); overflow: auto; }
+.approval dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; margin: 0; }
+.approval dt { color: var(--muted); } .approval dd { margin: 0; font-weight: 560; overflow-wrap: anywhere; }
+.approval pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.approval dl + pre { margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--line); }
+.approval pre.code { font: 14.5px/1.5 var(--mono); }
+.which ol { list-style: none; padding: 0; display: grid; gap: 6px; }
+.which li button { width: 100%; min-height: 46px; display: grid; grid-template-columns: 24px auto minmax(0, 1fr); gap: 10px; align-items: baseline; text-align: left; padding: 9px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.which li button:hover, .which li button:focus-visible { border-color: var(--accent); }
+.which i { font-style: normal; color: var(--muted); } .which b { font-weight: 580; overflow-wrap: anywhere; } .which small { color: var(--muted); font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .approval .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .approval label { font-size: 15px; color: var(--muted); display: flex; gap: 8px; align-items: center; margin-right: auto; min-height: 44px; }
 .button { min-height: 44px; padding: 0 18px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised); font-weight: 560; }
-.button:hover { border-color: var(--tick); }
+.button:hover { border-color: var(--muted); }
 .button.main-action { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.button.main-action:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 .button:disabled { opacity: .55; cursor: default; }
 
-/* The dock: one instrument strip, with the trace of what is heard or said */
-.dock { border-top: 1px solid var(--line); background: var(--bg); padding: 14px clamp(14px, 4vw, 40px) 16px; }
+/* The dock. Its upper edge is the trace of what is heard or said, flat while resting. */
+.dock { position: relative; background: var(--bg); padding: 26px clamp(18px, 4vw, 48px) 18px; }
+.dock .trace { position: absolute; left: 0; right: 0; top: -14px; height: 34px; pointer-events: none; }
+.trace canvas { width: 100%; height: 100%; display: block; }
 .strip { max-width: 760px; margin: 0 auto; }
-.scope { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 14px; align-items: center; }
-.mic { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--tick); background: var(--raised); display: grid; place-items: center; }
-.mic svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.type { display: flex; gap: 10px; align-items: center; background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 7px; }
+.type:focus-within { border-color: var(--accent); }
+.mic { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--tick); background: var(--raised); display: grid; place-items: center; flex: none; position: relative; }
+.mic svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .mic:hover { border-color: var(--accent); color: var(--accent); }
 [data-voice="listening"] .mic { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 [data-voice="muted"] .mic, [data-voice="off"] .mic { color: var(--muted); }
-.trace { position: relative; height: 46px; }
-.trace canvas { width: 100%; height: 100%; display: block; }
-.state { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; color: var(--muted); margin: 2px 0 10px 66px; min-height: 23px; }
-.state .heard { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.type { display: flex; gap: 8px; }
-.type input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-.type input::placeholder { color: var(--muted); }
-.type input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.entry { position: relative; flex: 1; min-width: 0; height: 46px; }
+.entry input { width: 100%; height: 100%; padding: 0 6px; border: 0; background: none; outline: none; font-size: 17px; }
+.heard { position: absolute; inset: 0; padding: 0 7px; display: flex; align-items: center; pointer-events: none; color: var(--muted); font-size: 17px; white-space: nowrap; overflow: hidden; }
+.heard span { overflow: hidden; text-overflow: ellipsis; }
+[data-voice="listening"] .heard span { text-overflow: clip; } .heard span.cut { mask-image: linear-gradient(90deg, transparent, #000 26px); }
+.entry input:not(:placeholder-shown) + .heard { visibility: hidden; }
+.app:is([data-voice="listening"], [data-voice="speaking"]) .heard { color: var(--ink); }
+.type .link { font-size: 15px; white-space: nowrap; min-height: 44px; padding: 0 4px; }
+.voice-note { margin: 9px 4px 0; font-size: 15px; color: var(--muted); }
 
 /* Lists and settings */
 .page h1 { font-size: 27px; font-weight: 580; letter-spacing: -.02em; }
 h2.head { font-size: 17px; font-weight: 620; margin: 34px 0 4px; }
 .lead { color: var(--muted); margin-top: 6px; max-width: 60ch; white-space: pre-wrap; }
 .list { list-style: none; border-top: 1px solid var(--line); margin-top: 10px; }
+.list .x { opacity: .75; } .list li:hover .x, .list .x:focus-visible { opacity: 1; }
 .list li { display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .list li > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .list small { color: var(--muted); font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.list span small { display: block; white-space: normal; line-height: 1.35; padding-bottom: 2px; }
 .list .x { color: var(--muted); font-size: 15px; min-width: 44px; min-height: 36px; }
 .list .x:hover { color: var(--bad); }
 .check { width: 22px; height: 22px; border: 1.5px solid var(--tick); border-radius: 6px; flex: none; }
@@ -119,8 +152,25 @@ h2.head { font-size: 17px; font-weight: 620; margin: 34px 0 4px; }
 .choice:has(input:checked) { border-color: var(--accent); background: var(--soft); }
 .choice input { accent-color: var(--accent); width: 19px; height: 19px; margin: 3px 0 0; flex: none; }
 input[type=range] { accent-color: var(--accent); width: 100%; min-height: 46px; }
-.choice b { font-weight: 620; } .choice small { display: block; color: var(--muted); font-size: 15px; }
-.savebar { position: sticky; bottom: -28px; background: var(--surface); border-top: 1px solid var(--line); margin-top: 32px; padding: 14px 0 28px; display: flex; gap: 14px; align-items: center; }
+.which b { font-weight: 620; } .which small { display: block; color: var(--muted); font-size: 15px; }
+.savebar { position: sticky; bottom: -40px; background: var(--surface); border-top: 1px solid var(--line); margin-top: 32px; padding: 14px 0 40px; display: flex; gap: 14px; align-items: center; }
+/* Today: the day as one ruled strip */
+.day { margin-top: 22px; }
+.day .blocks { position: relative; height: 34px; }
+.day .blocks i { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 2px; box-shadow: 0 0 0 1px var(--surface); background: var(--tick); }
+.day .blocks i:hover { filter: brightness(1.12); }
+.day .ruler { position: relative; height: 26px; border-top: 1px solid var(--tick); font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day .ruler span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; }
+.day .ruler span::before { content: ""; position: absolute; left: 50%; top: -6px; height: 6px; width: 1px; background: var(--tick); }
+.day .key { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 10px; font-size: 15px; }
+.day .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 7px; background: var(--tick); }
+.day .key small { color: var(--muted); font-size: 15px; margin-left: 5px; }
+.sides { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 52px; align-items: start; }
+.facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 10px 0 0; } .facts dt { color: var(--muted); } .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 24px; margin: 18px 0 0; border-bottom: 1px solid var(--line); }
+.tabs button { min-height: 44px; color: var(--muted); font-weight: 540; border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; }
+.tabs button:hover { color: var(--ink); } .tabs button[aria-selected="true"] { color: var(--ink); border-color: var(--accent); }
+.panel { padding-top: 6px; } .panel > .head:first-child { margin-top: 22px; }
 .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 12px; }
 .meter i { display: block; height: 100%; width: 0; background: var(--accent); }
 
@@ -132,7 +182,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; min-height: 46px; 
 /* The small bar shown over other programs */
 body.bar { background: var(--surface); overflow: hidden; }
 .barbox { height: 100%; padding: 12px 16px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border: 1px solid var(--line); }
-.barbox .scope { grid-template-columns: 40px minmax(0, 1fr); gap: 12px; }
+.barbox .scope { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; }
 .barbox .mic { width: 40px; height: 40px; } .barbox .trace { height: 40px; }
 .barbox .words { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15.5px; line-height: 1.42; padding-top: 6px; }
 /* Listening, wherever the user is: one line, with a ring that pulses */
@@ -145,10 +195,14 @@ body.bar { background: var(--surface); overflow: hidden; }
 .small [data-voice="listening"] .mic::before, .small [data-voice="listening"] .mic::after { content: ""; position: absolute; inset: -1px; border-radius: 50%; border: 2px solid var(--accent); animation: ring 1.7s cubic-bezier(.2,.6,.35,1) infinite; }
 .small .barbox .mic::after { animation-delay: .85s !important; }
 @keyframes ring { from { transform: scale(1); opacity: .75; } to { transform: scale(1.62); opacity: 0; } }
-.barbox .approval { margin: 6px 0 0; border: 0; padding: 0; background: none; }
-.barbox .approval pre { max-height: 118px; margin: 6px 0 8px; }
+.barbox .approval { margin: 0; border: 0; padding: 0; background: none; height: 100%; display: flex; flex-direction: column; }
+/* A question takes the whole bar, and its buttons are always in view */
+.asks .barbox { grid-template-rows: minmax(0, 1fr); } .asks .barbox .scope, .asks .barbox .words { display: none; } .asks #approvals { min-height: 0; }
+.asks .barbox .button, .asks .barbox label { min-height: 38px; } .asks .barbox .approval dl + pre { margin-top: 4px; padding-top: 4px; }
+.barbox .which ol { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; } .barbox .which li { max-width: 100%; } .barbox .which li button { min-height: 38px; padding: 6px 12px; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; } .barbox .which:not(.alike) small { display: none; } .barbox .which:not(.alike) li button { grid-template-columns: auto auto; }
+.barbox .approval .detail { flex: 1; min-height: 0; max-height: none; margin: 4px 0 8px; }
 
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 11px 17px; border-radius: 9px; z-index: 9; max-width: min(92vw, 480px); }
+.toast { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 11px 17px; border-radius: 9px; z-index: 9; max-width: min(92vw, 480px); }
 @keyframes tick { from { transform: scaleX(.35); transform-origin: left; } to { transform: scaleX(1.15); transform-origin: left; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (max-width: 760px) {
@@ -158,16 +212,19 @@ body.bar { background: var(--surface); overflow: hidden; }
   .rail button { white-space: nowrap; min-height: 44px; padding: 9px 12px; }
   .two { grid-template-columns: 1fr; }
   .page { padding-top: 24px; }
-  .state { margin-left: 0; }
+  .log { --gutter: 70px; } .log::before { top: -24px; } .turn { padding-left: calc(var(--gutter) + 24px); }
+  .steps li::before { left: -24px; width: 11px; } .said::before { left: -28px; }
+  .sheet li { grid-template-columns: 86px minmax(0, 1fr); } .type #mute { display: none; }
 }
+@media (max-width: 940px) { .sides { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
 <div class="app" id="app" data-voice="off">
   <nav class="rail" aria-label="Pages">
-    <div class="brand">Benchmate</div>
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5.5" fill="#0d6650"/><path d="M3 12.8h3.8L9 7.5l3 10.6 3-12.8 2.3 7.5H21" fill="none" stroke="#f8f9f7" stroke-width="1.9" stroke-linejoin="round"/></svg>Benchmate</div>
     <button data-page="talk" aria-current="page">Talk</button>
-    <button data-page="today">Today</button>
+    <button data-page="today">Today<span class="count" id="count"></span></button>
     <button data-page="memory">Memory</button>
     <button data-page="routines">Routines</button>
     <button data-page="settings">Settings</button>
@@ -176,17 +233,16 @@ body.bar { background: var(--surface); overflow: hidden; }
   <main class="main">
     <section class="page" id="page"><div class="column" id="view"></div></section>
     <footer class="dock">
+      <div class="trace"><canvas id="trace" aria-hidden="true"></canvas></div>
       <div id="approvals" aria-live="assertive"></div>
       <div class="strip">
-        <div class="scope">
-          <button class="mic" id="mic" aria-label="Talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
-          <div class="trace"><canvas id="trace" aria-hidden="true"></canvas></div>
-        </div>
-        <div class="state"><span class="heard" id="heard" aria-live="polite"></span><button class="link" id="mute"></button></div>
         <form class="type" id="form">
-          <input id="text" autocomplete="off" aria-label="Type a request" placeholder="Or type a request">
+          <button type="button" class="mic" id="mic" aria-label="Talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
+          <div class="entry"><input id="text" autocomplete="off" aria-label="Type a request" placeholder=" "><div class="heard"><span id="heard" aria-live="polite"></span></div></div>
+          <button type="button" class="link" id="mute"></button>
           <button type="button" class="button main-action" id="send">Send</button>
         </form>
+        <p class="voice-note" id="voice-note" hidden></p>
       </div>
     </footer>
   </main>
@@ -236,10 +292,10 @@ function draw() {
   c.stroke();
   phase += still ? 0 : .22;
   c.strokeStyle = css.getPropertyValue(active ? "--accent" : "--muted"); c.lineWidth = active ? 2 : 1.4; c.lineJoin = "round"; c.beginPath();
-  const middle = h / 2 - 3, n = 180;
+  const middle = h / 2 - 3, n = Math.max(180, Math.round(w / 3));
   for (let i = 0; i <= n; i++) {
-    const at = i / n, level = history[Math.min(89, Math.floor(at * 90))];
-    let y = Math.sin(i * .55 + phase * 3) * Math.sin(i * .13 + phase) * level * h * .46;
+    const at = i / n, level = history[Math.min(89, Math.floor(at * 90))];  // newest on the right
+    let y = Math.sin(at * 99 + phase * 3) * Math.sin(at * 23.4 + phase) * level * h * .46;
     if (state.voice === "thinking") y += Math.sin(at * Math.PI * 6 - phase * 1.6) * 3.2 * Math.sin(at * Math.PI);
     c[i ? "lineTo" : "moveTo"](at * w, middle + y);
   }
@@ -250,13 +306,17 @@ const wake = () => (state.hello.wake || "hey jarvis").replace(/\b\w/g, c => c.to
 function paintVoice() {
   document.querySelectorAll("[data-voice]").forEach(n => n.dataset.voice = state.voice);
   const words = {
-    off: state.hello.voice_note || (state.hello.voice_ready ? "Voice is off" : "Voice is not installed yet"),
-    muted: "Microphone paused", asleep: state.notes ? `Taking notes. Say "${wake()}, stop taking notes"` : `Say "${wake()}", or tap the microphone`, listening: "Listening",
+    off: "Type a request",
+    muted: "Microphone paused. Type a request", asleep: state.notes ? `Taking notes. Say "${wake()}, stop taking notes"` : `Say "${wake()}", or type`, listening: "Listening",
     thinking: "Working", speaking: "Speaking",
   };
   const heard = $("#heard");
   if (heard) heard.textContent = state.partial && state.voice !== "asleep" ? state.partial : words[state.voice] || "";
-  if (heard) heard.title = heard.textContent;
+  if (heard) {  // the newest words are the ones to see
+    heard.title = heard.textContent; heard.scrollLeft = state.voice === "listening" ? heard.scrollWidth : 0; heard.classList.toggle("cut", heard.scrollLeft > 0);
+  }
+  const note = $("#voice-note");
+  if (note) { note.textContent = state.voice === "off" ? state.hello.voice_note || (state.hello.voice_ready ? "Voice is off. Turn it on in Settings." : "") : ""; note.hidden = !note.textContent; }
   const mute = $("#mute");
   if (mute) {
     mute.hidden = state.voice === "off" && state.hello.voice_ready;
@@ -272,12 +332,15 @@ function toast(text) {
 
 /* Talk */
 const tries = [
-  "Open Bambu Studio and import test.stl",
-  "Export the AVION design from Fusion 360 as STEP",
-  "Tell me when the print is sliced",
-  "Log that the new prop gave 620 grams of thrust",
-  "Take notes of this lecture",
+  ["Programs", "Open Bambu Studio and import test.stl"],
+  ["Across apps", "Export the AVION design from Fusion as STEP and send it to Ravi on WhatsApp"],
+  ["Files", "Move all PDFs from Downloads to Documents"],
+  ["Clipboard", "What did I copy earlier?"],
+  ["Waiting", "Tell me when the print is sliced"],
+  ["Projects", "Log that the new prop gave 620 grams of thrust"],
 ];
+const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const stamp = () => el("div", { className: "at", textContent: clock(Date.now()) });
 function turn(id) {
   let t = state.turns.get(id);
   if (t) return t;
@@ -289,7 +352,7 @@ function turn(id) {
 function put(node) {
   if (isBar) return;
   if (state.page === "talk") {
-    $("#view .hello")?.remove();
+    $("#view .hello")?.remove(); $("#view").className = "column log";
     const page = $("#page"), near = page.scrollHeight - page.scrollTop - page.clientHeight < 160;
     if (node && !node.isConnected) $("#view").append(node);
     if (near || !page.dataset.moved) page.scrollTop = page.scrollHeight;
@@ -298,9 +361,9 @@ function put(node) {
 const on = {
   busy(e) {
     state.turns.delete(e.task);
-    const t = turn(e.task); state.current = e.task; t.request = e.text;
+    const t = turn(e.task); state.current = e.task; t.request = e.text; t.began = Date.now(); t.waited = false;
     t.node.classList.add("busy");
-    t.node.append(el("div", { className: "asked" }, el("p", { textContent: e.text })));
+    t.node.append(stamp(), el("p", { className: "asked", textContent: e.text }));
     put(t.node); buttons(); $("#page") && ($("#page").scrollTop = 1e9); words(e.text, true);
   },
   step(e) {
@@ -317,14 +380,23 @@ const on = {
     const t = turn(e.task);
     if (t.live && t.live.textContent.trim() === e.text.trim()) t.live = null;
     else { t.live = null; t.node.append(el("p", { className: "said", textContent: e.text })); }
-    if (e.repeatable) t.node.append(el("div", { className: "under" },
-      el("button", { className: "link", textContent: "Save as routine", on: { click: ev => nameRoutine(ev.target, e.task) } })));
+    t.node.append(el("div", { className: "under" },
+      el("button", { className: "link", textContent: "Copy", on: { click: async ev => { try { await navigator.clipboard.writeText(e.text); ev.target.textContent = "Copied"; } catch { ev.target.textContent = "Select it and press Ctrl+C"; } setTimeout(() => ev.target.textContent = "Copy", 1600); } } }),
+      e.repeatable && el("button", { className: "link", textContent: "Save as routine", on: { click: ev => nameRoutine(ev.target, e.task) } })));
     put(t.node); words(e.text);
   },
-  error(e) { const t = turn(e.task); t.live = null; t.node.append(el("p", { className: "said problem", textContent: e.text })); put(t.node); words(e.text); },
-  idle(e) { state.turns.get(e.task)?.node.classList.remove("busy"); buttons(); },
+  error(e) { const t = turn(e.task); t.live = null; t.node.append(el("p", { className: "said problem", textContent: e.text }));
+    if (t.request) t.node.append(el("div", { className: "under" }, el("button", { className: "link", textContent: "Try again", on: { click: () => ask(t.request) } })));
+    put(t.node); words(e.text); },
+  idle(e) {
+    const t = state.turns.get(e.task); if (!t) return buttons();
+    // Left out when it had to wait for an answer: that time is the user's, not the program's.
+    if (t.node.classList.contains("busy") && !t.waited) { const s = (Date.now() - t.began) / 1000; $(".at", t.node).append(el("b", { title: "How long it took", textContent: s < .1 ? "instant" : s < 60 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min` })); }
+    t.node.classList.remove("busy"); buttons();
+  },
   notice(e) { note(e.text); }, reminder(e) { note(e.text); },
-  approval(e) { state.questions.set(e.id, e); paintQuestions(); },
+  approval(e) { state.questions.set(e.id, e); for (const t of state.turns.values()) t.waited = true; paintQuestions(); },
+  choice(e) { on.approval({ ...e, choice: true }); },
   withdraw(e) { state.questions.delete(e.id); paintQuestions(); },
   answered(e) { state.questions.delete(e.id); paintQuestions(); },
   status(e) { state.status = e.text; paintStatus(); },
@@ -337,7 +409,7 @@ const on = {
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) $("#mic").animate([{ transform: "scale(.55)" }, { transform: "scale(1.12)", offset: .6 }, { transform: "scale(1)" }], { duration: 340, easing: "ease-out" });
   },
   bar(e) { document.body.classList.toggle("small", e.small); words(state.shown || "", state.mine); },
-  changed() { if (["today", "memory", "routines"].includes(state.page)) show(state.page); },
+  changed() { count(); if (["today", "memory", "routines"].includes(state.page)) show(state.page); },
   async settings() { state.hello = await call("hello"); paintVoice(); },
   download(e) { state.download = e; paintDownload(); },
   taking_notes(e) { state.notes = e.on; paintVoice(); },
@@ -359,7 +431,7 @@ function buttons() {
   send.textContent = stop ? "Stop" : "Send"; send.classList.toggle("main-action", !stop);
 }
 function note(text) {
-  const box = el("p", { className: "note", textContent: text }); state.order.push(box); put(box); words(text);
+  const box = el("article", { className: "turn" }, stamp(), el("p", { className: "note", textContent: text })); state.order.push(box); put(box); words(text);
 }
 function nameRoutine(button, task) {
   const input = el("input", { className: "input", placeholder: "Name it, like: start work" });
@@ -369,21 +441,45 @@ function nameRoutine(button, task) {
   } } }, input, el("button", { className: "button", textContent: "Save" }));
   button.parentNode.replaceWith(row); input.focus();
 }
+async function count() {
+  const place = $("#count"); if (!place) return;
+  const d = await call("lists"), n = d.todos.length + d.reminders.length;
+  place.textContent = n || ""; place.title = n ? `${d.todos.length} to do, ${d.reminders.length} reminders` : "";
+}
 
 function paintQuestions() {
   const place = $("#approvals"); place.replaceChildren();
   const [q] = state.questions.values();
-  if (isBar) { $(".words").hidden = Boolean(q); }
+  if (isBar) document.body.classList.toggle("asks", Boolean(q));
   if (!q) return;
   const always = el("input", { type: "checkbox" });
   const more = state.questions.size > 1 ? ` (${state.questions.size} waiting)` : "";
+  if (q.choice) return place.append(choiceCard(q, more, always));
+  // "To: Ravi" and the like are shown as such, and the rest as it will be sent.
+  const parts = q.detail.split("\n"), told = [];
+  while (parts.length && /^[A-Z][a-z]{1,9}: \S/.test(parts[0])) { const [k, ...v] = parts.shift().split(": "); told.push(el("dt", { textContent: k }), el("dd", { textContent: v.join(": ") })); }
+  const rest = parts.join("\n").trim();
   // Never focused by itself: a key pressed while typing must not approve something.
   place.append(el("div", { className: "approval", role: "group" },
-    el("h2", { textContent: q.title + more }), el("pre", { textContent: q.detail }),
+    el("h2", { textContent: q.title + more }), el("div", { className: "detail" }, told.length && el("dl", {}, ...told), rest && el("pre", { className: /command/i.test(q.title) ? "code" : "", textContent: rest })),
     el("div", { className: "row" },
       q.always ? el("label", {}, always, "Always allow this") : el("label", { textContent: q.careful ? "Needs a click" : state.voice === "off" ? "" : 'Click, or say "yes" or "no"' }),
       el("button", { className: "button", textContent: "Decline", on: { click: () => call("answer", q.id, false) } }),
       el("button", { className: "button main-action", textContent: "Approve", on: { click: () => call("answer", q.id, true, always.checked) } }))));
+}
+
+// "Which Ravi?" The numbers are there to be said: "the second one".
+function choiceCard(q, more, always) {
+  const none = el("button", { className: "button", textContent: q.options.length ? "None of these" : "Cancel", on: { click: () => call("answer", q.id, false) } });
+  const same = new Set(q.options.map(o => o.label)).size < q.options.length;
+  const input = el("input", { className: "input", placeholder: "Your answer", "aria-label": q.title });
+  const send = ev => { ev.preventDefault(); if (input.value.trim()) call("ask", input.value.trim()); };
+  return el("div", { className: `approval which${same ? " alike" : ""}`, role: "group", "aria-label": q.title },
+    el("h2", { textContent: q.title + more }),
+    q.options.length
+      ? el("ol", { className: "detail" }, ...q.options.map((o, i) => el("li", {}, el("button", { title: o.detail, on: { click: () => call("pick", q.id, i, always.checked) } }, el("i", { textContent: i + 1 }), el("b", { textContent: o.label }), o.detail && el("small", { textContent: o.detail })))))
+      : el("form", { className: "addrow detail", on: { submit: send } }, input, el("button", { className: "button main-action", textContent: "Send" })),
+    el("div", { className: "row" }, q.remember ? el("label", {}, always, "Always mean this one") : el("label", { textContent: state.voice === "off" ? "" : q.options.length ? "Click, or say its name or number" : "Or say it" }), none));
 }
 
 /* The other pages */
@@ -397,23 +493,27 @@ const adder = (what, hint) => { const input = el("input", { className: "input", 
   return el("form", { className: "addrow", on: { submit: async ev => { ev.preventDefault(); if (input.value.trim()) await call("change", what, input.value.trim()); } } }, input, el("button", { className: "button", textContent: "Add" })); };
 const head = text => el("h2", { className: "head", textContent: text });
 const pages = {
-  talk() {
+  async talk() {
     const hour = new Date().getHours(), part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
     if (state.order.length) return state.order;
+    const d = await call("lists");
+    const next = [...d.reminders.map(r => [r.at, r.text]), ...d.todos.filter(t => t.due).map(t => [t.due, t.text])].sort((a, b) => a[0] - b[0]).slice(0, 3);
     return [el("div", { className: "hello" },
       el("h1", { textContent: `Good ${part}${state.hello.name ? ", " + state.hello.name : ""}.` }),
-      el("p", { textContent: "Ask out loud or type. I work in your programs, browser, files, WhatsApp and email, and check with you before anything is sent, bought or deleted." }),
-      el("ul", { className: "tries" }, ...tries.map(t => el("li", {}, el("button", { textContent: t, on: { click: () => ask(t) } })))))];
+      el("p", { textContent: "Ask out loud or type. I work in your programs, browser, files, WhatsApp and email, and check with you before anything is sent or deleted." }),
+      next.length && el("ul", { className: "sheet" }, ...next.map(([at, text]) => el("li", {}, el("span", { textContent: when(at) }), el("b", { textContent: text })))),
+      el("ul", { className: "sheet", "aria-label": "Things to try" }, ...tries.map(([kind, t]) => el("li", {}, el("span", { textContent: kind }), el("button", { textContent: t, title: "Put this in the box", on: { click: () => { $("#text").value = t; $("#text").focus(); buttons(); } } })))))];
   },
   async today() {
     const d = await call("lists");
-    return [el("h1", { textContent: "Today" }), d.today && el("p", { className: "lead", textContent: d.today }),
-      head("To do"), list(d.todos.map(t => [el("button", { className: "check", "aria-label": `Done: ${t.text}`, on: { click: () => call("change", "todo_done", t.id) } }), span(t.text), t.due && small(when(t.due)), remove("todo_remove", t.id)]), "Nothing on your list."),
-      adder("add_todo", "Add something, like: submit the report by Friday"),
-      head("Reminders"), list(d.reminders.map(r => [span(r.text), small(when(r.at)), remove("reminder_remove", r.id)]), 'None set. Say "remind me in 20 minutes to check the print".'),
+    const done = d.today.split("\n").find(x => x.startsWith("Finished:"));
+    return [el("h1", { textContent: new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }) }), dayStrip(d), done && el("p", { className: "lead", textContent: done }),
+      el("div", { className: "sides" }, el("div", {}, head("To do"), list(d.todos.map(t => [el("button", { className: "check", "aria-label": `Done: ${t.text}`, on: { click: () => call("change", "todo_done", t.id) } }), el("span", {}, t.text, t.due && small(when(t.due))), remove("todo_remove", t.id)]), "Nothing on your list."),
+      adder("add_todo", "Add something, like: submit the report by Friday")), el("div", {},
+      head("Reminders"), list(d.reminders.map(r => [el("span", {}, r.text, small(when(r.at))), remove("reminder_remove", r.id)]), 'None set. Say "remind me in 20 minutes to check the print".'),
       head("Notes"), list(d.notes.map(n => [span(n.text), remove("note_remove", n.id)]), 'None yet. Say "note that" and then anything.'),
-      adder("add_note", "Write a note"),
-      head("Laptop"), el("p", { className: "lead", textContent: d.laptop })];
+      adder("add_note", "Write a note"))),
+      head("Laptop"), el("dl", { className: "facts" }, ...d.laptop.split("\n").filter(Boolean).flatMap(x => { const i = x.indexOf(": "); return [el("dt", { textContent: i > 0 ? x.slice(0, i) : "" }), el("dd", { textContent: i > 0 ? x.slice(i + 2) : x })]; }))];
   },
   async memory() {
     const d = await call("lists");
@@ -421,7 +521,7 @@ const pages = {
       list(d.facts.map(f => [span(f.text), remove("fact_remove", f.id, "Forget")]), "Nothing yet."), adder("add_fact", "Tell me something, like: my board is an ESP32-S3"),
       head("What you work on"), el("p", { className: "lead", textContent: d.timeline ? "I note which window is in front, so you can ask \"where was I?\". Private browser windows are skipped, and it is deleted after 30 days." : "Off. Turn it on in Settings to ask \"where was I?\" and \"what did I do today?\"." }),
       d.timeline && el("button", { className: "link", textContent: "Delete this history", on: { click: async () => { await call("change", "forget_activity", null); toast("Deleted."); } } }),
-      head("Always allowed"), list(d.allowed.map(k => [span(k.replace(/^(app|site|work):/, (_, a) => ({ app: "Start ", site: "Open ", work: "Work in " })[a])), remove("allowed_remove", k)]), "Nothing. I ask the first time for each program and site.")];
+      head("Always allowed"), list(d.allowed.map(k => [span(k.replace(/^means:(\w+):([^=]+)=(.*)$/, (_, what, said, meant) => `“${said}” means ${meant}`).replace(/^(app|site|work):/, (_, a) => ({ app: "Start ", site: "Open ", work: "Work in " })[a])), remove("allowed_remove", k)]), "Nothing. I ask the first time for each program and site.")];
   },
   async routines() {
     const d = await call("lists");
@@ -432,11 +532,27 @@ const pages = {
   },
   settings: settingsPage,
 };
+/* The day as one strip: which program was in front, and when */
+function dayStrip(d) {
+  const { blocks, spent } = d.strip || {};
+  if (!blocks?.length) return el("p", { className: "lead", textContent: d.timeline ? "Your day is drawn here once you have worked a little." : "Turn on \"Remember which windows I work in\" in Settings to see your day drawn here." });
+  const hour = 3600, day = new Date().setHours(0, 0, 0, 0) / 1000, from = day + Math.floor((blocks[0][1] - day) / hour) * hour;
+  const to = Math.max(day + Math.ceil((Date.now() / 1000 - day) / hour) * hour, from + 4 * hour), part = t => `${(t - from) / (to - from) * 100}%`;
+  const names = Object.keys(spent), top = new Set(names.slice(0, 4)), inks = new Map();
+  for (const [name] of blocks) if (top.has(name) && !inks.has(name)) inks.set(name, `var(--ink-${inks.size + 1})`);
+  const every = Math.max(1, Math.ceil((to - from) / hour / 8)), marks = [];
+  for (let t = from + every * hour; t < to; t += every * hour) marks.push(el("span", { textContent: new Date(t * 1000).toLocaleTimeString([], { hour: "numeric" }), style: `left:${part(t)}` }));
+  return el("div", { className: "day" },
+    el("div", { className: "blocks", role: "img", "aria-label": names.map(n => `${n} ${spent[n]}`).join(", ") }, ...blocks.map(([name, a, b]) => el("i", { title: `${name}, ${clock(a * 1000)} to ${clock(b * 1000)}`, style: `left:${part(a)};width:calc(${(b - a) / (to - from) * 100}% - 1px);background:${inks.get(name) || "var(--tick)"}` }))),
+    el("div", { className: "ruler", "aria-hidden": "true" }, ...marks),
+    el("ul", { className: "key" }, ...names.slice(0, 6).map(n => el("li", {}, el("i", { style: `background:${inks.get(n) || "var(--tick)"}` }), n, el("small", { textContent: spent[n] })))));
+}
 async function show(name) {
   state.page = name;
   document.querySelectorAll(".rail button").forEach(b => b.dataset.page === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   const made = await pages[name]();
   if (state.page !== name) return;
+  $("#view").className = `column${name === "talk" && state.order.length ? " log" : name === "today" ? " wide" : ""}`;
   $("#view").replaceChildren(...made.filter(Boolean));
   $("#page").scrollTop = name === "talk" && state.order.length ? 1e9 : 0;
 }
@@ -496,19 +612,26 @@ function paintDownload() {
 async function settingsPage() {
   const s = await call("settings"), ai = aiChoice(s), mail = el("input", { type: "password", autocomplete: "off" }), result = el("span", { className: "lead", role: "status" });
   setTimeout(paintDownload);
-  return [el("h1", { textContent: "Settings" }),
-    head("You and me"), field("What should I call you?", text(s, "name")), 
-    head("Voice"), downloadBox(), toggle(s, "voice", "Listen and speak"), field("Wake phrase", wakeInput(s), "Two words or more. Separate several with commas."),
-    ...voiceParts(s), toggle(s, "follow_up", "Keep listening for a moment after I answer", "So you can go on without repeating the wake phrase."),
-    head("Which AI thinks"), ai.node,
-    head("Email"), el("div", { className: "two" }, field("Address", text(s, "email_address")), field("App password", mail, s.email_ready ? "Saved. Paste a new one to replace it." : "")), field("Mail server", text(s, "email_server")),
-    el("p", { className: "lead", textContent: "Gmail needs an app password, not your normal one." }), el("button", { type: "button", className: "link", textContent: "Make a Gmail app password", on: { click: () => call("open_link", "https://myaccount.google.com/apppasswords") } }),
-    head("What I may use"), folderField(s, "folders", "Folders", "I only touch files in these."), folderField(s, "blocked_folders", "Private folders inside those", "Always off-limits."), folderField(s, "projects", "Projects to watch", "So I can say what changed since it last worked."), field("Your websites", lines(s, "websites"), "I tell you when one is down."),
-    toggle(s, "web", "Search and browse the web"),
-    head("On this laptop"), toggle(s, "startup", "Start with Windows", "So the wake phrase works whenever the laptop is on."), toggle(s, "timeline", "Remember which windows I work in", "Only on this laptop, for \"where was I?\"."), toggle(s, "clipboard_history", "Remember what I copied lately", "Only until Benchmate closes. Passwords are left out. Works after a restart."),
-    el("div", { className: "two" }, field("Hotkey to talk", text(s, "hotkey"), "Works after a restart."), field("Browser I work in", pick(s, "browser", ["edge", "chrome"]))),
-    head("More"), el("div", { className: "under" }, el("button", { type: "button", className: "link", textContent: "Use from the Claude app", on: { click: async () => toast(await call("connect_claude")) } }), el("button", { type: "button", className: "link", textContent: "Open data folder and action log", on: { click: () => call("open_data") } })),
-    el("p", { className: "lead", textContent: `Benchmate ${state.hello.version}` }), state.hello.newer && updateButton(),
+  const parts = {
+    "Voice": [field("What should I call you?", text(s, "name")), field("Wake phrase", wakeInput(s), "Two words or more. Separate several with commas."), toggle(s, "voice", "Listen and speak"),
+      toggle(s, "follow_up", "Keep listening for a moment after I answer", "So you can go on without repeating the wake phrase."), ...voiceParts(s), downloadBox()],
+    "AI": [head("Which AI thinks"), ai.node],
+    "Email": [el("p", { className: "lead", style: "margin-top:18px", textContent: "So I can read and send mail. Gmail needs an app password, not your normal one." }), el("button", { type: "button", className: "link", textContent: "Make a Gmail app password", on: { click: () => call("open_link", "https://myaccount.google.com/apppasswords") } }),
+      el("div", { className: "two" }, field("Address", text(s, "email_address")), field("App password", mail, s.email_ready ? "Saved. Paste a new one to replace it." : "")), field("Mail server", text(s, "email_server"))],
+    "Files and web": [folderField(s, "folders", "Folders I may use", "I only touch files in these."), folderField(s, "blocked_folders", "Private folders inside those", "Always off-limits."), folderField(s, "projects", "Projects to watch", "So I can say what changed since it last worked."),
+      field("Your websites", lines(s, "websites"), "I tell you when one is down."), toggle(s, "web", "Search and browse the web"), field("Browser I work in", pick(s, "browser", ["edge", "chrome"]))],
+    "This laptop": [toggle(s, "startup", "Start with Windows", "So the wake phrase works whenever the laptop is on."), toggle(s, "timeline", "Remember which windows I work in", "Only on this laptop. It draws your day and answers \"where was I?\"."), toggle(s, "clipboard_history", "Remember what I copied lately", "Only until Benchmate closes. Passwords are left out. Works after a restart."),
+      field("Hotkey to talk", text(s, "hotkey"), "Works after a restart."),
+      el("div", { className: "under", style: "margin-top:22px" }, el("button", { type: "button", className: "link", textContent: "Use from the Claude app", on: { click: async () => toast(await call("connect_claude")) } }), el("button", { type: "button", className: "link", textContent: "Open data folder and action log", on: { click: () => call("open_data") } })),
+      el("p", { className: "lead", textContent: `Benchmate ${state.hello.version}` }), state.hello.newer && updateButton()],
+  };
+  const names = Object.keys(parts), tabs = el("div", { className: "tabs", role: "tablist" });
+  const panels = names.map(n => el("div", { className: "panel", role: "tabpanel", "aria-label": n }, ...parts[n].filter(Boolean)));
+  const open = n => { state.tab = n; panels.forEach((p, i) => p.hidden = names[i] !== n); [...tabs.children].forEach(b => { const on = b.textContent === n; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; }); };
+  tabs.append(...names.map((n, i) => el("button", { type: "button", role: "tab", textContent: n, on: { click: () => open(n), keydown: ev => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key]; if (step) { const to = (i + step + names.length) % names.length; open(names[to]); tabs.children[to].focus(); } } } })));
+  open(state.tab || names[0]);
+  return [el("h1", { textContent: "Settings" }), tabs, ...panels,
     el("div", { className: "savebar" }, el("button", { type: "button", className: "button main-action", textContent: "Save", on: { click: async ev => {
       ev.target.disabled = true; result.textContent = "Saving...";
       try { const secrets = ai.secrets(); if (mail.value.trim()) secrets.email = mail.value.trim();
@@ -534,7 +657,7 @@ async function firstRun() {
 function buildBar() {
   document.body.className = "bar small";
   document.body.replaceChildren(el("div", { className: "barbox", "data-voice": "off" },
-    el("div", { className: "scope" }, $("#mic"), el("div", { className: "trace" }, canvas)),
+    el("div", { className: "scope" }, $("#mic"), canvas.parentNode),
     el("div", { className: "words", "aria-live": "polite", title: "Open Benchmate", on: { click: () => call("open_window") } }), el("div", { id: "approvals" })));
 }
 function words(text, mine) {
@@ -544,16 +667,24 @@ function words(text, mine) {
   box.scrollLeft = small && mine ? box.scrollWidth : 0; box.classList.toggle("cut", box.scrollLeft > 0); if (mine) box.scrollTop = 0;
 }
 
+const voiceSettings = () => { state.tab = "Voice"; show("settings"); };
 async function begin(given) {
   bridge = given;
   if (isBar) buildBar();
-  $("#mic").onclick = () => state.voice === "off" ? (isBar ? call("open_window") : show("settings")) : ["speaking", "listening"].includes(state.voice) ? call("hush") : call("listen");
+  $("#mic").onclick = () => state.voice === "off" ? (isBar ? call("open_window") : voiceSettings()) : ["speaking", "listening"].includes(state.voice) ? call("hush") : call("listen");
   if (!isBar) {
-    $("#mute").onclick = () => state.voice === "off" ? show("settings") : call("mute", state.voice !== "muted");
+    $("#mute").onclick = () => state.voice === "off" ? voiceSettings() : call("mute", state.voice !== "muted");
     $("#text").oninput = buttons;
     const sendTyped = () => { const value = $("#text").value.trim(); if (value) { $("#text").value = ""; ask(value); } buttons(); return value; };
     $("#form").onsubmit = ev => ev.preventDefault();
-    $("#text").onkeydown = ev => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); sendTyped(); } };
+    const asked = []; let back = 0;
+    $("#text").onkeydown = ev => {
+      if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); const sent = sendTyped(); if (sent) { asked.push(sent); back = 0; } }
+      else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {  // earlier requests, like in a terminal
+        const to = back + (ev.key === "ArrowUp" ? 1 : -1); if (to < 0 || to > asked.length) return;
+        ev.preventDefault(); back = to; $("#text").value = back ? asked.at(-back) : ""; buttons();
+      }
+    };
     $("#send").onclick = () => sendTyped() || busyNow() && call("stop");  // stopping always takes a click
     document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.page));
     $("#page").addEventListener("wheel", () => $("#page").dataset.moved = "1", { passive: true });
@@ -561,7 +692,7 @@ async function begin(given) {
   draw();
   state.hello = await call("hello"); state.voice = state.hello.voice; paintVoice(); paintStatus();
   const waiting = early; early = null; window.receive(waiting);
-  if (!isBar) { await show("talk"); if (!state.hello.ready) firstRun(); }
+  if (!isBar) { count(); await show("talk"); if (!state.hello.ready) firstRun(); }
 }
 if (window.benchmateBridge) begin(window.benchmateBridge);
 else window.addEventListener("pywebviewready", () => begin((name, given) => window.pywebview.api.ask(name, given)));

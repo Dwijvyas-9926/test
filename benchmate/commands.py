@@ -14,10 +14,11 @@ from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
 from . import checkup, clips, system
+from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
-from .tools import ToolError
+from .tools import ToolError, Unclear
 
 SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
@@ -286,7 +287,7 @@ def _arrange(brain, m):
             system.find_window(name)
         except system.ControlError:
             return None
-    return lambda: system.arrange(name.lower(), how)
+    return lambda: brain.arrange(name.lower(), how)
 
 
 def _side(brain, m):
@@ -324,11 +325,17 @@ def _google(brain, m):
 
 def _load_file(brain, m):
     app, file = m["app"], m["file"]
-    if file.lower() in ("it", "this", "that") or not brain.toolbox.program(app):
+    if file.lower() in ("it", "this", "that"):
         return None
-    if not (found := brain.find_file(file)):
+    try:
+        with brain.only_looking():
+            if not brain.toolbox.program(app):
+                return None
+    except Unclear:
+        pass  # it is one of several, and running this asks which
+    if not (found := brain.index.closest(file)):
         return None
-    return lambda: brain.tool("open_file_in_app", {"path": found, "app": app})
+    return lambda: brain.tool("open_file_in_app", {"path": str(brain.pick_path(found)), "app": app})
 
 
 def _press(brain, m):
@@ -393,8 +400,36 @@ def _focus(brain, m):
     return lambda: brain.focus(int(m[1] or 25))
 
 
+# Words a message starts with, and a name does not. They show where the name ends.
+OPENERS = set("""hi hello hey hii good ok okay yes yeah no thanks thank sorry please happy i i'm im
+i'll ill i've we we're we'll you your the my our it it's its this that there he she they can could
+will would are is am do did does don't have has where when what why how who which come call send
+let lets let's just not on at in to for from about reached reaching coming see done all if and
+congrats congratulations bro sir a an""".split())
+
+
 def _message(brain, m):
-    return lambda: brain.tool("send_whatsapp", {"person": m["person"], "text": _said(m["text"])})
+    # "message Ravi saying hi on WhatsApp": where to send it is not part of the message
+    text = re.sub(r"(?:,| and send it)? (?:on|in|via|through|over) whats ?app$", "", m["text"],
+                  flags=re.I)
+    return lambda: brain.tool("send_whatsapp", {"person": m["person"], "text": _said(text)})
+
+
+def _message_what(brain, m):
+    """"message Ravi hi on WhatsApp", and "message Ravi on WhatsApp" without saying what."""
+    words = (m["person"] or m["other"]).split()
+    split = next((i for i, w in enumerate(words) if i and w.lower().strip(",.") in OPENERS), 0)
+    if split:
+        person, words = " ".join(words[:split]).strip(" ,"), " ".join(words[split:])
+        return lambda: brain.tool("send_whatsapp", {"person": person, "text": _said(words)})
+    if len(words) > 1 and not all(w[0].isupper() for w in words):
+        return None  # "message ravi lunch at two": the AI sees where the name ends
+    person = " ".join(words)
+
+    def run():
+        text = brain.ask_for(f"What should I say to {named(person)}?")
+        return brain.tool("send_whatsapp", {"person": person, "text": _said(text)})
+    return run
 
 
 def _last(brain, person: str) -> str:
@@ -411,8 +446,11 @@ def _move(brain, m):
                     m["target"], re.I):
         return None
     try:  # only when it is clear which files and which place. Otherwise the AI works it out.
-        source = brain.filing.place(m["source"]) if m["source"] else None
-        brain.filing.things(m["what"], source)
+        with brain.only_looking():
+            source = brain.filing.place(m["source"]) if m["source"] else None
+            brain.filing.things(m["what"], source)
+    except Unclear:
+        pass  # clear enough: the user is asked which one
     except (ToolError, OSError) as error:
         text = str(error)
         return (lambda: text) if text.startswith((
@@ -628,6 +666,10 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:send (?:a |an )?(?:whats ?app )?message to|whats ?app|message|text) (?P<person>[\w .'-]"
      r"{2,40}?)(?: (?:on|in|via|through) whats ?app)?,?(?: and)? (?:saying|that says|that|to say"
      r"|and say|say|saying that|:) (?P<text>.+)", _message),
+    (r"(?:send a (?:whats ?app )?message to|whats ?app|message|text) (?P<person>[\w ,.'!?-]"
+     r"{2,300}?) (?:on|in|via|through) whats ?app"
+     r"|send a whats ?app (?:message )?to (?P<other>[\w .'-]{2,40})",
+     _message_what),
     (r"(?:send|say) (?P<text>.+?) to (?P<person>[\w .'-]{2,40}?) (?:on|in|via|through) whats ?app",
      _message),
     (r"(?:summari[sz]e|explain|translate|rewrite|fix|shorten|improve|reply to)(?: the)?"

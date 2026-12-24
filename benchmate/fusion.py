@@ -21,9 +21,11 @@ NAME = "BenchmateBridge"
 
 class Fusion:
     def __init__(self, home: Path, output: Path, start: Callable[[], None],
-                 step: Callable[[str], None] = lambda text: None):
+                 step: Callable[[str], None] = lambda text: None,
+                 choose: Callable[[str, list], int] | None = None):
         self.folder, self.output = home / "fusion", output
-        self.start_program, self.step = start, step
+        self.start_program, self.step, self.choose = start, step, choose
+        self._meant: dict[str, tuple[str, float]] = {}  # so that one job asks only once
         self._lock = threading.Lock()
 
     @staticmethod
@@ -68,6 +70,19 @@ class Fusion:
         )
 
     def _ask(self, request: dict, stopped: Callable[[], bool], seconds: float = 180):
+        name = request.get("design", "").lower()
+        if name in self._meant and time.time() - self._meant[name][1] < 600:
+            request["exact"] = self._meant[name][0]
+        answer = self._send(request, stopped, seconds)
+        if isinstance(answer, dict) and (several := answer.get("several")):
+            if not self.choose:
+                raise ControlError("Which one? " + ", ".join(s[0] for s in several))
+            picked = self.choose(f"Which {request['design']}?", [(s[0], s[1]) for s in several])
+            self._meant[name] = several[picked][2], time.time()
+            answer = self._send(request | {"exact": several[picked][2]}, stopped, seconds)
+        return answer
+
+    def _send(self, request: dict, stopped: Callable[[], bool], seconds: float):
         with self._lock:
             self._ready(stopped)
             request["id"] = uuid.uuid4().hex

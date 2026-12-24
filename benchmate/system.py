@@ -36,6 +36,18 @@ class NeedsYou(ControlError):
     """Trying another way would not help or could do harm. The user has to look first."""
 
 
+class Several(ControlError):
+    """The name fits more than one. Holds them as (name, what tells it apart)."""
+
+    def __init__(self, name: str, found: list[tuple[str, str]]):
+        super().__init__(f"{name} can mean: " + ", ".join(n for n, _ in found))
+        self.name, self.found = name, found
+
+
+class Gone(ControlError):
+    """What the user once chose is no longer there."""
+
+
 def waits_for_answer(handle: int) -> bool:
     """True when a dialog in front of this window has to be answered first."""
     return sys.platform == "win32" and not ctypes.windll.user32.IsWindowEnabled(handle)
@@ -305,9 +317,14 @@ def windows_open() -> list[tuple[int, str, str]]:
 
 
 def find_window(name: str) -> tuple[int, str, str]:
-    """The window that best fits a spoken name such as "chrome" or "arduino"."""
+    """The window that best fits a spoken name such as "chrome" or "arduino". The front one wins."""
+    return fitting(name)[0]
+
+
+def fitting(name: str) -> list[tuple[int, str, str]]:
+    """All windows that fit a name equally well, the front one first."""
     wanted = re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
-    best, score = None, 0
+    best, score = [], 0
     everything = windows_open()
     aliases = {"edge": "msedge", "vs code": "code", "word": "winword", "files": "explorer",
                "file explorer": "explorer", "powerpoint": "powerpnt", "calculator": "calculator"}
@@ -322,9 +339,9 @@ def find_window(name: str) -> tuple[int, str, str]:
             points = 2
         elif wanted and all(w in title or w in program for w in wanted.split()):
             points = 1
-        if points > score:
-            best, score = window, points
-    if best is None:
+        if points and points >= score:
+            best, score = [*best, window] if points == score else [window], points
+    if not best:
         names = ", ".join(sorted({w[1][:40] for w in everything})) or "none"
         raise ControlError(f"No open window matches {name}. Open windows: {names}")
     return best
@@ -339,11 +356,13 @@ def bring_forward(handle: int) -> None:
     time.sleep(0.15)
 
 
-def arrange(name: str, how: str) -> str:
+def arrange(name: str, how: str, window: tuple[int, str, str] | None = None) -> str:
     """how: switch, close, minimise, maximise, left or right."""
     _require_windows()
     user32 = ctypes.windll.user32
-    if name in ("", "this", "it", "window", "this window", "the window"):
+    if window:
+        pass
+    elif name in ("", "this", "it", "window", "this window", "the window"):
         everything = windows_open()
         if not everything:
             raise ControlError("No window is open.")

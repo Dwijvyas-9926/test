@@ -5,6 +5,7 @@ It can list, open, export and picture designs. It never changes or deletes them.
 
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -75,7 +76,9 @@ class Problem(Exception):
 def act(request):
     if request["action"] == "list":
         return [d.name for d in app.documents]
-    document = find(request.get("design", ""))
+    document = find(request.get("design", ""), request.get("exact", ""))
+    if isinstance(document, list):
+        return {"several": document}
     document.activate()
     design = adsk.fusion.Design.cast(
         document.products.itemByProductType("DesignProductType"))
@@ -107,22 +110,41 @@ def plain(name):
     return "".join(c for c in name.lower() if c.isalnum())
 
 
-def find(name):
-    """The open document with this name, or the saved one, or the one in front without a name."""
+def fits(names, wanted):
+    """Positions of the names that fit. A full name, apart from its version, beats a part of one."""
+    whole = [i for i, n in enumerate(names) if plain(re.sub(r" v\d+$", "", n)) == wanted
+             or plain(n) == wanted]
+    return whole or [i for i, n in enumerate(names) if wanted in plain(n)]
+
+
+def find(name, exact=""):
+    """The open document with this name, or the saved one, or the one in front without a name.
+    A list of (name, where, exact) if the name fits several. exact is the one the user chose."""
     if not name:
         if not app.activeDocument:
             raise Problem("No design is open in Fusion.")
         return app.activeDocument
     wanted = plain(name)
-    for document in app.documents:
-        if wanted in plain(document.name):
-            return document
+    if exact.startswith("open:"):
+        for document in app.documents:
+            if document.name == exact[5:]:
+                return document
+    opened = [d for d in app.documents]
+    opened = [opened[i] for i in fits([d.name for d in opened], wanted)]
+    if opened and not exact:
+        if len({d.name for d in opened}) == 1:
+            return opened[0]
+        return [(d.name, "open now", "open:" + d.name) for d in opened]
     matches = []
     for project in app.data.dataProjects:
         search(project.rootFolder, wanted, matches, 0)
     if not matches:
         raise Problem(f"No design called {name} was found in Fusion.")
-    matches.sort(key=lambda file: (plain(file.name) != wanted, len(file.name)))
+    matches = [matches[i] for i in fits([f.name for f in matches], wanted)]
+    if exact:
+        matches = [f for f in matches if f.id == exact] or matches
+    if len(matches) > 1:
+        return [(f.name, "in " + f.parentFolder.name, f.id) for f in matches[:8]]
     return app.documents.open(matches[0], True)
 
 

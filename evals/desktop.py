@@ -123,7 +123,24 @@ subprocess.Popen([windows._browser_path("edge"), f"--app={page}", "--no-first-ru
                   f"--user-data-dir={folder / 'edge'}", "--window-size=1000,700"])
 chat = check("find the chat window", lambda: window("whatsapp"))
 time.sleep(4)
+
+
+def which_one(name, look=desktop.open_chat):
+    try:
+        raise AssertionError(f"it opened {look(chat, name)}")
+    except system.Several as several:
+        names = sorted(n for n, _ in several.found)
+        assert names == ["Ravi Kumar", "Ravi Shah"], several.found
+        return sorted(several.found)
+
+
 title = check("open a chat", lambda: need(desktop.open_chat(chat, "Ravi Kumar"), "Ravi Kumar"))
+several = check("two people called Ravi are not guessed", lambda: which_one("Ravi"))
+print("INFO the choice:", several)
+check("open the one that was chosen", lambda: need(
+    desktop.open_chat(chat, several[1][0], several[1]), "Ravi Shah"))
+title = check("a full name needs no question",
+              lambda: need(desktop.open_chat(chat, "ravi kumar"), "Ravi Kumar"))
 check("send a message", lambda: desktop.send_chat(title, "I'll be ten minutes late"))
 drawing = folder / "AVION v12.step"
 drawing.write_text("ISO-10303-21;")
@@ -163,8 +180,10 @@ for start in ("another chat is open", "the window is minimised"):
     over.clear()
     threading.Thread(target=watch_the_front, daemon=True).start()
     with desktop.quietly():
+        kumar = "Ravi Kumar", check(f"two Ravis are not guessed while {start}",
+                                    lambda: which_one("Ravi", desktop.read_chat))[0]
         found = check(f"read the last message while {start}",
-                      lambda: desktop.read_chat(chat, "Ravi"))
+                      lambda: desktop.read_chat(chat, *kumar))
         print(found)
         last = [m for m in found[1] if not m.mine][-1].text if found else ""
         check("it is the right one", lambda: need(last, "2300 KV") and need(last, "5 inch props"))

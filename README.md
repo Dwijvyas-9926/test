@@ -32,6 +32,8 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 
 **It works behind you.** End a request with "in the background" and it reads and fills windows while yours stays in front. If a program pushes itself forward, Benchmate puts yours back at once. If one only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
 
+**It asks instead of guessing.** Say "message Ravi hi on WhatsApp" with two Ravis in your chats and it asks "Which Ravi?". Answer "the second one", a surname, or a click, or tell it to always mean that one. The same goes for files, folders, Fusion designs, email addresses, programs and windows that share a name.
+
 **Watch me.** Say "watch me", do a job once, then "done, call it weekly backup". It remembers the buttons by name, not by position, and repeats the job when you say "weekly backup". Password fields are never recorded.
 
 **What changed?** Your board worked yesterday and today it doesn't. Say "it works" when a project works. When it breaks, ask "what changed" and it compares your code, library and board versions, and serial output with the last time it worked.
@@ -121,6 +123,7 @@ pytest
 | `voice.py` | Wake phrase, listening, speaking |
 | `commands.py`, `filing.py`, `engineering.py` | What works without AI |
 | `brain.py`, `abilities.py`, `tools.py` | Tasks, and what the AI can do |
+| `choosing.py` | Asking which one you mean |
 | `desktop.py`, `seeing.py`, `clips.py` | Other programs, text on screen, the clipboard |
 | `policy.py` | What is allowed |
 

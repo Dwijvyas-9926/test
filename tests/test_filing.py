@@ -53,7 +53,11 @@ def test_selected_files_and_unclear_names(place, monkeypatch, home):
     assert (docs / "Drone/a.pdf").exists() and (docs / "Drone/b.pdf").exists()
     (down / "twin").mkdir()
     (docs / "twin").mkdir()
-    assert "Which one?" in brain.run("move part.stl to twin")[1]
+    seen, before = [], brain.emit
+    brain.emit = lambda kind, task_id, value: (before(kind, task_id, value), kind == "choice" and (
+        seen.append([o.detail for o in value.options]), value.answer(False)))
+    assert brain.run("move part.stl to twin")[1] == "Okay, I left it."
+    assert len(set(seen[0])) == 2 and (down / "part.stl").exists()
     assert (down / "part.stl").exists()
     for other in ("move chrome to the left", "move the window to the right side"):
         assert "filing" not in str(find(brain, other))
