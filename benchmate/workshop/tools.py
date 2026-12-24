@@ -95,6 +95,16 @@ def ask_datasheet(brain: Brain, part: str, question: str) -> str:
     return f"{answer}\n{passages.splitlines()[0]}"
 
 
+def workbench(brain: Brain, command: str) -> str:
+    if job := brain.bench.find(command):
+        return job()
+    raise ToolError(
+        "I did not understand that, or there is no such file. Use the words of the examples, one "
+        "thing at a time: design an enclosure for ..., make it 5 mm taller, move the usb-c hole 2 "
+        "mm up, add an LED on the front, slice it, check the ... board, export the gerbers, what "
+        "parts do I need for ..., prepare a cart for ..., I have 20 ..., what is out of date.")
+
+
 def look_up(question: str) -> str:
     if said := spoken.answer(question):
         return said
@@ -155,6 +165,14 @@ def build(brain: Brain) -> list[Tool]:
              {"path": PATH, "x": {"type": "string", "description": "Column, if not the time."},
               "y": {"type": "array", "items": TEXT}, "report": {"type": "boolean"}}, ["path"],
              lambda **given: analyse(brain, **given)),
+        tool("workbench", "Designs boxes for circuit boards as real CAD, slices models, checks KiCad "
+             "boards, exports Gerbers, compares parts lists with the user's stock and prepares "
+             "shopping lists. One plain command at a time, such as \"design an enclosure for a 60 "
+             "by 40 mm board, 12 mm tall, with USB-C on the left and M3 holes in the corners\", "
+             "\"make it 5 mm taller\", \"slice it in PETG\", \"check the sensor board\", \"export "
+             "the gerbers\", \"what do I need to buy for 5 sensor boards\", \"prepare a cart\", \"I "
+             "have 20 10k 0805 resistors\".", {"command": TEXT}, ["command"],
+             lambda command: workbench(brain, command)),
         tool("datasheet", "Find the datasheet of an electronic part, on the laptop or the web, and "
              "the pages in it that answer a question.",
              {"part": TEXT, "question": TEXT}, ["part"],

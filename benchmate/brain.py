@@ -71,6 +71,7 @@ from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
 from .workshop import tools as workshop_tools
+from .workshop.bench import Bench
 
 HELP = """\
 Ask for anything in your own words, by voice or typed. These also work instantly, without AI:
@@ -153,6 +154,8 @@ class Task:
     stop: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
     now: str = ""  # the step it is at
+    apart: bool = False  # needs neither the screen nor the AI, so other work can go on
+    why: str = ""  # what to say if it is stopped for another reason than Stop
     steps: list[tuple[str, dict]] = field(default_factory=list)  # can be saved as a routine
     said: list[str] = field(default_factory=list)  # everything the user typed or spoke in it
 
@@ -222,6 +225,7 @@ class Brain:
         self.toolbox.done = self._used
         self.links = Links(self.store, self._project_of)
         self.offer: tuple[float, Callable[[], str]] | None = None  # what a plain "yes" starts
+        self.bench = Bench(self, home)
         self.several = False  # one of several commands in a sentence is running
         self._lately: list[tuple[float, str]] = []  # the last few things worked on
         self._shown: tuple[str, str, str] = ("", "", "")  # program, title, and what it is
@@ -245,7 +249,7 @@ class Brain:
 
     # Tasks
 
-    def submit(self, text: str, task_id: int | None = None) -> Task:
+    def submit(self, text: str, task_id: int | None = None, apart: bool = False) -> Task:
         """Start a request, in an existing conversation or as a new task."""
         task = self.tasks.get(task_id) if task_id else None
         if task is None:
@@ -253,7 +257,7 @@ class Brain:
             self.tasks[task.id] = task
         task.request = text
         task.said.append(text)
-        task.busy = True
+        task.busy, task.apart, task.why = True, apart, ""
         task.stop.clear()
         self.emit("busy", task.id, text)
         task.thread = threading.Thread(target=self._work, args=(task, text), daemon=True)
@@ -324,9 +328,9 @@ class Brain:
                 self.memory.add_history(self.last_request if meant else text, reply)
                 self.emit("reply", task.id, reply)
             except stopping.Stopped as end:
-                self.last_reply = str(end)
-                self.memory.add_history(text, str(end))
-                self.emit("reply", task.id, str(end))
+                self.last_reply, task.why = task.why or str(end), ""
+                self.memory.add_history(text, self.last_reply)
+                self.emit("reply", task.id, self.last_reply)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
                 self.memory.add_history(text, f"{FAILED}{error}")
                 self.emit("reply" if str(error) == LEFT else "error", task.id, str(error))
@@ -1675,7 +1679,7 @@ class Brain:
             ("projects", 30, self._watch_projects), ("laptop", 120, self._watch_laptop),
             ("websites", 1800, self._watch_websites), ("reminders", 3, self._watch_reminders),
             ("power", 60, self.watch_power), ("warm", 240, self.warm_up),
-            ("programs", 3600, self.toolbox.look_for_programs),
+            ("programs", 3600, self.toolbox.look_for_programs), ("linked", 20, self.bench.watch),
             *([("clipboard", 1, self.clips.look)] if self.config.clipboard_history
               and IS_WINDOWS else []),
             *([("timeline", 20, self._watch_window)] if self.config.timeline else []),

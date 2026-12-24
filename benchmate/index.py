@@ -189,6 +189,16 @@ class Index:
             if self._allowed(p)
         ]
 
+    def ending(self, ending: str) -> list[str]:
+        """Indexed files with this ending, the newest first."""
+        db = self._connect()
+        try:
+            rows = db.execute("SELECT path FROM files WHERE path LIKE ? ORDER BY mtime DESC",
+                              (f"%{ending}",)).fetchall()
+        finally:
+            db.close()
+        return [p for (p,) in rows if self._allowed(p)]
+
     def named(self, name: str) -> list[str]:
         """Indexed files with exactly this name."""
         db = self._connect()

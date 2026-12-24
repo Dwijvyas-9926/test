@@ -24,6 +24,7 @@ from .links import linked_name
 from .names import CORRECTS
 from .tools import ToolError, printable
 from .voice import VOICES, Microphone, is_called, microphones, speakable
+from .workshop.asked import MEANWHILE, recognise
 
 YES = re.compile(r"(yes|yeah|yep|yup|sure|ok(ay)?|go ahead|do it|send it|approved?|confirm(ed)?"
                  r"|correct|right|haan)([ ,]+(yes|please|go ahead|do it|send it))*", re.I)
@@ -164,6 +165,10 @@ class App:
         text = text.strip()
         if not text:
             return 0
+        parts = MEANWHILE.split(text)
+        if len(parts) > 1 and all(self._apart(tidy(p)) or find(self.brain, tidy(p)) for p in parts):
+            return [self.ask(part, task_id if not n else None, aloud)
+                    for n, part in enumerate(parts)][0]
         current, used = self._current
         task = self.brain.tasks.get(task_id or current)
         if task and (task.busy or (not task_id and time.time() - used > SAME_CONVERSATION)):
@@ -181,8 +186,11 @@ class App:
             working = self._working()
             self.stop()
             return working[0].id if working else current
-        if (working := self._working()) and DOING.fullmatch(said):
+        if (working := self._working() or self._busy()) and DOING.fullmatch(said):
             answer = self._doing(working[0])
+            for other in self._busy():
+                if other is not working[0]:
+                    answer += f" Next to that: \"{other.request}\"."
             self.send({"kind": "notice", "text": answer})
             if aloud:
                 self._say(answer, listen=False)
@@ -206,19 +214,27 @@ class App:
             return working[0].id
         # Known before it starts, because an instant command answers before submit returns.
         self._next_aloud = aloud
-        task = self.brain.submit(text, chosen)
+        task = self.brain.submit(text, chosen, self._apart(said))
         self._current = (task.id, time.time())
         return task.id
+
+    def _busy(self) -> list:
+        return [t for t in list(self.brain.tasks.values()) if t.busy]
 
     def _working(self) -> list:
         """What has to be finished first. Work the user sent to the background does not count."""
         return [t for t in list(self.brain.tasks.values())
-                if t.busy and not BACKGROUND.search(t.request)]
+                if t.busy and not t.apart and not BACKGROUND.search(t.request)]
+
+    def _apart(self, said: str) -> bool:
+        """Work at the bench: it needs neither the screen nor the AI."""
+        return bool(recognise(said) and self.brain.bench.find(said))
 
     def _beside(self, said: str) -> bool:
         """What can be done at once without getting in the way of the work: the volume, the time,
         a sum, a reminder. It needs neither the AI nor a program on the screen."""
-        return is_complete(said) or bool(BESIDE.fullmatch(said) and find(self.brain, said))
+        return is_complete(said) or self._apart(said) or bool(
+            BESIDE.fullmatch(said) and find(self.brain, said))
 
     def _doing(self, task) -> str:
         """The answer to "what are you doing", given at once and not after the work."""

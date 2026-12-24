@@ -36,6 +36,18 @@ def open_with_default(path: Path) -> None:
     os.startfile(path)
 
 
+def country() -> str:
+    """The country set in Windows, as two letters, or nothing."""
+    if not IS_WINDOWS:
+        return ""
+    name = ctypes.create_unicode_buffer(16)
+    try:
+        ctypes.windll.kernel32.GetUserDefaultGeoName(name, 16)
+    except (OSError, AttributeError):  # before Windows 10 1709
+        return ""
+    return name.value if len(name.value) == 2 else ""
+
+
 def can_open(path: Path) -> bool:
     """Whether a program is set up for this kind of file. Without one, Windows would put up a
     question that is of no use to someone who only wanted a file made."""

@@ -366,7 +366,8 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
-    if job := _engineer(brain, text) or mine.find(brain, text) or _search(brain, text):
+    if job := brain.bench.find(text) or _engineer(brain, text) or mine.find(brain, text) or (
+            _search(brain, text)):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):
