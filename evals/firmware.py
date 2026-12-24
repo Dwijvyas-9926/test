@@ -41,7 +41,8 @@ void setup() { Serial.begin(115200); }
 void loop() { Serial.println(readSensor()); }
 """
 SKETCHES = {
-    "crasher": CRASHER, "blink": BLINK, "misspelt": BLINK.replace("pinMode(ledPin", "pinMode(ledPn"),
+    "crasher": CRASHER, "blink": BLINK,
+    "misspelt": BLINK.replace("pinMode(ledPin", "pinMode(ledPn"),
     "no_semicolon": BLINK.replace("delay(500);", "delay(500)", 1),
     "no_library": "#include <DHT.h>\n" + BLINK, "no_loop": "void setup() {}\n",
     "too_big": "const char x[40000] PROGMEM = {1};\nvoid setup() { Serial.begin(9600); for (long "
@@ -63,6 +64,16 @@ said = []
 brain = Brain(Config(folders=[str(documents)]), lambda kind, task, value: said.append(
     (kind, value)))
 brain.index.refresh()
+
+
+def chosen(title: str, options: list, *_) -> str:
+    """Nobody is here to click. A question where none is due shows in the answer."""
+    print("  ASKED:", title, options)
+    return options[0][0] if isinstance(options[0], tuple) else options[0]
+
+
+brain.choose = chosen
+print("boards:", list(firmware.boards()))
 print("boards:", len(firmware.boards()), " plugged in:", firmware.plugged())
 wrong = 0
 for name, wanted in WANTED.items():

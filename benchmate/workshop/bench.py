@@ -572,7 +572,7 @@ class Bench:
                 why = "assumed from the code. Say \"compile it for\" and the name if it is another"
         if len(names) != 1:
             title = f"Which board is {firmware.called(sketch)} for?"
-            likely = names or [n for n in dict.fromkeys(firmware.USUAL.values()) if n in known]
+            likely = names or firmware.common(known)
             if not 1 < len(likely) < 9:
                 likely = firmware.meant(self.brain.ask_for(
                     f"{title} Say its name as in the Arduino IDE, such as "

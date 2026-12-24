@@ -225,3 +225,10 @@ def test_platformio(home, make_brain, monkeypatch, tool):
 def test_ports_in_plain_words(brain):
     _, said = brain.run("which com port is my board on")
     assert said == "COM5: CP2102 USB to UART"
+
+
+def test_the_name_of_a_board_may_change_its_capitals():
+    known = {"Arduino UNO": "arduino:avr:uno", "Arduino Uno Mini": "arduino:avr:unomini",
+             "Arduino Uno WiFi": "arduino:avr:unowifi", "Arduino Nano": "arduino:avr:nano"}
+    assert firmware.meant("the uno", known) == ["Arduino UNO"]
+    assert firmware.common(known) == ["Arduino UNO", "Arduino Nano"]

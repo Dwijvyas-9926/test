@@ -23,7 +23,8 @@ WORKBENCH = """Designs boxes for circuit boards as real CAD, slices models, chec
 exports Gerbers, compiles Arduino sketches and puts them on boards, listens to a board and \
 explains its crashes, compares parts lists with the user's stock and prepares shopping lists. One \
 plain command at a time, such as "design an enclosure for a 60 by 40 mm board, 12 mm tall, with \
-USB-C on the left and M3 holes in the corners", "make it 5 mm taller", "slice it in PETG", "check the sensor board", "export the \
+USB-C on the left and M3 holes in the corners", "make it 5 mm taller", \
+"slice it in PETG", "check the sensor board", "export the \
 gerbers", "what do I need to buy for 5 sensor boards", "prepare a cart", "I have 20 10k 0805 \
 resistors", "compile my sketch", "upload blink to the ESP32", "why did my board crash"."""
 

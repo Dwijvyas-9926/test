@@ -154,11 +154,17 @@ def meant(said: str, known: dict[str, str]) -> list[str]:
     plain = re.sub(r"\s+", " ", re.sub(r"[-_]", " ", plain)).strip()
     plain = re.sub(r"^esp (?=\d)", "esp", plain)
     plain = re.sub(r"^(esp32)(?=[sc]\d)", r"\1 ", plain)
-    if (usual := USUAL.get(plain)) in known:
-        return [usual]
+    if usual := [n for n in known if n.lower() == USUAL.get(plain, "").lower()]:
+        return usual[:1]  # "Arduino Uno" in one version of the IDE, "Arduino UNO" in another
     same = [n for n in known if n.lower() == said.lower().strip()]
     wanted = _words(plain)
     return same or ([n for n in known if wanted <= _words(n)] if wanted else [])
+
+
+def common(known: dict[str, str]) -> list[str]:
+    """The boards to choose from when nobody said which one."""
+    usual = [name.lower() for name in dict.fromkeys(USUAL.values())]
+    return sorted((n for n in known if n.lower() in usual), key=lambda n: usual.index(n.lower()))
 
 
 def hinted(sketch: Path, known: dict[str, str]) -> str:
