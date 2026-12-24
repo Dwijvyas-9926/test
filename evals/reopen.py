@@ -99,7 +99,8 @@ from benchmate import models  # noqa: E402
 from benchmate.voice import Speaker  # noqa: E402
 
 home = Path(tempfile.mkdtemp()).resolve()
-os.environ |= {"BENCHMATE_HOME": str(home), "VOICE_FILES": str(models.folder())}
+files = models.folder()
+os.environ |= {"BENCHMATE_HOME": str(home), "VOICE_FILES": str(files)}
 for folder in range(100):  # enough files to keep a laptop busy while it starts
     (home / "Documents" / str(folder)).mkdir(parents=True)
     for file in range(60):
@@ -107,7 +108,7 @@ for folder in range(100):  # enough files to keep a laptop busy while it starts
 (home / "config.json").write_text(json.dumps({
     "folders": [str(home / "Documents")], "name": "Sam", "ready": True,
     "url": "http://127.0.0.1:9/v1"}))
-person, failed = Speaker(models.folder() / "voice", "Nora", 1.0), 0
+person, failed = Speaker(files / "voice", "Nora", 1.0), 0
 user32 = ctypes.windll.user32
 
 

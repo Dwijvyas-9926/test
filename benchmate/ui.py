@@ -88,8 +88,9 @@ class Screen:
                 batch.append(self.events.get())
             try:
                 self.window.run_js(f"window.receive({json.dumps(batch)})")
-            except Exception:  # the window is closing
-                return
+            except Exception:  # the window is closing, or was too busy: then go on
+                if self.window.events.closed.is_set():
+                    return
 
     @property
     def handle(self) -> int:

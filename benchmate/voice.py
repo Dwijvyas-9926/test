@@ -186,10 +186,15 @@ class Speaker:
         return np.asarray(made.samples, np.float32), made.sample_rate
 
 
+SOUND = threading.RLock()  # the list of sound devices is not read while it is being renewed
+PLAYING: set[int] = set()
+
+
 def microphones() -> list[str]:
     """Names of the microphones Windows offers, without the ones that record what is played."""
     try:
-        return list(_inputs())
+        with SOUND:
+            return list(_inputs())
     except Exception:  # no sound system
         return []
 
@@ -245,7 +250,9 @@ class Microphone:
         return stream
 
     def start(self) -> None:
-        self.stream = self._open(_inputs().get(self.name) if self.name else None, self._arrived)
+        with SOUND:
+            self.stream = self._open(
+                _inputs().get(self.name) if self.name else None, self._arrived)
 
     def ask_others(self) -> bool:
         """Listen to all other microphones as well. False if there are none."""
@@ -283,8 +290,10 @@ class Microphone:
         """Windows' list of sound devices is read once. Read it again after something changed."""
         import sounddevice
 
-        sounddevice._terminate()
-        sounddevice._initialize()
+        with SOUND:
+            if not PLAYING:  # that would be cut off
+                sounddevice._terminate()
+                sounddevice._initialize()
 
 
 class Loudspeaker:
@@ -292,7 +301,15 @@ class Loudspeaker:
              level: Callable[[float], None]) -> None:
         import sounddevice
 
-        step = rate // 20
+        step, me = rate // 20, threading.get_ident()
+        with SOUND:
+            PLAYING.add(me)
+        try:
+            self._play(sounddevice, sound, rate, step, stopped, level)
+        finally:
+            PLAYING.discard(me)
+
+    def _play(self, sounddevice, sound, rate, step, stopped, level) -> None:
         with sounddevice.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
             for i in range(0, len(sound), step):
                 if stopped():
@@ -433,13 +450,21 @@ class Voice:
         self._wanted = threading.Event()  # someone asked to listen without the wake word
         self._until = NO_SPEECH
         self._talking = False
+        self._mouth, self._late = 0, 0.0  # which thread speaks, and when it should be done
+        self._lost = 0  # how often in a row no microphone could be opened
         self._recent: deque = deque(maxlen=int(1.2 * RATE / BLOCK))
         self._called = False  # by the wake word, so what was heard starts with a name
 
     def start(self) -> None:
         self.microphone.start()
-        for job in (self._hear, self._speak):
-            threading.Thread(target=job, daemon=True, name=job.__name__.strip("_")).start()
+        threading.Thread(target=self._hear, daemon=True, name="hear").start()
+        self._new_mouth()
+
+    def _new_mouth(self) -> None:
+        self._mouth += 1
+        self._talking = False
+        threading.Thread(target=self._speak, args=(self._mouth,), daemon=True,
+                         name="speak").start()
 
     def close(self) -> None:
         self._closing.set()
@@ -478,6 +503,10 @@ class Voice:
         self.working = False
         self._wanted.clear()
         self._set("asleep")
+
+    @property
+    def lost(self) -> bool:
+        return self._lost > 0
 
     @property
     def busy_speaking(self) -> bool:
@@ -530,6 +559,16 @@ class Voice:
                 time.sleep(0.5)
 
     def _hear_block(self, block: np.ndarray | None) -> None:
+        if self._talking and time.monotonic() > self._late:
+            # A loudspeaker that went away can hang for good. Go on without waiting for it.
+            self.problem = "The loudspeaker did not answer."
+            self.hush()
+            self._new_mouth()
+            self._set("asleep")
+        waiting = self.microphone.blocks
+        if self.state == "asleep" and waiting.qsize() > 40:  # the laptop was too busy for 4 s
+            while waiting.qsize() > 10:
+                waiting.get_nowait()
         if block is None:
             # After sleep, or when a headset is plugged in, the microphone goes quiet.
             if time.monotonic() - self._silent_since > 4:
@@ -539,6 +578,9 @@ class Voice:
                 return
         else:
             self._silent_since = time.monotonic()
+            if self._lost >= 3:
+                self.on_ears("")
+            self._lost = 0
         if block is not None and self.notes and not self.muted and not self.busy_speaking:
             self._write_down(block, self._segment)
         if block is not None and not self.muted:
@@ -582,8 +624,11 @@ class Voice:
             if not self.busy_speaking:
                 self._microphone("refresh")
             self.microphone.start()
-        except Exception:  # still no microphone: try again in a few seconds
-            pass
+        except Exception as error:  # still no microphone: try again in a few seconds
+            self.problem = f"{type(error).__name__}: {error}"
+        self._lost += 1
+        if self._lost == 3:
+            self.on_ears("lost")
 
     def _listen(self) -> None:
         """Collect one spoken request and hand it over as text."""
@@ -667,29 +712,35 @@ class Voice:
             text = text[first.end():]
         return text[:1].upper() + text[1:]
 
-    def _speak(self) -> None:
+    def _speak(self, mouth: int) -> None:
         while not self._closing.is_set():
             job = self._to_say.get()
             if job is None:
                 return
+            if mouth != self._mouth:  # another one took over
+                self._to_say.put(job)
+                return
             sentence, follow_up, number, sample = job
 
             def stale(number=number) -> bool:
-                return number != self._round or self._closing.is_set()
+                return (number != self._round or mouth != self._mouth
+                        or self._closing.is_set())
 
-            self._talking = True
+            self._late, self._talking = time.monotonic() + 60, True
             try:
                 if sentence and not stale():
                     sound, rate = self.speaker.sound(sentence, sample)
                     if not stale():
+                        self._late = time.monotonic() + len(sound) / rate + 5
                         self._set("speaking")
                         self.loudspeaker.play(
                             sound, rate, stale, lambda v: self.on_level(min(1.0, v * 6))
                         )
             except Exception:  # no speakers: the words are on screen anyway
                 pass
-            finally:
-                self._talking = False
+            if mouth != self._mouth:
+                return
+            self._talking = False
             if not self._to_say.empty() or self.state not in ("speaking", "thinking"):
                 continue
             self._recent.clear()

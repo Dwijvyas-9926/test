@@ -1,8 +1,10 @@
 """The app without windows and without sound: what is asked, shown and spoken."""
 
 import json
+import threading
 import time
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,7 +19,7 @@ from benchmate.voice import speakable
 class FakeVoice:
     def __init__(self, *given, **options):
         self.said, self.finished, self.state, self.muted = [], [], "asleep", False
-        self.working = False
+        self.working, self.lost, self.problem = False, False, ""
         self.options = options
         self.speaker = SimpleNamespace(use=lambda *how: setattr(self, "how", how))
 
@@ -30,7 +32,7 @@ class FakeVoice:
         self.said.append(text)
 
     def finish(self, listen):
-        self.working = False
+        self.working, self.lost, self.problem = False, False, ""
         self.finished.append(listen)
 
     def hush(self):
@@ -373,6 +375,99 @@ def test_the_second_ear_keeps_the_soft_beginning_of_a_sentence():
         levels = [1] * silence + [30, 31, 32] + [60] * 7 + [2] * 5
         woke = [ear.heard(np.full(BLOCK, v, np.float32)) for v in levels]
         assert any(woke) and {30, 31, 32} <= set(got[-1]), silence
+
+
+@pytest.fixture
+def voice_with(monkeypatch):
+    """A Voice without its models, on pretend sound devices."""
+    import queue
+
+    import numpy as np
+
+    from benchmate import voice
+    for part in ("WakeWord", "SpeechDetector", "Transcriber", "SecondEar"):
+        monkeypatch.setattr(voice, part, lambda *a: SimpleNamespace(
+            heard=lambda block: None, speech=lambda block: False, reset=lambda: None, words=""))
+    monkeypatch.setattr(voice, "Speaker", lambda *a: SimpleNamespace(
+        sound=lambda text, sample=None: (np.zeros(10, np.float32), 100)))
+    made = []
+
+    def make(play=lambda *a: None, start=lambda: None, **options):
+        microphone = SimpleNamespace(blocks=queue.Queue(), start=start, stop=lambda: None)
+        made.append(voice.Voice(Path(), lambda text: None, microphone=microphone,
+                                loudspeaker=SimpleNamespace(play=play), **options))
+        made[-1].quiet = lambda: microphone.blocks.put(np.full(voice.BLOCK, 0.01, np.float32))
+        return made[-1]
+    yield make
+    for one in made:
+        one.close()
+
+
+def until(done, seconds=5):
+    end = time.time() + seconds
+    while not done() and time.time() < end:
+        time.sleep(0.01)
+    return done()
+
+
+def test_a_loudspeaker_that_hangs_does_not_make_it_deaf(voice_with):
+    hung = threading.Event()
+    voice = voice_with(play=lambda *a: hung.wait(20))
+    voice.start()
+    voice.say("Less than 5 GB of disk space is left.")
+    assert until(lambda: voice.state == "speaking") and voice.busy_speaking
+    voice._late = 0  # its time is up
+    voice.quiet()
+    assert until(lambda: voice.state == "asleep" and not voice.busy_speaking)
+    voice.listen()
+    voice.quiet()
+    assert until(lambda: voice.state == "listening")
+    hung.set()
+
+
+def test_one_error_does_not_end_listening(voice_with):
+    voice = voice_with()
+    broken = [True]
+
+    def heard(block):
+        if broken:
+            broken.clear()
+            raise RuntimeError("bad moment")
+    voice.wake.heard = heard
+    voice.start()
+    voice.quiet()
+    assert until(lambda: "bad moment" in voice.problem)
+    voice.listen()
+    voice.quiet()
+    assert until(lambda: voice.state == "listening")
+
+
+def test_a_microphone_that_goes_away_is_said_and_taken_back(voice_with):
+    told = []
+    voice = voice_with(on_ears=told.append)
+    voice._silent_since = 0
+    for _ in range(3):
+        voice._silent_since = 0
+        voice._hear_block(None)
+    assert told == ["lost"] and voice.lost
+    voice.wake.heard = lambda block: None
+    voice._hear_block(np_block())
+    assert told == ["lost", ""] and not voice.lost
+
+
+def np_block():
+    import numpy as np
+
+    return np.zeros(1600, np.float32)
+
+
+def test_it_skips_what_it_missed_while_the_laptop_was_busy(voice_with):
+    voice = voice_with()
+    for _ in range(90):
+        voice.quiet()
+    voice._silent_since = time.monotonic()
+    voice._hear_block(voice._next())
+    assert voice.microphone.blocks.qsize() == 10
 
 
 def test_a_key_is_saved_at_once_and_not_shown(app, monkeypatch):
