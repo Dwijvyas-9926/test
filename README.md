@@ -115,7 +115,7 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 
 ## Limits
 
-- Free models make mistakes, mostly on requests with many steps. In testing on a list of 37 requests, the 4B model for this laptop picked the right first step for 33.
+- Free models make mistakes, mostly on requests with many steps. In testing on a list of 37 requests, the 4B model for this laptop picked the right first step for 34.
 - It works by reading the controls a program shows Windows, or the text on screen. Icons without a name or text can't be clicked by voice.
 - Programs started as administrator can't be controlled.
 - WhatsApp, Fusion and email can change their windows at any time. If Benchmate isn't sure which chat is open, it stops and sends nothing.
