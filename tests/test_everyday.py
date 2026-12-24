@@ -43,7 +43,7 @@ def doing(home, patch):
     patch(system, "selected_files", lambda: [])
     for name in ("set_volume", "change_volume", "mute", "media", "set_brightness", "lock", "power",
                  "screenshot", "open_settings", "show_desktop", "arrange", "radio",
-                 "bring_forward"):
+                 "bring_forward", "screen_off"):
         patch(system, name, note(name))
     programs = [{"Name": n, "Target": n, "AppID": n} for n in PROGRAMS]
     patch(windows, "list_apps", lambda: programs)
@@ -51,6 +51,7 @@ def doing(home, patch):
     patch(windows, "start_app", note("start"))
     patch(windows, "open_url", lambda url, browser: did.append(f"go to {url}"))
     patch(windows, "open_with_default", lambda path: did.append(f"open {Path(path).name}"))
+    patch(windows, "can_open", lambda path: True)
     patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
     patch(tools, "send2trash", lambda path: did.append(f"recycle {Path(path).name}"))
 

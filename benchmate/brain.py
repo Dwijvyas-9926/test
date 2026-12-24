@@ -822,9 +822,20 @@ class Brain:
                 return self.desktop.find_exactly(same[pick])
         raise ToolError(f"I see no open window for {name}. If it is a browser tab, open that tab.")
 
-    def write_in(self, app: str, text: str) -> str:
-        """Into the window that is open. Only if there is none, the program is started."""
-        window = next(iter(system.windows_of(app)), None)
+    def write_in(self, app: str, text: str, new: bool = False) -> str:
+        """Into the window that is open. Only if there is none, or the user said "a new Notepad",
+        the program is started."""
+        there = system.windows_of(app)
+        window = next(iter(there), None)
+        if new and there:
+            self.toolbox.plan("start_app", {"name": f"new {app}"}).run()
+            window, end = None, time.time() + 15
+            while not window and time.time() < end and not self.stopped():
+                time.sleep(0.2)
+                old = {w[0] for w in there}
+                window = next((w for w in system.windows_of(app) if w[0] not in old), None)
+            if window is None:
+                raise ToolError(f"No new {app} window came up, so I wrote nothing.")
         if window is None:
             if not system.WRITERS.fullmatch(app):
                 window = self.writing_window(app)
@@ -855,8 +866,27 @@ class Brain:
                 return self.desktop.read_chat(window, who, *([exact] if exact else []))
         return self._person(person, read)
 
+    @staticmethod
+    def _tab(name: str) -> tuple[int, str, str] | None:
+        """The browser window that shows this page. Closing it would close its other tabs too."""
+        browsers = r"(?:google |microsoft )?(?:chrome|edge|firefox|brave|opera)(?: browser)?"
+        if re.fullmatch(rf"|this|it|(?:this )?window|{browsers}", name, re.I):
+            return None
+        with contextlib.suppress(ControlError):
+            window = system.find_window(name)
+            program = window[2].lower().removesuffix(".exe")
+            if program in ("chrome", "msedge", "firefox", "brave", "opera") and name.lower() in (
+                    re.sub(r" [-\u2013\u2014] [^-\u2013\u2014]+$", "", window[1]).lower()):
+                return window
+        return None
+
     def arrange(self, name: str, how: str) -> str:
         """Arrange a window. Closing asks which one if several fit, as that cannot be undone."""
+        if how == "close" and (tab := self._tab(name)):
+            system.bring_forward(tab[0])
+            self.desktop.use_front()
+            self.desktop.press("ctrl+w")
+            return f"Closed {name} in the browser."
         if how == "close" and name.lower() not in ("", "this", "it", "window", "this window"):
             fits = system.fitting(name)
             if len(fits) > 1:

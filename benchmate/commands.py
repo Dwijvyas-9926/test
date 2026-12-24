@@ -80,7 +80,6 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "underline this": "ctrl+u", "make it italic": "ctrl+i", "make this italic": "ctrl+i",
     "copy it": "ctrl+c", "print it": "ctrl+p",
     "print this document": "ctrl+p", "print the document": "ctrl+p",
-    "save": "ctrl+s", "save it": "ctrl+s", "save this": "ctrl+s", "save the file": "ctrl+s",
     "undo": "ctrl+z", "undo that": "ctrl+z", "redo": "ctrl+y", "copy": "ctrl+c",
     "copy this": "ctrl+c", "copy that": "ctrl+c", "paste": "ctrl+v", "paste it": "ctrl+v",
     "select all": "ctrl+a", "select everything": "ctrl+a", "zoom in": "ctrl+=",
@@ -88,14 +87,18 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
 }
 KIND = r"(?:microsoft |ms )?(?:text|txt|plain|word|excel|csv)"
 FILE_WORD = r"[\w .()+-]+?\.\w{1,8}|[\w .()+-]+?"
-LAPTOP = r"(?:the |my |this )?(?:laptop|computer|pc|screen|system|machine)"
+LAPTOP = r"(?:the |my |this )?(?:laptop|computer|pc|system|machine)"
 
-POLITE = re.compile(
+POLITE_START = re.compile(
     r"^(?:(?:please|(?:hey )?jarvis"
     r"|ok(?:ay)?|hey|now|so|also|and|just|kindly|can you|could you|would you|will you"
-    r"|i want you to|i need you to|go ahead and)[ ,]+)+|(?:[ ,]+(?:please|for me|right now|now"
-    r"|thanks|thank you))+$", re.I,
+    r"|i want you to|i need you to|go ahead and)[ ,]+)+", re.I,
 )
+POLITE_END = re.compile(
+    r"(?:[ ,]+(?:please|for me|right now|now|thanks|thank you))+$", re.I)
+HOLDS_WORDS = re.compile(
+    r"(?:message|text|tell|whats ?app|send|reply|write|type|note|dictate|remind|draft"
+    r"|(?:in|into|on) .+ (?:write|type|add|put)|(?:write|add|put) .+ (?:saying|that says))\b", re.I)
 ABILITIES = (
     "I work your laptop for you. I open and arrange programs, write in them, find, make, move and "
     "send files, message people on WhatsApp, check email, search the web and research, keep your "
@@ -111,11 +114,26 @@ OPERATORS = {
 def tidy(text: str) -> str:
     text = " ".join(text.split()).strip(" .!?,")
     text = re.sub(r"\bper cent\b", "percent", text, flags=re.I)
-    return POLITE.sub("", re.sub(r"(\w) dot (\w+)", r"\1.\2", text, flags=re.I)).strip(" .!?,")
+    text = re.sub(r"(\w) dot (\w+)", r"\1.\2", text, flags=re.I)
+    begun = POLITE_START.sub("", text)
+    if HOLDS_WORDS.match(begun) and not re.search(
+            r" to [\w'.-]+(?: on whats ?app)?[ ,]+(?:please|now|right now|thanks|thank you)$",
+            begun, re.I):  # "tell Ravi I am leaving now": all of it is the message
+        return begun.strip(" .!?,")
+    return POLITE_END.sub("", begun).strip(" .!?,")
 
 
 def find(brain, text: str) -> Callable[[], str] | None:
     whole = tidy(text)
+    job, short = _find(brain, whole), POLITE_END.sub("", whole)
+    return job or (_find(brain, short) if short != whole else None)
+
+
+def _find(brain, text: str) -> Callable[[], str] | None:
+    # "In Notepad, write ...": this comma does not part two commands
+    whole = re.sub(r"^((?:in|into|on) (?:the |my )?[\w+]+(?: [\w+]+)?), ", r"\1 ", text, flags=re.I)
+    whole = re.sub(r" (?:which|that) is (?:already |currently )?open(?:ed)?(?: (?:right )?now)?",
+                   "", whole, flags=re.I)  # "the Notepad which is open" is Notepad
     if job := _single(brain, whole):
         return lambda: brain.track(job())
     parts = re.split(r",? (?:and then|then|and also|and) |[,;] ", whole)
@@ -126,9 +144,20 @@ def find(brain, text: str) -> Callable[[], str] | None:
         _single(brain, verb[0] + tidy(p)) if verb and len(p.split()) < 4 else None) for p in parts]
     if not all(jobs):
         return None
-    return lambda: "\n".join(brain.track(job()) for job in jobs)
+
+    def run():
+        out = []
+        for part, job in zip(parts, jobs, strict=True):
+            before = system.in_front()
+            out.append(brain.track(job()))
+            if job is not jobs[-1] and re.match(r"(?:open|start|launch) ", tidy(part), re.I) and (
+                    before and "to the front" not in out[-1]):
+                system.settle(before)
+        return "\n".join(out)
+    return run
 
 
+A_LITTLE = re.compile(r" (?:just )?(?:a (?:little bit|little|bit)|slightly)(?: more$)?")
 AGAIN = {"again", "do it again", "do that again", "repeat that", "repeat it", "once more",
          "one more time", "same again"}
 COMPLETE = re.compile(
@@ -148,13 +177,17 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     lower = text.lower()
     if lower in SHORTCUTS:
         return lambda: _shortcut(brain, SHORTCUTS[lower])
-    if fixed := _fixed(brain).get(lower):
+    table = _fixed(brain)
+    if fixed := table.get(lower) or table.get(A_LITTLE.sub("", lower)):
         return fixed
     if lower in AGAIN:
         before = tidy(brain.last_request)
         return find(brain, before) if before and before.lower() not in AGAIN else None
     if job := _search(brain, text):
         return job
+    for pattern, answer in STATUS:
+        if pattern.fullmatch(text):
+            return getattr(brain, answer)
     # As said first, so a message keeps its words, then with "thirty" as 30.
     for version in dict.fromkeys((text, numbers(text))):
         for pattern, action in PATTERNS:
@@ -172,7 +205,8 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
 
     add("test yourself|check yourself|run a self test|run a self-test|self test|test everything"
         "|check that everything works|are you working|what works", lambda: checkup.run(brain))
-    add("mute|mute the sound|mute the laptop|mute it", lambda: system.mute(True))
+    add("mute the volume|mute the audio"
+        "|mute|mute the sound|mute the laptop|mute it", lambda: system.mute(True))
     add("unmute|unmute the sound|sound on|unmute it", lambda: system.mute(False))
     add("louder|volume up|turn it up|turn up the volume|turn the volume up|increase the volume"
         "|increase volume|turn volume up|make it louder|speak louder|raise the volume"
@@ -197,12 +231,18 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         lambda: ABILITIES)
     add("brighter|brightness up|increase brightness|increase the brightness|make it brighter",
         lambda: system.set_brightness(by=20))
-    add("dimmer|brightness down|decrease brightness|decrease the brightness|make it dimmer"
+    add("lower the brightness|reduce the brightness"
+        "|dimmer|brightness down|decrease brightness|decrease the brightness|make it dimmer"
         "|dim the screen", lambda: system.set_brightness(by=-20))
     add("connect to wi-fi|connect wi-fi", lambda: system.radio("Wi-Fi", True))
     add("disconnect wi-fi|disconnect the wi-fi", lambda: system.radio("Wi-Fi", False))
     add("connect bluetooth", lambda: system.radio("Bluetooth", True))
     add("disconnect bluetooth", lambda: system.radio("Bluetooth", False))
+    add("scroll to the bottom|go to the bottom|go to the end",
+        lambda: _shortcut(brain, "ctrl+end"))
+    add("scroll to the top|go to the top", lambda: _shortcut(brain, "ctrl+home"))
+    add("copy the selected text|copy selected text|copy the selection|copy what i selected",
+        lambda: _shortcut(brain, "ctrl+c"))
     add("copy all|copy everything|copy all the text|copy the whole text",
         lambda: (_shortcut(brain, "ctrl+a"), _shortcut(brain, "ctrl+c"))[1])
     add("cancel the timer|stop the timer|cancel timer|cancel my timer",
@@ -217,6 +257,10 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         lambda: system.media("previous"))
     add("take a screenshot|screenshot|take screenshot|capture the screen|capture my screen",
         lambda: system.screenshot(brain.config.output_dir / "Screenshots"))
+    add("turn off the screen|turn off my screen|switch off the screen|screen off"
+        "|turn the screen off", system.screen_off)
+    add("save|save it|save this|save the file|save this file|save the document"
+        "|save this document", lambda: _save(brain))
     add("dark mode|turn on dark mode|switch to dark mode|enable dark mode",
         lambda: system.dark_mode(True))
     add("light mode|turn on light mode|switch to light mode|turn off dark mode|disable dark mode",
@@ -321,6 +365,14 @@ def _shortcut(brain, keys: str) -> str:
     return "Done."
 
 
+def _save(brain) -> str:
+    """Save under the name it has. Something new has none yet, so the user is asked for it."""
+    there = system.windows_open()
+    if there and re.match(r"\*?untitled\b.*notepad$", there[0][1], re.I):
+        return brain.save_as(brain.ask_for("Save it under which name?"))
+    return _shortcut(brain, "ctrl+s")
+
+
 def _scroll(brain, down: bool) -> str:
     brain.desktop.use_front()
     brain.desktop.scroll(down)
@@ -344,8 +396,16 @@ def _reminders(brain) -> str:
 # Actions for the patterns below. Each returns a job, or None to let the AI try.
 
 
+LEVELS = {"half": 50, "max": 100, "maximum": 100, "full": 100, "min": 10, "minimum": 10,
+          "zero": 0, "low": 25, "medium": 50, "high": 80}
+
+
 def _volume(brain, m):
-    return lambda: system.set_volume(int(m[1]))
+    return lambda: system.set_volume(LEVELS[m[1].lower()] if m[1].lower() in LEVELS else int(m[1]))
+
+
+def _brightness_word(brain, m):
+    return lambda: system.set_brightness(LEVELS[m[1].lower()])
 
 
 def _volume_by(brain, m):
@@ -549,11 +609,15 @@ def _write_in(brain, m):
     text = m["text"]
     if text and re.fullmatch(r"(?:the |today's )?(?:date|time)(?: today)?", text, re.I):
         text = f"{datetime.now():{'%d %B %Y' if 'date' in text.lower() else '%H:%M'}}"
-    app = re.sub(r"^(?:the |my |this |that )?(?:same |open |opened |current )?| (?:app|window)$",
+    app = re.sub(r"^(?:the |my |this |that )?(?:same |open |opened |current )?"
+                 r"| (?:app|window|document|doc|file)$",
                  "", m["app"].strip(), flags=re.I)
     app = {"note pad": "notepad"}.get(app.lower(), app)
+    new = bool(m.groupdict().get("new"))
     if MORE.search(m[0]) or not (system.WRITERS.fullmatch(app) or system.windows_of(app)):
         return None
+    if re.match(r"(?:document|file|sheet|window)\b", text or "", re.I):
+        return None  # "write in Word document ..."
 
     if text and (mine := re.match(r"my (\w+)", text, re.I)):
         if mine[1].lower() != "name" or not brain.config.name:
@@ -573,7 +637,7 @@ def _write_in(brain, m):
                 "plain text without Markdown.").strip()
         else:
             words = _said(words)
-        return brain.write_in(app, words)
+        return brain.write_in(app, words, new) if new else brain.write_in(app, words)
     return run
 
 
@@ -604,6 +668,8 @@ def _text_known(brain, m):
     if not _is_known(brain, m["person"]):
         return None
     person, text = _whole_name(brain, m["person"], m["text"] or "")
+    if re.match(r"(?:and|to|about|if|whether|for|regarding|back|again)\b", text, re.I):
+        return None  # "message Ravi and ask him ..." says what to do, not what to write
     if text:
         return _message(brain, {"person": person, "text": text})
     return lambda: brain.tool("send_whatsapp", {
@@ -614,6 +680,9 @@ def _send_known(brain, m):
     """"send the report to Ravi", without saying how: only to people already written to."""
     if re.fullmatch(r"(?:a |an |the )?(?:\w+ )?(?:message|msg|text|mail|e-?mail)", m["text"], re.I):
         return None  # not the words to send, but that there are some
+    full = {p.lower() for p in brain.names.people()}
+    if " " in m["person"] and m["person"].lower() not in full:
+        return None
     return _send(brain, m) if _is_known(brain, m["person"]) else None
 
 
@@ -670,8 +739,24 @@ def _close_all(brain, m):
 
 
 def _site(brain, m):
-    url = WEBSITES.get(m[1].lower())
-    return (lambda: brain.open_url(f"https://{url}")) if url else None
+    name, browser = m[1], "default"
+    if where := re.fullmatch(rf"(.+?) (?:on|in|with|using) {IN_BROWSER}", name, re.I):
+        name = where[1]
+        browser = re.sub(r"google |microsoft ", "", where["browser"].lower())
+        browser = browser if browser in windows.BROWSERS else "default"
+    url = WEBSITES.get(name.lower())
+    return (lambda: brain.open_url(f"https://{url}", browser)) if url else None
+
+
+def _folder(brain, m):
+    for root in brain.policy.roots:
+        if root.name.lower() == m[1].lower():
+            return lambda: brain.open_there(root)
+    return brain.opener(f"{m[1]} folder") if m[0].lower().endswith(" folder") else None
+
+
+def _root(brain, m):
+    return lambda: f"{float(m[1].replace(',', '')) ** 0.5:.6g}"
 
 
 def _full(brain, m):
@@ -729,7 +814,7 @@ def _remind(brain, m):
         at, days, what = planned
         what = re.sub(r"^to ", "", what)
         return lambda: brain.schedule.add(at, days, f"remind me to {what}")
-    found = parse_when(m[1])
+    found = parse_when(m[1]) or parse_when(f"at {m[1]}")  # "a reminder for 5 pm to ..."
     if not found:
         return None
     when, what = found
@@ -950,9 +1035,33 @@ def _days_until(brain, m):
 LAST_FROM = (r"(?:the |my )?(?:last|latest|newest|most recent) (?:whats ?app )?(?:message|msg|text"
              r"|reply)(?: (?:that )?(?:i )?(?:received|recieved|got))? (?:from|by|of)"
              r" (?P<person>.+?)(?: (?:on|from|in) whats ?app)?")
+STATUS = [(re.compile(pattern, re.I), action) for pattern, action in (
+    # Only looking, so these can be generous about the words
+    (r"(?:how much|how's|how is|what's|what is|check|tell me|show(?: me)?) (?:the |my )?"
+     r"(?:laptop's? )?(?:battery|charge)(?: \w+){0,5}", "battery"),
+    (r"(?:is|am) (?:i|it|my laptop|the laptop|the pc|my pc)(?: still| being)? (?:charging|charged"
+     r"|plugged in)", "battery"),
+    (r"(?:am i|is (?:it|my laptop|the laptop|(?:the|my) (?:internet|wi-?fi|connection)))(?: still)?"
+     r" (?:connected|online|working|on|down)(?: (?:to|with) (?:the |my )?(?:internet|wi-?fi))?",
+     "connection"),
+    (r"(?:which|what) (?:apps?|programs?|windows?|applications?) (?:is|are|do i have) (?:open"
+     r"|running)(?: (?:right )?now)?", "in_front"),
+)]
 PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
+    (r"how much (?:free |disk )?(?:space|storage)(?: \w+){0,5}",
+     lambda b, m: lambda: f"{state.free_space()} GB are free."),
+    (r"what (?:do i have|have i got) to do(?: today| now)?|what's (?:left )?to do(?: today)?",
+     lambda b, m: b.companion.describe_todos),
+    (r"(?:what(?:'s| is) )?(?:the )?square root of ([\d.,]+)", _root),
+    (r"(?:write|type|add|put|make) (?:a |an |one |the )?(?:new )?(?:note|line|sentence|text"
+     r"|message|paragraph) (?:in|into|to|on) (?P<app>[\w+ -]{2,30}?),? (?:saying|that says|that|:)"
+     r" (?P<text>.+)", _write_in),
+    (r"open (?:the |my )?(?:notepad|text|word|excel|pdf|powerpoint) file (?:called |named )?(.+)",
+     _open),
     (r"(?:change|switch|set)(?: to)? (?:your |the )?voice(?: to (?P<voice>[\w' ]{2,30}?))?"
      r"(?: voice)?", _voice),
+    # "Change" is easily heard as one of these
+    (r"(?:check|charge|chain|chance) (?:your|the) voice to (?P<voice>[\w' ]{2,30})", _voice),
     (r"(?:use|speak (?:in|with)|talk (?:in|with)|switch to|change to|try)"
      r" (?P<voice>[\w' ]{2,30}?) voice", _voice),
     (r"(?:what|which) voices (?:do you have|are there|can you use)|(?:list|show) (?:your |the )?"
@@ -966,6 +1075,9 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:set |change |make )?(?:your |the )?(?:voice|speaking|speech|talking) speed (?:to |at )?"
      r"(?P<how>faster|slower|normal|default|fast|slow|\d(?:\.\d+)?x?|\d{2,3} ?%?)", _voice_speed),
     (r"(?:set |turn |put |change )?(?:the )?volume (?:to |at )?(\d+)(?: ?%| percent)?", _volume),
+    (rf"(?:set |turn |put |change )?(?:the )?volume (?:to |at )?({'|'.join(LEVELS)})", _volume),
+    (rf"(?:set |turn |put |change )?(?:the )?(?:screen )?brightness (?:to |at )?"
+     rf"({'|'.join(LEVELS)})", _brightness_word),
     (r"(?:turn )?(?:the )?(?:volume )?(up|down|increase|raise|decrease|lower)(?: the)?(?: volume)?"
      r" by (\d+)(?: ?%| percent)?", _volume_by),
     (r"(?:set |turn |put |change )?(?:the )?(?:screen )?brightness (?:to |at )?(\d+)"
@@ -987,7 +1099,7 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r" (?!(?:an? )?(?:pdf|word|excel|picture|image|jpg|png|csv|docx?|copy|template)\b)(.+?)"
      r"(?: (?:in|on|to) (?:the |my )?(.+))?",
      lambda b, m: None if b.teacher.watching or b.lesson else lambda: b.save_as(m[1], m[2] or "")),
-    (rf"lock(?: {LAPTOP})?", _lock),
+    (rf"lock(?: {LAPTOP}| (?:the |my )?screen)?", _lock),
     (rf"(?:go to sleep|sleep|put {LAPTOP} to sleep)", _sleep),
     (rf"(shut down|shutdown|turn off|restart|reboot)(?: {LAPTOP})?", _power),
     (r"(?:put |snap |move )(.+?) (?:on |to )?(?:the )?(left|right)(?: side)?", _side),
@@ -1010,17 +1122,24 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:click|tap)(?: on)? (?:the )?(.+)", _click),
     (r"(?:press|choose|select) (?:on )?the (.+)", _click),
     # "in notepad write buy milk", "open notepad and type hello", "write hello in notepad"
-    (r"(?P<app>[\w+ -]{2,30}?) is (?:already )?open(?:ed)?,?(?: so| and)? (?:write|type|add|put)"
+    (r"(?P<app>[\w+ -]{2,30}?) is (?:already )?open(?:ed)?[.,]?(?: so| and)? (?:write|type|add|put)"
      r"(?: down)?(?: in(?:to)? (?:it|that|there))?(?: that)?[ :,]+(?P<text>.+)", _write_in),
     (r"(?:(?:in|into|on|inside|open|go to|switch to)(?: up)? )(?P<app>(?!(?:a )?new\b)"
      r"[\w+ .-]{2,40}?),?(?: and)?(?: then)? (?:write|type|enter|note down|put|add)(?: down)?"
      r"(?:[ :,]+(?:that )?(?P<text>.+))?", _write_in),
+    (r"(?:write|type|enter|note|put|add)(?: this| it| down)? (?:in|into|on|to) (?:the |my )?"
+     r"(?P<app>note ?pad|wordpad|(?:ms |microsoft )?word)[,:]? (?:that |saying )?(?P<text>.+)",
+     _write_in),
+    (r"open (?:up )?(?:a )?(?P<new>new) (?P<app>note ?pad|wordpad)(?: window| file)?,?(?: and)?"
+     r"(?: then)? (?:write|type|put|add)(?: down)?(?: in it)?[ :,]+(?P<text>.+)", _write_in),
     (r"(?:write|type|enter|put|add) (?:in|into|on|to) (?P<app>[\w+ .-]{2,40}?),? (?:that|saying|:) "
      r"(?P<text>.+)", _write_in),
     (r"paste (?:it|this|that|what i copied|the text)? ?(?:in|into|inside|to) (?:the |my )?(.+)",
      _paste_into),
     (r"(new (?:notepad|wordpad|word|excel)(?: window)?)", _open),
     (r"open (?:the |my )?file (?:called |named )?(.+)", _open),
+    (r"open (?:the |my )?folder (?:called |named )?(.+)",
+     lambda b, m: b.opener(f"{m[1]} folder")),
     (r"(?:write|type|enter|write down|put|add)[ :,]+(?P<text>.+) (?:in|into|on|inside|onto|to) "
      r"(?P<app>[\w+ .-]{2,40}?)", _write_in),
     (r"(?:type|dictate|type out|write here)[ :,]+(.+)", _write),
@@ -1080,7 +1199,8 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(.*\d.*\b(?:divider|resistors?|current|voltage|power|how long|last|amps|volts|drop"
      r"|flight time|run ?time|resistance).*|.*\b(?:divider|current|resistor|power|how long|voltage"
      r"|resistance|volts|amps)\b.*\d.*)", lambda b, m: _known(electrical(m[1]))),
-    (r"(?:remind me|set a reminder|wake me up?)(?: to)? (.+)", _remind),
+    (r"(?:remind me|(?:set|add|make|create) a reminder(?: for| on| at)?|wake me up?)(?: to)? (.+)",
+     _remind),
     (r"add (.+?) to (?:my |the )?(?:to-?do |to do |task )?(?:list|to-?dos|tasks)", _todo),
     (r"(?:to-?do|new task|add (?:a )?task|add (?:a )?to-?do)[ :,]+(.+)", _todo),
     (r"i (?:need|have|must|should)(?: to)? (.+ (?:by|on|before|tomorrow|today|tonight)\b.*)",
@@ -1122,9 +1242,9 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:send|drop|give) (?!me\b|it\b|this\b|that\b)(?P<person>[\w.'-]+(?: [\w.'-]+)?) a "
      r"(?:whats ?app )?(?:message|text|msg)(?: on whats ?app)?,?(?: saying| that says| that| to say"
      r"|:) (?P<text>.+)", _message),
-    (r"(?:send|share|forward) (?P<text>.+?) to (?P<person>[\w.'-]+)", _send_known),
-    (r"(?:send|share|forward) (?P<person>[\w.'-]+) (?P<text>(?:the|my|this|latest|last) .+)",
-     _send_known),
+    (r"(?:send|share|forward) (?P<text>.+?) to (?P<person>[\w.'-]+(?: [\w.'-]+)?)", _send_known),
+    (r"(?:send|share|forward) (?P<person>[\w.'-]+) (?P<text>(?:the|my|this|latest|last) .+?)"
+     r"(?: (?:on|via|through) whats ?app)?", _send_known),
     (r"(?:message|text|whats ?app|send (?:a )?(?:message|text) to) (?P<person>[\w.'-]+)"
      r"(?:,? (?P<text>.+))?", _text_known),
     (r"tell (?!me\b|us\b|him\b|her\b|them\b)(?P<person>[\w.'-]+) (?:that )?(?!to\b|about\b)"
@@ -1142,8 +1262,6 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:open|start|launch|run)(?: up)? (?:my |the )?(.+)",
      lambda b, m: _open(b, m) or _site(b, m)),
     (r"(?:go to|visit|take me to) (?:my |the )?(.+)", _site),
-    (r"(?:show me|show|go to) (?:my |the )?(.+?)(?: folder)?", lambda b, m: next(
-        (lambda r=r: b.open_there(r) for r in b.policy.roots if r.name.lower() == m[1].lower()),
-        None)),
+    (r"(?:show me|show|go to) (?:my |the )?(.+?)(?: folder)?", _folder),
     (r"how many days (?:until|till|to|left (?:until|till)) (.+)", _days_until),
 )]

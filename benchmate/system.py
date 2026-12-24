@@ -172,6 +172,21 @@ def power(action: str) -> str:
     return f"The laptop will {action} in 20 seconds. Say \"cancel shutdown\" to stop it."
 
 
+def screen_off() -> str:
+    """Only the screen. A key or the mouse turns it on again."""
+    _require_windows()
+    ctypes.windll.user32.PostMessageW(ctypes.c_void_p(0xFFFF), 0x112, 0xF170, 2)
+    return "The screen is off. Move the mouse to turn it on."
+
+
+def settle(before: int, seconds: float = 6) -> None:
+    """Wait until a window that was just opened is in front, so that the next step reaches it."""
+    end = time.time() + seconds
+    while in_front() in (before, 0) and time.time() < end:
+        time.sleep(0.1)
+    time.sleep(0.4)
+
+
 def cancel_shutdown() -> str:
     _require_windows()
     done = subprocess.run(["shutdown", "/a"], capture_output=True)

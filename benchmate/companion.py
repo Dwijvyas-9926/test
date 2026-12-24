@@ -20,7 +20,7 @@ TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seve
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SPAN = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600, "day": 86400}
 
-IN = re.compile(r"\bin (?:about )?(\d+|an?|half an?)(?: and a half)? "
+IN = re.compile(r"\b(?:in|after) (?:about )?(\d+|an?|half an?)(?: and a half)? "
                 r"(second|sec|minute|min|hour|hr|day)s?\b(?: and a half)?", re.I)
 AT = re.compile(r"\bat (\d{1,2})(?:[:.](\d{2}))?\s*(?:([ap])\.?m\.?)?(?=\W|$)"
                 r"|\bat (noon|midnight)\b", re.I)
@@ -156,6 +156,8 @@ def said(when: datetime, now: datetime | None = None) -> str:
 
 
 def _length(seconds: float) -> str:
+    if seconds < 3600 and seconds % 60:
+        return f"{seconds // 60:.0f} min {seconds % 60:.0f} s"
     minutes = round(seconds / 60)
     if minutes < 60:
         return f"{minutes} min"

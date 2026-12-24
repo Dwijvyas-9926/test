@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from .brain import Brain
 
 COMMAND = re.compile(
-    r"(?P<verb>move|shift|transfer|copy|cut|put) (?P<what>.+?)(?: from (?P<source>.+?))?"
+    r"(?P<verb>move|shift|transfer|copy|cut|put) (?P<what>.+?)(?: (?:from|in) (?P<source>.+?))?"
     r" (?:in ?to|to|inside|in(?= .*folder$)) (?P<target>.+)", re.I)
 THESE = re.compile(r"(?:this|these|it|them|that|those|(?:the )?selected|(?:the |my )?selection)"
                    r"(?: (?:files?|folders?|items?|ones?|things?))?", re.I)

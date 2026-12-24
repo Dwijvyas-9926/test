@@ -1,5 +1,7 @@
 """Names that speech recognition spells its own way, and learning from corrections and tasks."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -208,6 +210,7 @@ def test_office_files_the_ai_makes(make_brain, monkeypatch, home):
 
     from benchmate import sheets, windows
     monkeypatch.setattr(windows, "open_with_default", lambda path: None)
+    monkeypatch.setattr(windows, "can_open", lambda path: True)
     brain = make_brain()
     yes = lambda request: True  # noqa: E731
     done = brain.toolbox.execute("write_spreadsheet", {"name": "Expenses", "rows": [
@@ -381,3 +384,79 @@ def test_do_it_again_and_what_it_is(make_brain, ai, monkeypatch):
 def test_rows_from_the_ai_add_up(rows, total, right):
     from benchmate import sheets
     assert sheets.table(rows, total) == right
+
+
+def test_a_new_notepad_gets_the_words_and_not_the_old_one(make_brain, monkeypatch):
+    from benchmate import system
+    brain, there, put = make_brain(), [(1, "*Untitled - Notepad", "Notepad.exe")], []
+    monkeypatch.setattr(system, "windows_open", lambda: list(there))
+    monkeypatch.setattr(brain.toolbox, "plan", lambda name, given: SimpleNamespace(
+        run=lambda: there.append((2, "Untitled - Notepad", "Notepad.exe"))))
+    monkeypatch.setattr(brain.desktop, "find_exactly", lambda window: window)
+    monkeypatch.setattr(brain.desktop, "put_text", lambda window, text: put.append(
+        (window[0], text)))
+    brain.run("Open a new Notepad and write hello.")
+    assert put == [(2, "Hello")] and len(there) == 2
+
+
+def test_the_next_step_waits_for_the_window_that_was_opened(make_brain, monkeypatch):
+    from benchmate import commands, system
+    front, did = [10], []
+    monkeypatch.setattr(system, "in_front", lambda: front[0])
+    monkeypatch.setattr(system, "settle", lambda before: did.append(f"wait {before}"))
+    monkeypatch.setattr(commands, "_open", lambda brain, m: lambda: did.append(m[1]) or "Opened.")
+    monkeypatch.setattr(commands, "_shortcut", lambda brain, keys: did.append(keys) or "Done.")
+    only = [(commands.re.compile(r"open (\w+)"), commands._open)]
+    monkeypatch.setattr(commands, "PATTERNS", only)
+    make_brain().run("open report and print it")
+    assert did == ["report", "wait 10", "ctrl+p"]
+
+
+@pytest.mark.parametrize("said, text", [
+    ("tell Ravi I am leaving now", "I am leaving now"),
+    ("message Ravi saying thank you", "Thank you"),
+    ("can you message Ravi on WhatsApp saying call me please", "Call me please"),
+])
+def test_the_end_of_a_message_is_part_of_it(sent, said, text):
+    assert sent.run(said)[0] == "reply"
+    assert sent.sent == [("Ravi", text, [])]
+
+
+@pytest.mark.parametrize("said, meant", [
+    ("open Chrome please", "open Chrome"), ("Hey Jarvis, mute it now, thanks.", "mute it"),
+    ("send the report to Ravi now", "send the report to Ravi")])
+def test_polite_words_around_a_command(said, meant):
+    from benchmate.commands import tidy
+    assert tidy(said) == meant
+
+
+def test_closing_a_page_leaves_the_other_tabs(make_brain, monkeypatch):
+    from benchmate import system
+    brain, did = make_brain(), []
+    monkeypatch.setattr(system, "windows_open", lambda: [
+        (2, "Lofi mix - YouTube - Google Chrome", "chrome.exe"), (3, "a - Notepad", "notepad.exe")])
+    monkeypatch.setattr(system, "bring_forward", lambda handle, settle=0: did.append(handle))
+    monkeypatch.setattr(system, "arrange", lambda *given: did.append(given[1]) or "Done.")
+    monkeypatch.setattr(brain.desktop, "use_front", lambda: None)
+    monkeypatch.setattr(brain.desktop, "press", did.append)
+    brain.run("close youtube")
+    brain.run("close chrome")
+    brain.run("close notepad")
+    assert did == [2, "ctrl+w", "close", "close"]
+
+
+def test_a_file_that_no_program_opens_is_made_all_the_same(make_brain, monkeypatch, home):
+    from benchmate import windows
+    opened = []
+    monkeypatch.setattr(windows, "open_with_default", opened.append)
+    monkeypatch.setattr(windows, "can_open", lambda path: False)
+    brain = make_brain()
+    answer = brain.run("make a word document called plan")[1]
+    assert "No program on this laptop opens .docx files yet." in answer
+    assert opened == [] and brain.made_lately()[0].name == "plan.docx"
+
+
+def test_a_voice_change_heard_a_little_wrong(make_brain):
+    brain = make_brain()
+    brain.run("Check your voice to Nora.")
+    assert brain.config.voice_name == "Nora"
