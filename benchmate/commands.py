@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import checkup, clips, system, windows
+from . import checkup, clips, state, system, windows
 from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
@@ -195,7 +195,21 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         lambda: f"It's {datetime.now():%A}, {datetime.now().day} {datetime.now():%B}.")
     add("battery|how much battery is left|battery level|what's my battery|how's the battery"
         "|how much battery do i have", brain.battery)
-    add("laptop status|how is my laptop|how's my laptop|laptop health|system status",
+    add("am i charging|is it charging|is my laptop charging|is the laptop charging"
+        "|is it plugged in", brain.battery)
+    add("am i online|am i connected|is the internet working|is my internet working|is wi-fi working"
+        "|is the wi-fi working|is wi-fi on|is the wi-fi on|do i have internet|check my internet"
+        "|is the wi-fi connected", brain.connection)
+    add("what's the volume|what is the volume|volume level|how loud is it|what is the volume now",
+        brain.sound_level)
+    add("which app is open|which app am i in|what am i using|which program is in front"
+        "|which apps are open|what apps are open|which programs are open|what is running",
+        brain.in_front)
+    add("how much storage is left|how much space is left|how much disk space is left|storage left"
+        "|disk space|free space|how much storage do i have",
+        lambda: f"{state.free_space()} GB are free.")
+    add("status|device status|system info|check my laptop|check the laptop|laptop status"
+        "|how is my laptop|how's my laptop|laptop health|system status",
         brain.laptop_status)
     add("my list|my to-do list|my todo list|my to do list|to-dos|todos|my tasks|what's on my list"
         "|what is on my list|what do i have to do|what's on my to-do list|show my list"

@@ -609,6 +609,24 @@ def test_it_finishes_one_task_before_the_next(app, monkeypatch):
     assert len(began) == 4
 
 
+@pytest.mark.parametrize("word", ["stop", "Cancel", "never mind"])
+def test_a_typed_stop_ends_everything_and_is_not_put_in_line(app, monkeypatch, word):
+    began = []
+
+    def think(task, text):
+        began.append(text)
+        task.stop.wait(5)
+        return "Okay."
+    monkeypatch.setattr(app.brain, "_think", think)
+    app.ask("prepare the first plan")
+    app.until(lambda: began)
+    app.ask("prepare the second plan")
+    app.ask(word)
+    app.finished()
+    time.sleep(0.1)
+    assert began == ["prepare the first plan"] and not app._next
+
+
 def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
     began = []
 

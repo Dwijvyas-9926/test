@@ -4,7 +4,6 @@ Only the sound card is pretend: a microphone that says what this script wants. W
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -146,12 +145,12 @@ def say(words):
     (home / "saying.npy").rename(home / f"say-{time.time()}.npy")
 
 
-def answers(name, words):
+def answers(name, words, right):
     time.sleep(1)
     mark = len(events())
     say(words)
     check(f"{name}: {words}", until(lambda: any(
-        e["kind"] == "busy" and re.search("percent|%", e["text"])
+        e["kind"] == "reply" and e["text"].strip(". ") == right
         for e in events()[mark:]), 25), mark)
     until(lambda: [e for e in events() if e["kind"] == "voice"][-1]["state"] == "asleep", 25)
 
@@ -175,25 +174,25 @@ def window():
 
 
 app = ready("first start")
-answers("first start", "Hey Jarvis, what is ten percent of fifty?")
+answers("first start", "Hey Jarvis, what is ten percent of fifty?", "5")
 user32.PostMessageW(ctypes.c_void_p(window()), 0x10, 0, 0)  # the X
 check("closing hides it", until(lambda: not window(), 10))
-answers("while closed", "Hey Jarvis, what is ten percent of ninety?")
+answers("while closed", "Hey Jarvis, what is ten percent of ninety?", "9")
 start().wait(30)
 check("opening again shows the window", until(window, 10))
-answers("opened again", "Hey Jarvis, what is ten percent of seventy?")
+answers("opened again", "Hey Jarvis, what is ten percent of seventy?", "7")
 for name in ("second start", "third start"):
     (home / "quit").touch()
     check("quitting ends it", until(lambda: app.poll() is not None, 20))
     app = ready(name)
-    answers(name, "Hey Jarvis, what is ten percent of eighty?")
+    answers(name, "Hey Jarvis, what is ten percent of eighty?", "8")
 for key in (0x11, 0x12, 0x20):  # Ctrl, Alt, Space
     user32.keybd_event(key, 0, 0, 0)
 for key in (0x20, 0x12, 0x11):
     user32.keybd_event(key, 0, 2, 0)
-answers("the keyboard shortcut", "What is ten percent of forty?")
+answers("the keyboard shortcut", "What is ten percent of forty?", "4")
 (home / "listen").touch()
-answers("the microphone button", "What is ten percent of sixty?")
+answers("the microphone button", "What is ten percent of sixty?", "6")
 (home / "quit").touch()
 until(lambda: app.poll() is not None, 20)
 app.kill()

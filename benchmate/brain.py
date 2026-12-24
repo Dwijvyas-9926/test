@@ -21,7 +21,19 @@ from pathlib import Path
 
 import psutil
 
-from . import abilities, clips, commands, local_ai, schedule, seeing, sites, system, vault, windows
+from . import (
+    abilities,
+    clips,
+    commands,
+    local_ai,
+    schedule,
+    seeing,
+    sites,
+    state,
+    system,
+    vault,
+    windows,
+)
 from .actionlog import ActionLog
 from .agent import Agent, AgentError
 from .browser import Browser
@@ -138,6 +150,7 @@ class Brain:
         self.clips = clips.History()
         self.filing = Filing(self)
         self.last_reply = self.last_request = ""
+        self._warned = 100  # the battery level last warned about
         self._made: tuple[float, Path | None] = (0.0, None)  # the file made last
         self.names = Names(self.store, self._own_names)
         self.schedule = Schedule(self.store)
@@ -322,6 +335,10 @@ class Brain:
         return programs + [p.folder.name for p in self.projects]
 
     def _think(self, task: Task, text: str) -> str:
+        if not self.config.is_local and not state.connected():
+            raise ToolError(
+                "The laptop is offline, and that one needs the internet. Opening programs, "
+                "writing, files, volume and reminders still work.")
         if task.agent is None:
             options = {
                 "on_step": self.step, "facts": self._facts_for,
@@ -380,9 +397,7 @@ class Brain:
     def _facts_for(self, text: str) -> list[str]:
         name = [f"Their name is {self.config.name}"] if self.config.name else []
         way = self.memory.similar_way(text)
-        programs = dict.fromkeys(w[2].removesuffix(".exe") for w in system.windows_open() if w[2])
-        there = [f"Programs open now, front one first: {', '.join(programs)}"] * bool(programs)
-        return name + there + self.memory.facts_for(text) + ([way] if way else [])
+        return name + [state.summary()] + self.memory.facts_for(text) + ([way] if way else [])
 
     def warm_up(self) -> None:
         """Get the local AI ready before the first request, and again after other work."""
@@ -997,6 +1012,34 @@ class Brain:
         hours = battery.secsleft / 3600 if battery.secsleft and battery.secsleft > 0 else 0
         return out + (f"about {hours:.1f} hours left." if 0 < hours < 40 else "on battery.")
 
+    def watch_power(self) -> None:
+        """Speak up before the battery is empty, once at 15 and once at 6 percent."""
+        power = state.battery()
+        if not power or power[1] or power[0] > 15:
+            self._warned = 100
+            return
+        limit = 6 if power[0] <= 6 else 15
+        if limit < self._warned:
+            self._warned = limit
+            self.notice(f"The battery is at {power[0]} percent. Please plug me in.")
+
+    def connection(self) -> str:
+        if not state.connected():
+            return "No, the laptop has no connection."
+        return "Yes, the internet works." if state.online() else (
+            "The laptop is connected, but the internet does not answer.")
+
+    def sound_level(self) -> str:
+        level, muted = system.volume()
+        return f"Volume is at {level} percent{', but muted' if muted else ''}."
+
+    def in_front(self) -> str:
+        there = state.programs()
+        if not there:
+            return "Nothing is open."
+        return f"{there[0]} is in front." + (
+            f" Also open: {', '.join(there[1:8])}." if there[1:] else "")
+
     def where_was_i(self) -> str:
         out = [f"- {line}" for line in self.companion.last_worked_on()]
         if out:
@@ -1171,8 +1214,11 @@ class Brain:
             f"Memory: {memory.percent:.0f}% used of {memory.total / 2**30:.0f} GB",
         ]
         if battery:
-            state = "charging" if battery.power_plugged else "on battery"
-            out.insert(0, f"Battery: {battery.percent:.0f}%, {state}")
+            power = "charging" if battery.power_plugged else "on battery"
+            out.insert(0, f"Battery: {battery.percent:.0f}%, {power}")
+        out.append(f"Internet: {'working' if state.online() else 'not working'}")
+        with contextlib.suppress(ControlError, OSError):
+            out.append(self.sound_level())
         used: dict[str, int] = {}
         for process in psutil.process_iter(["name", "memory_info"]):
             if process.info["memory_info"]:
@@ -1214,7 +1260,8 @@ class Brain:
             ("index", 300, self._refresh_index), ("schedule", 15, self._run_due),
             ("projects", 30, self._watch_projects), ("laptop", 120, self._watch_laptop),
             ("websites", 1800, self._watch_websites), ("reminders", 3, self._watch_reminders),
-            ("warm", 240, self.warm_up), ("programs", 3600, self.toolbox.look_for_programs),
+            ("power", 60, self.watch_power), ("warm", 240, self.warm_up),
+            ("programs", 3600, self.toolbox.look_for_programs),
             *([("clipboard", 1, self.clips.look)] if self.config.clipboard_history
               and IS_WINDOWS else []),
             *([("timeline", 20, self._watch_window)] if self.config.timeline else []),

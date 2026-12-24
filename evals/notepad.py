@@ -14,7 +14,9 @@ home = Path(tempfile.mkdtemp())
 os.environ["BENCHMATE_HOME"] = str(home / "data")
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from benchmate import system  # noqa: E402
+from show import picture  # noqa: E402
+
+from benchmate import state, system  # noqa: E402
 from benchmate.brain import Brain  # noqa: E402
 from benchmate.config import Config  # noqa: E402
 
@@ -35,6 +37,8 @@ def say(text):
 def check(what, right, seen=""):
     global failed
     failed += not right
+    if not right:
+        picture(what)
     print("PASS" if right else f"FAIL ({seen})", what, flush=True)
 
 
@@ -46,6 +50,17 @@ def inside():
     return brain.desktop.use(notepads()[0])
 
 
+def holds(name, words):
+    file = folder / name
+    return file.exists() and words in file.read_text(encoding="utf-8-sig")
+
+
+def clear():
+    subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], check=False, capture_output=True)
+    time.sleep(1)
+
+
+clear()  # left open by another check
 say("In Notepad write buy milk")
 check("it starts Notepad if none is open", len(notepads()) == 1, notepads())
 check("and the words are in it", "Buy milk" in inside(), inside())
@@ -55,16 +70,18 @@ say("Type the motors arrived in note pad.")
 seen = inside()
 check("it stays with the one window", len(notepads()) == 1, notepads())
 check("everything is in it", all(w in seen for w in (
-    "Buy milk", "Call the workshop", "the motors arrived")), seen)
+    "Buy milk", "Call the workshop", "The motors arrived")), seen)
+print(state.summary(), flush=True)
+check("it knows what is in front", "in front: notepad" in state.summary().lower())
+check("it knows the internet works", state.connected() and state.online())
 say("save this as flight notes")
-check("it saves under a name", "the motors arrived" in (
-    folder / "flight notes.txt").read_text(encoding="utf-8-sig"))
+check("it saves under a name", holds("flight notes.txt", "The motors arrived"))
 say("clear the notepad")
-check("it clears it", "the motors arrived" not in inside(), inside())
+check("it clears it", "The motors arrived" not in inside(), inside())
 say("open a new notepad")
 check("a new one only when asked", len(notepads()) == 2, notepads())
 say("Make a new text file called meeting notes that says bring the drone")
-check("it makes a file with words", (folder / "meeting notes.txt").read_text() == "Bring the drone")
+check("it makes a file with words", holds("meeting notes.txt", "Bring the drone"))
 say("Create a folder called tests")
 say("Move meeting notes to tests")
 check("it moves files", (folder / "tests" / "meeting notes.txt").exists())
@@ -72,5 +89,7 @@ say("Create an Excel sheet named expenses")
 say("Create a Word document called project report")
 check("it makes office files", all((folder / n).exists() for n in (
     "expenses.xlsx", "project report.docx")))
-subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], check=False)
+say("zip the project report")
+check("it zips", (folder / "project report.zip").exists())
+clear()
 sys.exit(1 if failed else 0)

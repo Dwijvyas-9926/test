@@ -259,3 +259,55 @@ def test_it_sends_the_thing_and_not_its_name(sent, said, what):
 def test_what_it_does_not_fully_understand_goes_to_the_ai(sent, ai, said):
     ai.replies.append("Hm.")
     assert sent.run(said) == ("reply", "Hm.") and sent.sent == []
+
+
+def test_it_knows_the_state_of_the_laptop(make_brain, ai, monkeypatch):
+    from benchmate import state, system
+    monkeypatch.setattr(state, "battery", lambda: (41, False))
+    monkeypatch.setattr(state, "connected", lambda: True)
+    monkeypatch.setattr(system, "volume", lambda: (30, False))
+    monkeypatch.setattr(system, "windows_open", lambda: [
+        (1, "Private letter - Word", "WINWORD.EXE"), (2, "Mail - Google Chrome", "chrome.exe")])
+    brain = make_brain()
+    line = state.summary()
+    assert "battery 41%, not charging" in line and "volume 30%" in line
+    assert "in front: Word" in line and "also open: Chrome" in line
+    assert "Private letter" not in line  # titles can be private and this goes to the AI
+    ai.replies.append("Hm.")
+    brain.run("what do you make of all this")
+    assert "The laptop right now" in str(ai.seen[-1])
+    assert brain.run("what's the volume") == ("reply", "Volume is at 30 percent.")
+    assert brain.run("which apps are open")[1] == "Word is in front. Also open: Chrome."
+
+
+def test_without_internet_it_says_so_and_still_works(make_brain, ai, monkeypatch):
+    from benchmate import state
+    monkeypatch.setattr(state, "connected", lambda: False)
+    brain = make_brain()
+    monkeypatch.setattr(type(brain.config), "is_local", property(lambda config: False))
+    kind, text = brain.run("write me an essay about gears please")
+    assert kind == "error" and "offline" in text and not ai.seen
+    assert brain.run("am I online")[1].startswith("No")
+    assert brain.run("what is 25 percent of 480")[1] == "120"
+
+
+def test_it_warns_before_the_battery_is_empty(make_brain, monkeypatch):
+    from benchmate import state
+    brain, said, level = make_brain(), [], [(40, False)]
+    monkeypatch.setattr(brain, "notice", lambda text, every=0: said.append(text))
+    monkeypatch.setattr(state, "battery", lambda: level[0])
+    for level[0] in ((40, False), (15, False), (14, False), (6, False), (5, False)):
+        brain.watch_power()
+    assert len(said) == 2 and "15 percent" in said[0] and "6 percent" in said[1]
+    for level[0] in ((5, True), (12, False)):
+        brain.watch_power()
+    assert len(said) == 3
+
+
+@pytest.mark.parametrize("heard, meant", [
+    ("moved the report from downloads to documents", "move the report from downloads to documents"),
+    ("import test.sdl", "import test.stl"),
+    ("the motors moved the arm", "the motors moved the arm"),
+])
+def test_words_nobody_would_say_to_it(make_brain, heard, meant):
+    assert make_brain().names.fix(heard) == meant

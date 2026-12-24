@@ -380,13 +380,20 @@ class Desktop:
         def job(ui):
             root = self._front(ui)
             ui.SendKeys(key_string(keys), waitTime=0.3)
-            _, name = self._open_dialog(ui, root, ("1001",))
-            name.GetValuePattern().SetValue(str(file))
+            dialog, name = self._open_dialog(ui, root, ("1001",))
+            # A save window ignores a name that was not typed or pasted, and keeps its own.
+            name.SetFocus()
+            with clips.borrowed(str(file)):
+                name.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.3)
             name.SendKeys("{Enter}", waitTime=0.5)
-            for _ in range(40):
+            for turn in range(40):
                 if file.exists():
                     return f"Saved {file}"
+                if turn == 8 and (save := dialog.ButtonControl(AutomationId="1")).Exists(0.2, 0.1):
+                    save.Click(simulateMove=False, waitTime=0.2)
                 time.sleep(0.25)
+            if dialog.Exists(0.2, 0.1):
+                dialog.SendKeys("{Esc}", waitTime=0.2)
             raise ControlError(f"{window[1]} did not save {file.name}.")
         return self._call(job)
 

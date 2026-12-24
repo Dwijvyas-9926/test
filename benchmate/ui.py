@@ -7,6 +7,7 @@ decisions are made in app.py. This file only carries messages back and forth.
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import json
 import queue
@@ -15,6 +16,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+import psutil
 
 from . import windows
 from .app import App
@@ -335,6 +338,9 @@ def main() -> None:
         raise SystemExit("The window needs Windows. Try: python -m benchmate.cli")
     if not first_one():
         return
+    with contextlib.suppress(psutil.Error, OSError):
+        # A slicer or CAD program that uses the whole processor must not make it deaf.
+        psutil.Process().nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
     try:
         import webview
 

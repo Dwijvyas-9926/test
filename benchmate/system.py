@@ -80,6 +80,12 @@ def set_volume(percent: int) -> str:
     return f"Volume is at {percent}%."
 
 
+def volume() -> tuple[int, bool]:
+    """(percent, muted)"""
+    speakers = _endpoint()
+    return round(speakers.GetMasterVolumeLevelScalar() * 100), bool(speakers.GetMute())
+
+
 def change_volume(by: int) -> str:
     return set_volume(round(_endpoint().GetMasterVolumeLevelScalar() * 100) + by)
 
@@ -371,17 +377,19 @@ def find_window(name: str) -> tuple[int, str, str]:
 
 def fitting(name: str) -> list[tuple[int, str, str]]:
     """All windows that fit a name equally well, the front one first."""
-    wanted = re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
+    def plain(text: str) -> str:
+        return re.sub(r"[\W_]+", " ", text.lower()).strip()
+    wanted = plain(name)
     best, score = [], 0
     everything = windows_open()
     for window in everything:
-        title, program = window[1].lower(), window[2].lower().removesuffix(".exe")
+        title, program = plain(window[1]), window[2].lower().removesuffix(".exe")
         points = 0
         if program == PROGRAMS.get(wanted, wanted):
             points = 4
         elif wanted and wanted in title:
             points = 3
-        elif wanted and wanted.replace(" ", "") in program:
+        elif wanted and wanted.replace(" ", "") in plain(program).replace(" ", ""):
             points = 2
         elif wanted and all(w in title or w in program for w in wanted.split()):
             points = 1

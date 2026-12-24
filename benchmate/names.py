@@ -71,6 +71,11 @@ KNOWN_AS = re.compile(r"(?<![\w.])(?:%s)(?![\w-]|\.\w)" % "|".join(
     re.escape(a) for a in sorted(SPELLINGS, key=len, reverse=True)), re.I)
 # Two words that ran into each other, only where a name follows that settles it
 RUN_ON = (
+    (re.compile(r"\.sdl\b", re.I), ".stl"),
+    # Nobody tells it what they did: "Moved the report" was "move the report"
+    (re.compile(r"^(move|rename|close|export|minimize|maximize)d (?=the |my |all |this )", re.I),
+     r"\1 "),
+    (re.compile(r"^(open)ed (?=the |my |this )", re.I), r"\1 "),
     (re.compile(r"\b(?:in|en)[ -]?fusion (?:360|three sixty)\b", re.I), "in Fusion 360"),
     (re.compile(r"\b(?:han|hian|hyon|hy on|hi and|highland|high(?: on| and| in)?)"
                 r" what'?s ?app\b", re.I), "hi on WhatsApp"),

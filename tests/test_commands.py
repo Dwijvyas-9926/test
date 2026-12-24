@@ -278,3 +278,13 @@ def test_searching_in_a_browser(laptop, ai, monkeypatch, said, url, browser):
 ])
 def test_these_are_not_browser_searches(said):
     assert commands.search_for(commands.tidy(said)) is None
+
+
+@pytest.mark.parametrize("name, title", [
+    ("final_v2 - Notepad", "final_v2 - Notepad"), ("final v2", "final_v2 - Notepad"),
+    ("bambu studio", "part-3 - BambuStudio"), ("अभ्यास", "अभ्यास - Word")])
+def test_windows_are_found_by_titles_with_signs_in_them(monkeypatch, name, title):
+    monkeypatch.setattr(system, "windows_open", lambda: [
+        (1, "final_v2 - Notepad", "notepad.exe"), (2, "part-3 - BambuStudio", "bambu-studio.exe"),
+        (3, "अभ्यास - Word", "WINWORD.EXE")])
+    assert system.find_window(name)[1] == title

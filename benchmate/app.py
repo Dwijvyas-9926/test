@@ -156,8 +156,8 @@ class App:
         text = text.strip()
         if not text:
             return 0
-        number, used = self._current
-        task = self.brain.tasks.get(task_id or number)
+        current, used = self._current
+        task = self.brain.tasks.get(task_id or current)
         if task and (task.busy or (not task_id and time.time() - used > SAME_CONVERSATION)):
             task = None
         chosen = task.id if task else None
@@ -169,6 +169,10 @@ class App:
                 self._settled(number)
                 return question.task_id
         said = tidy(text)
+        if STOP.fullmatch(said):  # not one more thing to do, but the end of all of it
+            working = self._working()
+            self.stop()
+            return working[0].id if working else current
         if (working := self._working()) and not is_complete(said) and not BACKGROUND.search(text):
             if CORRECTS.fullmatch(said):  # "no, I said Avion": what it is doing is wrong
                 self._next.insert(0, (text, None, aloud))
