@@ -464,6 +464,14 @@ def test_a_cart_is_prepared_and_never_ordered(bench, project, monkeypatch):
     assert found["AMS1117-3.3"]["In stock"] == "out of stock"
     assert found["10k"]["Name in the shop"] == "not found, please look yourself"
     assert found["BME280"]["Lead time"] == "not stated"
+    # Again: the list is made new, but not over what the user has changed in it
+    kind, said = bench.run("prepare a cart for 2 sensor boards")
+    assert kind == "reply" and "nothing is ordered" in said
+    assert len(list(project.glob("*shopping list*"))) == 1
+    (project / "sensor_board shopping list for 2.xlsx").write_bytes(b"mine")
+    assert bench.run("prepare a cart for 2 sensor boards")[0] == "reply"
+    assert (project / "sensor_board shopping list for 2.xlsx").read_bytes() == b"mine"
+    assert (project / "sensor_board shopping list for 2 2.xlsx").exists()
 
 
 # One project

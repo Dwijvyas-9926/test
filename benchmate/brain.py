@@ -1072,6 +1072,12 @@ class Brain:
         for root in self.policy.roots:
             if root.name.lower() == plain.lower():
                 return lambda: self.open_there(root)
+        known = re.fullmatch(r"(?:my )?(downloads|documents|desktop|pictures|videos|music)", plain,
+                             re.I)
+        there = Path.home() / known[1].capitalize() if known else None
+        if there and there.is_dir() and there not in self.policy.blocked:
+            # outside my folders. Showing it to the user is all I do
+            return lambda: self.show_folder(there)
         several = False
         if not name.lower().endswith(" folder"):
             try:
@@ -1107,6 +1113,11 @@ class Brain:
         if found:
             return lambda: self.open_there(self.pick_path(found))
         return (lambda: self.tool("start_app", {"name": plain})) if several else None
+
+    def show_folder(self, folder: Path) -> str:
+        windows.open_with_default(folder)
+        return (f"Here is {folder.name}. I may not look into it myself. To change that, add it in "
+                "Settings.")
 
     def open_url(self, url: str, browser: str = "default") -> str:
         return self.tool("open_url", {"url": url, "browser": browser})

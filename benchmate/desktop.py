@@ -19,7 +19,7 @@ from typing import NamedTuple
 from . import clips, reading, seeing, stopping, system
 from .chats import Message, Piece, messages
 from .reading import Found, View
-from .steps import Step, fitting, not_there, plain, wanted_name
+from .steps import ADDRESS_BAR, Step, fitting, not_there, plain, wanted_name
 from .system import ControlError
 from .windows import IS_WINDOWS
 
@@ -51,6 +51,7 @@ IMPORT_KEYS = {  # programs whose way to bring in a file is not Ctrl+O
     "bambu-studio": "ctrl+i", "orca-slicer": "ctrl+i", "orcaslicer": "ctrl+i",
     "prusa-slicer": "ctrl+i", "superslicer": "ctrl+i",
 }
+LINK = re.compile(r"\s*(?:https?://|www\.|[\w-]+(?:\.[\w-]+)+(?:/|\s*$))", re.I)
 SAFE_FIELD = re.compile(r"search|find|address|url|filter|query|go to|look up", re.I)
 # A click on the screen, never only a voice: this pays, sends, deletes, overwrites, installs, heats
 # or prints.
@@ -347,10 +348,16 @@ class Desktop:
         field = step.kind == "type"
         if not step.what:
             return None
-        end = time.monotonic() + patience
+        begin = time.monotonic()
+        end = begin + patience
         while True:
             try:
-                return self._items[self.named(step.what, field, time.monotonic() < end) - 1]
+                found = self._items[self.named(step.what, field, time.monotonic() < end) - 1]
+                # The search box of a page that is still loading, not the bar of the browser
+                early = time.monotonic() < begin + 2 and not re.search(
+                    r"address|url", step.what, re.I) and not LINK.match(step.text or "")
+                if not (field and early and ADDRESS_BAR.search(plain(found.label))):
+                    return found
             except ControlError as error:
                 if isinstance(error, system.Several) or time.monotonic() > end:
                     raise

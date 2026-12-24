@@ -716,6 +716,31 @@ def test_what_are_you_doing_and_continue(app, monkeypatch):
     assert "prepare the second plan" in app.kinds("reply")[-1]["text"]
 
 
+@pytest.mark.parametrize("said, stops", [
+    ("Obvious stop.", True), ("Jarvis, stop!", True), ("just stop it now", True),
+    ("Stop, stop.", True), ("don't stop", False), ("stop the music", False),
+    ("find the bus stop", False), ("what is a full stop", False)])
+def test_a_stop_that_was_heard_badly_still_stops(said, stops):
+    from benchmate.app import SPOKEN_STOP, tidy
+    assert bool(SPOKEN_STOP.fullmatch(tidy(said))) == stops
+
+
+def test_a_badly_heard_stop_is_not_put_in_line(app, monkeypatch):
+    began = []
+
+    def think(task, text):
+        began.append(text)
+        task.stop.wait(5)
+        return "Okay."
+    monkeypatch.setattr(app.brain, "_think", think)
+    app.heard("prepare the first plan")
+    app.until(lambda: began)
+    app.heard("Obvious stop.")
+    app.finished()
+    time.sleep(0.1)
+    assert began == ["prepare the first plan"] and not app._next
+
+
 def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
     began = []
 

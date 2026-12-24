@@ -174,10 +174,13 @@ def plain(text: str) -> str:
     return re.sub(r"[^\w]+", " ", text.lower()).strip()
 
 
+ADDRESS_BAR = re.compile(r"\baddress\b.*\bbar\b")
+
+
 def writable(items: list) -> list[int]:
     """The fields of the page or document itself, without those of the program around it."""
     return [n for n, i in enumerate(items, 1) if i.kind == "field" and not i.minor
-            and not re.search(r"\baddress\b.*\bbar\b", plain(i.label))]
+            and not ADDRESS_BAR.search(plain(i.label))]
 
 
 def not_there(label: str, items: list, field: bool, place: str) -> str:

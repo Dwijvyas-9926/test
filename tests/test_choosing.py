@@ -113,6 +113,28 @@ def two(laptop, monkeypatch):  # noqa: F811
     return laptop
 
 
+def test_a_page_that_still_loads_gets_the_text_and_not_the_address_bar(monkeypatch):
+    from benchmate import desktop
+    from benchmate.reading import Found
+    from benchmate.steps import Step
+    bar, box = (
+        Found("field", name, (0, 0, 9, 9)) for name in ("Address and search bar", "Search parts"))
+    for page, words, wanted in (([bar, box], "motor", box), ([bar], "motor", bar),
+                                ([bar, box], "kicad.org", bar)):
+        desk = desktop.Desktop()
+        desk._place().items, looks = [bar], []
+        desk._window = (1, "Parts shop", "msedge.exe")
+
+        def see(ui, page=page, desk=desk, looks=looks):
+            looks.append(1)
+            if len(looks) > 2:
+                desk._place().items = page
+        monkeypatch.setattr(desk, "_call", lambda job, most=45: job(None))
+        monkeypatch.setattr(desk, "_see", see)
+        what = "address bar" if "." in words else "search bar"
+        assert desk.target(Step("type", what, words)) is wanted, words
+
+
 def test_message_asks_which_ravi(two):
     two.picks.append(lambda c: c.pick(1))
     two.answers.append((True,))

@@ -715,13 +715,18 @@ class Bench:
         name = f"{sch.stem} shopping list" + (f" for {wish.boards}" if wish.boards > 1 else "")
         out = sch.parent / f"{name}.xlsx"
         self.brain.policy.check_change(out)
-        mine = any(str(out) in t.files for t in self.linked.all())
-        if out.exists() and not mine:
+        if out.exists():  # made new if it is still as I left it. What the user changed stays
             from ..office import free
-            out = free(out)
+            was = next((t.how.get("was", {}) for t in self.linked.all() if str(out) in t.files), {})
+            try:
+                if was != _sums([out]):
+                    raise FileExistsError
+                out.unlink()
+            except OSError:  # also when it is open in Excel
+                out = free(out)
         sheets.write(out, rows)
         self.linked.record("shopping list", sch.stem, sch.parent / name, [sch], [out],
-                           {"boards": wish.boards, "name": wish.name})
+                           {"boards": wish.boards, "name": wish.name, "was": _sums([out])})
         money = " and ".join(f"{neat(v, 6)} {k}".strip() for k, v in totals.items())
         said = [f"The cart is prepared and nothing is ordered. {len(missing)} parts are missing, "
                 f"and {good} of them are in stock at a shop"

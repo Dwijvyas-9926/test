@@ -32,6 +32,10 @@ NO = re.compile(r"(no|nope|nah|don'?t|do not|cancel|stop|decline|never ?mind|lea
                 r"([ ,]+(no|thanks|thank you|don'?t|cancel|do (it|that)|send( it)?|stop))*", re.I)
 STOP = re.compile(r"(stop|stop it|stop that|cancel|cancel that|never ?mind|be quiet|quiet|shut up"
                   r"|enough|that'?s enough|stop talking)", re.I)
+# After the wake phrase one word is easily heard wrong: "Jarvis, stop" came as "Obvious stop"
+SPOKEN_STOP = re.compile(r"(?!(?:do not|don't|never|bus|full|pit|non|the|a|first|last|next)\b)"
+                         r"(?:[\w']+[ ,]+){0,2}stop(?:[ ,]+(?:it|that|now|please|working|stop))*",
+                         re.I)
 DOING = re.compile(r"(?:what are you (?:doing|working on|up to)(?: now| right now)?"
                    r"|what'?s happening|are you (?:done|finished|ready|there)(?: yet)?"
                    r"|is it (?:done|finished)(?: yet)?"
@@ -183,8 +187,9 @@ class App:
                 self._settled(number)
                 return question.task_id
         said = tidy(text)
-        if STOP.fullmatch(said):  # not one more thing to do, but the end of all of it
-            working = self._working()
+        working = self._working()
+        if STOP.fullmatch(said) or working and aloud and SPOKEN_STOP.fullmatch(said):
+            # not one more thing to do, but the end of all of it
             self.stop()
             return working[0].id if working else current
         if (working := self._working() or self._busy()) and DOING.fullmatch(said):
@@ -666,7 +671,7 @@ class App:
             if NO.fullmatch(said):
                 self.answer(number, False)
                 return
-        if STOP.fullmatch(said):
+        if STOP.fullmatch(said) or self._working() and SPOKEN_STOP.fullmatch(said):
             self.stop()
             return
         if DONE.fullmatch(said) and not self.brain.teacher.watching:

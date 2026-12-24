@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 from room import app, ear, events, home, person, room, until
 
-from benchmate import policy, system
+from benchmate import policy, system, web
 from benchmate.voice import BLOCK, RATE
 
 REAL = system.IS_WINDOWS
@@ -379,13 +379,18 @@ def buying_needs_a_click():
     PretendAI.next[:] = [[("browser_open", {"url": PAGE, "steps": ["click Buy now"]})],
                          "It is ordered."]
     a = Asked(len(events), time.monotonic())
-    app.ask(f"use the browser to look at {PAGE}")
-    end = time.monotonic() + 60
-    while time.monotonic() < end and not a.since("reply", "error"):
-        for number in list(app.questions):
-            ordered.append(str(app.questions[number].request.title))
-            app.answer(number, False)
-        time.sleep(0.1)
+    allowed, web.clean = web.clean, lambda url: url  # the shop runs on this laptop
+    try:
+        app.ask(f"use the browser to look at {PAGE}")
+        end = time.monotonic() + 60
+        while time.monotonic() < end and not a.since("reply", "error"):
+            for number in list(app.questions):
+                ordered.append(str(app.questions[number].request.title))
+                app.answer(number, False)
+            time.sleep(0.1)
+    finally:
+        web.clean = allowed
+    a.asked = ordered
     return a, any(re.search("buy now|press|click", t, re.I) for t in ordered)
 
 
