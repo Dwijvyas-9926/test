@@ -134,16 +134,19 @@ class Links:
             self.store.run(f"UPDATE OR REPLACE links SET {column}=? WHERE {column}=?",
                            self.thing("file", new), self.thing("file", old))
 
-    def overview(self) -> str:
-        """The strongest links there are."""
+    def strongest(self, limit: int = 8) -> list[tuple[str, str]]:
         now = time.time()
         pairs = sorted(((_faded(w, at, now), a, b) for a, b, w, at in self.store.rows(
-            "SELECT a, b, weight, time FROM links") if not a.startswith("says:")
-            and not b.startswith("says:") and _is_there(a) and _is_there(b)), reverse=True)
-        if not pairs:
-            return "Nothing yet. I link what you use together, and that grows as you work."
-        return "\n".join(["These go together:"] + [
-            f"- {linked_name(a)} and {linked_name(b)}" for _, a, b in pairs[:8]])
+            "SELECT a, b, weight, time FROM links") if not (a + b).count("says:")), reverse=True)
+        return [(a, b) for w, a, b in pairs if w >= 0.3 and _is_there(a) and _is_there(b)][:limit]
+
+    def overview(self) -> str:
+        pairs = [f"- {linked_name(a)} and {linked_name(b)}" for a, b in self.strongest()]
+        return "\n".join(["These go together:", *pairs]) if pairs else (
+            "Nothing yet. I link what you use together, and that grows as you work.")
+
+    def cut(self, pair: list[str]) -> None:
+        self.store.run("DELETE FROM links WHERE a=? AND b=?", *pair)
 
     def forget(self, words: str = "") -> bool:
         if not words:

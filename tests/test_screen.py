@@ -190,3 +190,21 @@ def test_which_ravi_is_a_click(screen, view):
     app.pump(0.6)
     assert picked == ["Ravi <b>Office</b>"] and page.locator("#approvals button").count() == 0
     app.close()
+
+
+def test_links_can_be_seen_and_cut(screen):
+    app = screen(ready=True, timeline=True)
+    links = app.brain.links
+    for _ in range(3):
+        links.together("app:bambu studio", "work:Wing v3")
+        links.together("work:Wing v3", "person:Ravi Kumar")
+    links.together("app:word", "work:Drone report")
+    app.page.click("nav >> text=Memory")
+    app.pump(1)
+    if folder := os.environ.get("BENCHMATE_PICTURES"):
+        app.page.screenshot(path=f"{folder}/memory.png")
+    assert "Bambu Studio and Wing v3" in app.page.inner_text("#view")
+    app.page.click("#view li:has-text('Bambu Studio and Wing v3') button")
+    app.pump(1)
+    assert "Bambu Studio and Wing v3" not in app.page.inner_text("#view")
+    app.close()

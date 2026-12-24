@@ -134,8 +134,17 @@ def talk(words, expect, seconds=25, kind="reply"):
         words = "Hey Jarvis, " + words
     room.hear(*person.sound(words))
     until(lambda: not room.pending, 30)
-    fine = until(lambda: any(
-        e["kind"] == kind and expect.lower() in str(e).lower() for e in events[mark:]), seconds)
+    def came():
+        return any(e["kind"] == kind and expect.lower() in str(e).lower() for e in events[mark:])
+
+    def asked():
+        return any("Did you mean" in str(e) for e in events[mark:])
+    until(lambda: came() or asked(), seconds)
+    if asked() and not came():  # a word was misheard, and it noticed
+        print("      (it asked whether it heard that right: yes)")
+        until(lambda: app.voice.state == "listening" and not app.voice.busy_speaking, 20)
+        room.hear(*person.sound("Yes."))
+    fine = until(came, seconds)
     until(lambda: len(ear.began) > spoken, 6)
     wait = f"{ear.began[spoken] - room.said_at:.1f}s" if len(ear.began) > spoken else "no answer"
     heard = [e["text"] for e in events[mark:] if e["kind"] == "partial" and e["text"]]

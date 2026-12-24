@@ -20,6 +20,7 @@ from .brain import BACKGROUND, HELP, Brain, Question
 from .choosing import Choice, which
 from .commands import is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
+from .links import linked_name
 from .names import CORRECTS
 from .tools import ToolError, printable
 from .voice import VOICES, Microphone, is_called, microphones, speakable
@@ -262,6 +263,8 @@ class App:
             "allowed": [k for (k,) in brain.store.rows("SELECT key FROM allowed ORDER BY key")],
             "today": companion.day(), "strip": companion.strip(), "laptop": brain.laptop_status(),
             "timeline": self.config.timeline,
+            "links": [{"id": [a, b], "a": linked_name(a), "b": linked_name(b)}
+                      for a, b in brain.links.strongest(12)],
             "clipboard_history": self.config.clipboard_history,
         }
 
@@ -274,7 +277,7 @@ class App:
             "add_note": companion.add_note, "note_remove": companion.forget_note,
             "add_fact": brain.memory.remember, "fact_remove": brain.memory.forget,
             "job_remove": brain.schedule.remove, "routine_remove": brain.remove_routine,
-            "allowed_remove": brain.memory.disallow,
+            "allowed_remove": brain.memory.disallow, "link_remove": brain.links.cut,
             "forget_activity": lambda _: companion.forget_activity(),
         }
         out = actions[what](value)

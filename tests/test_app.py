@@ -195,6 +195,11 @@ def test_pages_and_settings(app, ai, home):
     lists = app.call("lists", [])
     json.dumps(lists)
     assert lists["todos"][0]["text"] == "Order propellers" and lists["notes"]
+    app.brain.links.together("app:bambu studio", "person:Ravi Kumar")
+    (link,) = app.call("lists", [])["links"]
+    assert (link["a"], link["b"]) == ("Bambu Studio", "Ravi Kumar")
+    app.call("change", ["link_remove", link["id"]])
+    assert not app.call("lists", [])["links"]
     app.call("change", ["todo_done", lists["todos"][0]["id"]])
     assert not app.call("lists", [])["todos"]
     values = app.call("settings", [])

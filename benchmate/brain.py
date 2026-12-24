@@ -1550,6 +1550,7 @@ class Brain:
             self.companion.saw(everything[0][2], everything[0][1], 20)
             self.saw(everything[0][2], everything[0][1])
         self.companion.forget_old()
+        self.links.tidy()
 
     def _watch_projects(self) -> None:
         for project in self.projects:

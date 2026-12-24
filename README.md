@@ -105,7 +105,7 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 ## Privacy
 
 - Sound is turned into text on the laptop and not kept. While it waits for its name, it only compares the first two seconds of a sentence with the wake phrase. "Take notes" saves the words, not the sound. Tell people when you use it.
-- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, these go to that service: your request, what it reads to answer you, and the state of the laptop, which is the battery, volume and the names of open programs, but not their titles. If you name a program, file or person, it also gets the names of the files, people and programs you use with it.
+- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, these go to that service: your request, what it reads to answer you, what it remembers that fits the request, and the state of the laptop, which is the battery, volume and the names of open programs, but not their titles. If you name a program, file or person, it also gets the names of the files, people and programs you use with it.
 - What belongs together is kept in one table on the laptop. "Show my connections" lists the strongest, "forget all connections" deletes them, and private windows and browsers are left out.
 - Instant commands, such as the WhatsApp example at the top, never reach an AI.
 - What you copied lately is kept in memory until Benchmate closes. Copies marked private by password managers are left out.

@@ -521,11 +521,13 @@ const pages = {
   },
   async memory() {
     const d = await call("lists");
-    return [el("h1", { textContent: "Memory" }), el("p", { className: "lead", textContent: "What I know about you. It stays on this laptop, and I only learn from what you tell me." }),
+    return [el("h1", { textContent: "Memory" }), el("p", { className: "lead", textContent: "What I know about you. It is kept on this laptop." }),
       list(d.facts.map(f => [span(f.text), remove("fact_remove", f.id, "Forget")]), "Nothing yet."), adder("add_fact", "Tell me something, like: my board is an ESP32-S3"),
+      head("What belongs together"), el("p", { className: "lead", textContent: "I link the programs, files, people and projects you use together. Open a program and I offer what goes with it. A link you stop using fades away." }),
+      list(d.links.map(l => [span(`${l.a} and ${l.b}`), remove("link_remove", l.id, "Forget")]), "Nothing yet. This grows as you work."),
       head("What you work on"), el("p", { className: "lead", textContent: d.timeline ? "I note which window is in front, so you can ask \"where was I?\". Private browser windows are skipped, and it is deleted after 30 days." : "Off. Turn it on in Settings to ask \"where was I?\" and \"what did I do today?\"." }),
       d.timeline && el("button", { className: "link", textContent: "Delete this history", on: { click: async () => { await call("change", "forget_activity", null); toast("Deleted."); } } }),
-      head("Always allowed"), list(d.allowed.map(k => [span(k.replace(/^means:(\w+):([^=]+)=(.*)$/, (_, what, said, meant) => `“${said}” means ${meant}`).replace(/^(app|site|work):/, (_, a) => ({ app: "Start ", site: "Open ", work: "Work in " })[a])), remove("allowed_remove", k)]), "Nothing. I ask the first time for each program and site.")];
+      head("Always allowed"), list(d.allowed.map(k => [span(k.replace(/^means:(\w+):([^=]+)=(.*)$/, (_, what, said, meant) => `“${said}” means ${meant}`).replace(/^with:(.*)$/, "Open what goes with $1").replace(/^(app|site|work):/, (_, a) => ({ app: "Start ", site: "Open ", work: "Work in " })[a])), remove("allowed_remove", k)]), "Nothing. I ask the first time for each program and site.")];
   },
   async routines() {
     const d = await call("lists");
@@ -642,7 +644,7 @@ async function settingsPage() {
       el("div", { className: "two" }, field("Address", text(s, "email_address")), field("App password", mail, s.email_ready ? "Saved. Paste a new one to replace it." : "")), field("Mail server", text(s, "email_server"))],
     "Files and web": [folderField(s, "folders", "Folders I may use", "I only touch files in these."), folderField(s, "blocked_folders", "Private folders inside those", "Always off-limits."), folderField(s, "projects", "Projects to watch", "So I can say what changed since it last worked."),
       field("Your websites", lines(s, "websites"), "I tell you when one is down."), toggle(s, "web", "Search and browse the web"), field("Browser I work in", pick(s, "browser", ["edge", "chrome"]))],
-    "This laptop": [toggle(s, "startup", "Start with Windows", "So the wake phrase works whenever the laptop is on."), toggle(s, "timeline", "Remember which windows I work in", "Only on this laptop. It draws your day and answers \"where was I?\"."), toggle(s, "clipboard_history", "Remember what I copied lately", "Only until Benchmate closes. Passwords are left out. Works after a restart."),
+    "This laptop": [toggle(s, "startup", "Start with Windows", "So the wake phrase works whenever the laptop is on."), toggle(s, "timeline", "Remember which windows I work in", "Only on this laptop. It draws your day, answers \"where was I?\" and links the files and programs you use together."), toggle(s, "clipboard_history", "Remember what I copied lately", "Only until Benchmate closes. Passwords are left out. Works after a restart."),
       field("Keyboard shortcut to talk", text(s, "hotkey"), "Wakes me from any program. A new one works after a restart."),
       el("div", { className: "under", style: "margin-top:22px" }, el("button", { type: "button", className: "link", textContent: "Use from the Claude app", on: { click: async () => toast(await call("connect_claude")) } }), el("button", { type: "button", className: "link", textContent: "Open data folder and action log", on: { click: () => call("open_data") } })),
       el("p", { className: "lead", textContent: `Benchmate ${state.hello.version}` }), state.hello.newer && updateButton()],
