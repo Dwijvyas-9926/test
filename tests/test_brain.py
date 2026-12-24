@@ -208,3 +208,12 @@ def test_damaged_settings_never_stop_a_start(home, make_brain):
     data_dir().mkdir(parents=True, exist_ok=True)
     (data_dir() / "told.json").write_text("{half")
     assert make_brain().told == {}
+
+
+@pytest.mark.parametrize("answers, why", [
+    (["", ""], "empty answer, so nothing was done"),
+    ([(200, "text/html", b"<html>Please log in to the Wi-Fi</html>")], "sent no answer")])
+def test_an_ai_that_says_nothing_has_done_nothing(make_brain, ai, answers, why):
+    ai.replies.extend(answers)
+    kind, said = make_brain().run("tell me something about gears that I can use")
+    assert kind == "error" and why in said

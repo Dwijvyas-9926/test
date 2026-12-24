@@ -271,6 +271,9 @@ def click_like_a_person(label):
 
 
 desktop.use(window("whatsapp"))
+desktop.type(desktop.named("search or start a new chat"), "ravi", False)
+time.sleep(0.5)
+desktop.read()
 check("click as a person", lambda: click_like_a_person("Ravi Kumar"))
 steps = check("learn a click", lambda: need(teacher.stop(), "'Ravi Kumar'"))
 check("find it again by that name", lambda: desktop.label(desktop.named("Ravi Kumar")))

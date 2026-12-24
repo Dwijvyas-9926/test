@@ -19,7 +19,7 @@ SKIP_FOLDERS = {
 }
 MAX_TEXT_BYTES = 1_000_000
 MAX_DOCUMENT_BYTES = 40_000_000
-SLOW = {".pdf", ".docx"}  # to read
+SLOW = {".pdf", ".docx", ".xlsx", ".pptx"}  # to read
 MAX_PDF_PAGES = 60  # enough to find a datasheet by its contents without a slow first scan
 # Windows attributes OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS: the file is only in OneDrive,
 # and reading it would download it.
@@ -164,8 +164,8 @@ class Index:
                 if kind == ".pdf":
                     return "\n".join(documents.pdf_pages(
                         path, MAX_PDF_PAGES, self._make_way))
-                if kind == ".docx":
-                    return documents.word_text(path)
+                if kind in SLOW:
+                    return documents.office_text(path) or ""
         except (OSError, documents.Unreadable):
             pass  # still found by name
         return ""

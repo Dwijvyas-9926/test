@@ -989,7 +989,7 @@ class Brain:
         """Open a file that was just made. Returns what to add to the answer if that cannot be."""
         self.just_made(path)
         if not windows.can_open(path):
-            return f" No program on this laptop opens {path.suffix} files yet."
+            return f"\nNo program on this laptop opens {path.suffix} files yet."
         with contextlib.suppress(ToolError, OSError):
             self.tool("open_path", {"path": str(path)})
         return ""

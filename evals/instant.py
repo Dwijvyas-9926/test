@@ -111,7 +111,7 @@ def main():
         return str(next((v for k, v in events[::-1] if k in ("reply", "error")), ""))
     ask("what is the tap drill for M5", 1, r"^4\.2 mm", answer)
     ask("check bracket.stl for my A1 mini", 2, "fits the A1 Mini", answer)
-    ask("plot voltage over time from the flight log", 6, r"flight log.*\.png")
+    ask("plot voltage over time from the flight log", 6, r"flight log(?:\.png)? - ")
     ask("make a lab report from flight log.csv", 6, r"flight log.*\.docx",
         lambda: "\n".join(p.name for p in folder.rglob("*.docx")))
     for name in ("msedge.exe", "notepad.exe", "chrome.exe", "SystemSettings.exe",

@@ -440,7 +440,7 @@ def build(brain: Brain) -> list[Tool]:
         return office.free(folder / f"{name}{ending}")
 
     def made(path):
-        return f"Saved {path}" + brain.show_made(path).replace(" No", "\nNo", 1)
+        return f"Saved {path}{brain.show_made(path)}"
 
     def do_sheet(name, rows, total=False):
         from . import sheets
@@ -452,9 +452,12 @@ def build(brain: Brain) -> list[Tool]:
         return made(path)
 
     def do_slides(title, slides):
-        from . import office
+        from . import slides as deck
+        for slide in slides:
+            if slide.get("picture"):
+                slide["picture"] = str(brain.policy.check(slide["picture"]))
         path = place_for(title, ".pptx")
-        office.presentation(path, title, slides)
+        deck.write(path, title, slides)
         return made(path)
 
     def do_pdf(path):
@@ -761,11 +764,12 @@ def build(brain: Brain) -> list[Tool]:
             ["name", "rows"], do_sheet, "brain",
         ),
         simple(
-            "make_presentation", "Create a PowerPoint file and open it.",
+            "make_presentation", "Create a PowerPoint file and open it. A slide has 2 to 6 short "
+            "points, and may have a picture: the path of an image or graph.",
             {"title": TEXT, "slides": {"type": "array", "items": {
                 "type": "object", "properties": {
-                    "title": TEXT, "points": {"type": "array", "items": TEXT}},
-                "required": ["title", "points"]}}},
+                    "title": TEXT, "points": {"type": "array", "items": TEXT}, "picture": TEXT},
+                "required": ["title"]}}},
             ["title", "slides"], do_slides, "brain",
         ),
         simple(

@@ -38,28 +38,6 @@ def free(path: Path) -> Path:
     return path
 
 
-def presentation(path: Path, title: str, slides: list[dict]) -> None:
-    """slides: [{"title": ..., "points": [...]}]"""
-    from pptx import Presentation
-
-    show = Presentation()
-    show.slide_width, show.slide_height = 12192000, 6858000
-    first = show.slides.add_slide(show.slide_layouts[0])
-    first.shapes.title.text = title
-    for slide in slides:
-        page = show.slides.add_slide(show.slide_layouts[1])
-        page.shapes.title.text = str(slide.get("title", ""))
-        box = page.placeholders[1].text_frame
-        for i, point in enumerate(slide.get("points", [])):
-            line = box.paragraphs[0] if i == 0 else box.add_paragraph()
-            line.text = str(point)
-    for page in show.slides:  # the template is made for the narrower 4:3
-        for shape in page.placeholders:
-            shape.left, shape.top, shape.width, shape.height = (
-                838200, shape.top, 10515600, shape.height)
-    show.save(str(path))
-
-
 def pdf(source: Path) -> Path:
     target, kind = free(source.with_suffix(".pdf")), source.suffix.lower()
     if kind == ".pdf":

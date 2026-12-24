@@ -53,12 +53,12 @@ def analyse(brain: Brain, path: str, x: str = "", y: list | str = (), report: bo
     if found:
         said.append(f"The points follow {found}.")
     if not report:
-        return "\n".join(said) + f"\nSaved {picture}" + brain.show_made(picture)
+        return "\n".join(said) + f"\nSaved {picture}{brain.show_made(picture)}"
     target = free(brain.config.output_dir / "Documents" / f"{name} report.docx")
     target.parent.mkdir(parents=True, exist_ok=True)
     wordfile.write(target, f"{name.replace('_', ' ').capitalize()} report",
                    measure.report(data, picture, shown, found))
-    return "\n".join(said) + f"\nSaved {target}" + brain.show_made(target)
+    return "\n".join(said) + f"\nSaved {target}{brain.show_made(target)}"
 
 
 def find_sheet(brain: Brain, part: str) -> tuple[Path, str]:

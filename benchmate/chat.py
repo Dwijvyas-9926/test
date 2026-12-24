@@ -303,7 +303,7 @@ class ChatClient:
             except BaseException as error:
                 events.put(error)
         threading.Thread(target=read, daemon=True, name="ai").start()
-        text, calls, reason, quiet = "", {}, "", time.monotonic() + QUIET
+        text, calls, reason, quiet, came = "", {}, "", time.monotonic() + QUIET, False
         while True:
             try:
                 event = events.get(timeout=stopping.LOOK)
@@ -317,6 +317,8 @@ class ChatClient:
                 line.cut()
                 return text, [], "stopped"
             if event is None:
+                if not came:  # a login page of the Wi-Fi, for example, or a service that is closed
+                    raise Unavailable(f"{self.config.provider.capitalize()} sent no answer.")
                 return _without_thoughts(text), list(calls.values()), reason
             if isinstance(event, str):
                 self.on_wait(event)
@@ -325,6 +327,7 @@ class ChatClient:
                 raise event
             if event.get("error"):
                 raise AgentError(f"The AI stopped with an error: {event['error']}")
+            came = came or "choices" in event
             for choice in event.get("choices") or []:
                 reason = choice.get("finish_reason") or reason
                 delta = choice.get("delta") or {}
@@ -389,6 +392,9 @@ class ChatAgent(Agent):
             if not calls:
                 if not text.strip() and step == 0:
                     continue  # small models sometimes return nothing: one more try
+                if not text.strip() and not self.done:
+                    raise AgentError("The AI gave an empty answer, so nothing was done. Try "
+                                     "again, or choose another AI in Settings.")
                 self.messages.append({"role": "assistant", "content": text})
                 return text.strip() or "Done."
 

@@ -14,6 +14,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import speed  # sets the folder for Benchmate's own data before anything of it is loaded
@@ -125,6 +127,21 @@ def prepare():
     time.sleep(4)
 
 
+def probe(options):
+    """What the AI sends back, before anything of Benchmate is between."""
+    body = {"model": options.model, "stream": True, "max_tokens": 20,
+            "messages": [{"role": "user", "content": "Say hello."}]}
+    request = urllib.request.Request(f"{options.url}/chat/completions", json.dumps(body).encode(), {
+        "Content-Type": "application/json", "User-Agent": "Benchmate",
+        "Authorization": f"Bearer {os.environ.get('BENCHMATE_GROQ_KEY', '')}"})
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            print("the AI:", answer.status, answer.headers.get("Content-Type"),
+                  answer.read(1500), flush=True)
+    except urllib.error.HTTPError as error:
+        print("the AI:", error.code, error.read(1500), flush=True)
+
+
 def main():
     global brain
     options = argparse.ArgumentParser()
@@ -155,6 +172,7 @@ def main():
                       time.monotonic() - at, [c["function"]["name"] for c in out[1]]))
         return out
     chat.ChatClient._answer = counted
+    probe(options)
     prepare()
     brain = Brain(Config(folders=[str(documents_folder), str(downloads)], url=options.url,
                          model=options.model, provider=options.provider), front_end)
@@ -183,7 +201,8 @@ def main():
               f"{sum(a[1] for a in asked):.1f}s", flush=True)
         for at, kind, value in events:
             if kind in ("step", "status", "reply", "error", "approval", "choice"):
-                value = getattr(getattr(value, "request", value), "title", value)
+                value = getattr(value, "request", value)
+                value = value if isinstance(value, str) else getattr(value, "title", value)
                 print(f"       {at - began:6.1f}s {kind}: {str(value)[:300]!r}")
         windows_open = [w[1] for w in system.windows_open()]
         if not fine:

@@ -663,7 +663,7 @@ class Desktop:
                         return f"Put it in {window[1]}. It is not sent."
             # Something is written there already, or it only accepts pasting.
             self._front(ui)
-            field.SetFocus()
+            self._focus(field)
             stopping.check()
             with clips.borrowed(text):
                 field.SendKeys("{Ctrl}{End}" + ("{Shift}{Enter}" if before else "") + "{Ctrl}v",
@@ -714,7 +714,7 @@ class Desktop:
                 stopping.check()
                 with clips.borrowed():
                     system.copy_files(files)
-                    box.SetFocus()
+                    self._focus(box)
                     box.SendKeys("{Ctrl}v", waitTime=0.3)
                     self._send_attached(ui, len(files))
         self._call(job, 60)
@@ -758,7 +758,7 @@ class Desktop:
         """Replace what is in a field, the way a person would."""
         stopping.check()
         with clips.borrowed(text):
-            control.SetFocus()
+            self._focus(control)
             control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.05)
             pattern, wanted = _value(control), " ".join(text.split())
             # The old clipboard may only come back when the program has taken this one.
@@ -970,10 +970,20 @@ class Desktop:
         if enter:
             stopping.check()
             self._front(ui)
-            if self.quiet and found.kind != "seen":
-                self._control(ui, found).SetFocus()
+            if found.kind != "seen":
+                self._focus(self._control(ui, found))
             ui.SendKeys("{Enter}", waitTime=0)
         return self._patience(None, enter)
+
+    def _focus(self, control) -> None:
+        """Put the cursor in a field. A page takes a moment for that, and keys that are sent in the
+        meantime go nowhere."""
+        for _ in range(2):
+            if control.HasKeyboardFocus:
+                return
+            control.SetFocus()
+            if self._until(lambda: control.HasKeyboardFocus, 0.25):
+                return
 
     def _fill(self, ui, found: Found, text: str) -> None:
         if found.kind == "password":
@@ -989,7 +999,7 @@ class Desktop:
             raise ControlError("Passwords are for you to type.")
         if not self.quiet:
             self._front(ui)
-            control.SetFocus()
+            self._focus(control)
         pattern, wanted = control.GetPattern(ui.PatternId.ValuePattern), " ".join(text.split())
         direct = pattern and not pattern.IsReadOnly
         if direct:
@@ -999,7 +1009,6 @@ class Desktop:
         if not done:  # many programs ignore the direct way, so paste as a person would
             if self.quiet:
                 self._front(ui)
-                control.SetFocus()
             self._paste(ui, control, text)
 
     def _type_here(self, ui, text: str, enter: bool) -> Patience:

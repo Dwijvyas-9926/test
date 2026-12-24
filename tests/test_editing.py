@@ -9,7 +9,8 @@ from docx import Document
 from pptx import Presentation
 from pypdf import PdfReader, PdfWriter
 
-from benchmate import editing, office, sheets, windows, wordfile
+from benchmate import documents, editing, office, sheets, windows, wordfile
+from benchmate import slides as deck
 from benchmate.documents import pdf_pages
 from benchmate.tools import ToolError
 
@@ -112,7 +113,7 @@ def test_a_spreadsheet_with_a_chart_is_not_ruined(tmp_path):
 
 def test_slides(tmp_path):
     path = tmp_path / "talk.pptx"
-    office.presentation(path, "Drones", [{"title": "Motors", "points": ["KV", "Thrust"]}])
+    deck.write(path, "Drones", [{"title": "Motors", "points": ["KV", "Thrust"]}])
     editing.edit(path, "add", "", "Batteries\n- 4S\n- 1500 mAh")
     editing.edit(path, "replace", "kv", "Speed")
     slides = Presentation(str(path)).slides
@@ -210,3 +211,78 @@ def test_pdf_without_office(report, tmp_path, monkeypatch):
     back = tmp_path / "back.docx"
     editing.edit_pdf("word", [made], back)
     assert "It flew for 9 minutes." in " ".join(lines(back)), lines(back)
+
+
+def test_a_spreadsheet_is_ready_to_use(tmp_path):
+    path = tmp_path / "parts.xlsx"
+    rows = sheets.table([["Part", "Quantity", "Price each", "Weight"],
+                         ["Motor", "4", "₹1,200", "32 g"], ["ESC", "1", "₹2,500", "14 g"],
+                         ["Total", "", "", "46"]], True)
+    assert rows[0] == ["Part", "Quantity", "Price each", "Weight (g)", "Total"]
+    assert rows[1][3:] == [32, "=B2*C2"] and rows[-1][-1] == "=SUM(E1:E3)"
+    sheets.write(path, rows)
+    page = openpyxl.load_workbook(path).active
+    assert page.freeze_panes == "A2" and page["A1"].font.bold and "₹" in page["E2"].number_format
+    assert openpyxl.load_workbook(path, data_only=True).active["E4"].value == 7300
+    assert "Total |  |  |  | 7300" in documents.office_text(path)
+
+
+@pytest.mark.parametrize("formula, result", [
+    ("=A1*2+A2", 8), ("=(A1+A2)/2", 2.5), ("=AVERAGE(A1:A2)", 2.5), ("=-A1", -3), ("=A3", None),
+    ("=IF(A1>2,1,0)", None), ("=A1/0", None), ("=MAX(A1:A2)-MIN(A1:A2)", 1)])
+def test_formulas_are_worked_out(formula, result):
+    assert sheets.results([[3, ""], [2, ""], [formula, ""]]).get((2, 0)) == result
+
+
+def test_what_was_worked_out_in_the_head_is_not_trusted():
+    assert sheets.table([["Item", "Cost"], ["A", "$2.50"], ["B", "$3"], ["Total", "$9"]])[-1] == [
+        "Total", "=SUM(B1:B3)"]
+    # Years, sizes and speeds are not added up
+    rows = sheets.table([["Motor", "KV", "Year", "Cost"], ["A", "2300", "2025", "10"],
+                         ["B", "1700", "2026", "20"]], True)
+    assert rows[-1] == ["Total", "", "", "=SUM(D1:D3)"]
+
+
+def test_slides_are_designed_and_can_be_read(tmp_path):
+    from PIL import Image
+    path, picture = tmp_path / "flight.pptx", tmp_path / "graph.png"
+    Image.new("RGB", (400, 200)).save(picture)
+    deck.write(path, "Test flight", [
+        {"title": "Thrust", "points": ["Hover: 38 percent", "- at 650 grams"],
+         "picture": str(picture)},
+        {"title": "To do", "points": [f"Step {n}" for n in range(12)]},
+        {"title": "Gone", "picture": str(tmp_path / "none.png")}])
+    show = Presentation(str(path))
+    assert [s.shapes.title.text for s in show.slides] == [
+        "Test flight", "Thrust", "To do", "To do (continued)", "Gone"]
+    second = show.slides[1]
+    assert second.placeholders[1].text_frame.paragraphs[1].level == 1
+    image = next(s for s in second.shapes if s.shape_type == 13)
+    assert image.left > second.placeholders[1].left + second.placeholders[1].width
+    assert image.left + image.width <= show.slide_width
+    text = documents.office_text(path)
+    assert "[slide 2]\nThrust\nHover: 38 percent\nat 650 grams" in text
+
+
+def test_a_document_has_its_own_look(tmp_path):
+    path = tmp_path / "report.docx"
+    wordfile.write(path, "Arm", "It *bends* first.\n\n| A | B |\n|---|---|\n| **1** | 2 |\n\n"
+                   "1. One\n2. Two\n\n## More\n1. Again one\n- Dot\n")
+    document = Document(str(path))
+    assert [r.italic for r in document.paragraphs[1].runs] == [None, True, None] or (
+        document.paragraphs[1].runs[1].italic)
+    assert document.tables[0].cell(1, 0).text == "1"
+    counters = [p._p.pPr.numPr.numId.val for p in document.paragraphs
+                if p.style.name == "List Number"]
+    assert counters[0] == counters[1] != counters[2]  # the second list starts at 1 again
+    assert "PAGE" in document.sections[0].footer._element.xml
+    assert "<th>A</th>" in wordfile.as_page(path) and "<td>2</td>" in wordfile.as_page(path)
+
+
+@pytest.mark.parametrize("name, body, why", [
+    ("a.xls", b"x", "old Excel format"), ("a.xlsx", b"x", "could not be read"),
+    ("a.pptx", b"PK", "could not be read"), ("a.doc", b"x", "old Word format")])
+def test_office_files_that_cannot_be_read(tmp_path, name, body, why):
+    (tmp_path / name).write_bytes(body)
+    with pytest.raises(documents.Unreadable, match=why):
+        documents.office_text(tmp_path / name)

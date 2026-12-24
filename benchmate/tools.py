@@ -230,7 +230,7 @@ class Toolbox:
             ),
             Tool(
                 "read_file",
-                "Read a text, code, PDF or Word file. Long files come in parts.",
+                "Read a text, code, PDF, Word, Excel or PowerPoint file. Long files come in parts.",
                 {"path": path, "start": {
                     "type": "integer", "description": "First line, or first page of a PDF.",
                 }},
@@ -407,8 +407,8 @@ class Toolbox:
                     parts = [f"[page {n}]\n{t}\n" for n, t in enumerate(pages, 1)]
                     if not any(pages):
                         raise ToolError("This PDF is scanned pictures, with no text to read.")
-                elif kind == ".docx":
-                    parts = documents.word_text(file).splitlines(keepends=True)
+                elif (text := documents.office_text(file)) is not None:
+                    parts = text.splitlines(keepends=True)
                 else:
                     with file.open("rb") as f:
                         if b"\0" in f.read(8192):
