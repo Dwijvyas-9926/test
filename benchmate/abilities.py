@@ -541,7 +541,8 @@ def build(brain: Brain) -> list[Tool]:
             "Run this command?", f"{' '.join(parts)}\n\nin {place}", careful=True,
             spoken="I need to run a command that changes something."))
 
-    def todo(action, text=""):
+    def todo(action="", text=""):
+        action = action or ("add" if text else "list")
         if action == "add":
             return brain.companion.add_todo(text)
         if action == "finish":
@@ -696,9 +697,11 @@ def build(brain: Brain) -> list[Tool]:
             ["command"], plan_command, "desktop",
         ),
         simple(
-            "todo", "The user's to-do list. For add, include any due date in the text.",
+            "todo", "The user's to-do list. One call for each thing. Put a date in the text only "
+                    "if "
+            "the user gave one.",
             {"action": {"type": "string", "enum": ["add", "finish", "list"]}, "text": TEXT},
-            ["action"], todo, "brain",
+            [], todo, "brain",
         ),
         simple(
             "remind", "Remind the user once.",

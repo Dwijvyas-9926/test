@@ -110,7 +110,7 @@ def read(text: str) -> Asked:
 
 def _sure(asked: Asked, words: str) -> bool:
     """Whether nothing in the question is left that is not understood."""
-    rest = re.sub(r"‹\d+›", " ", asked.text)
+    rest = re.sub(r"‹\d+›|\.(?=\s|$)", " ", asked.text)
     left = {w.strip("'").removesuffix("'s") for w in re.findall(r"[^\s,?!;:()]+", rest)}
     return not left - SMALL - set(words.split()) and len(asked.used) == len(asked.amounts)
 
@@ -229,6 +229,69 @@ def _beam(q: Asked) -> str | None:
                        f"{si(bend, 'm')}, and fails at about {grams(most / G)}.")
     if printed:
         out.append("A printed part is weaker across its layers, so print it lying flat.")
+    return " ".join(out)
+
+
+STIFF_WORDS = """stiff stiffer rigid sturdy ok okay fine good is change changed do not else instead
+    otherwise thicker wider better improve made material camera motor battery payload sensor gimbal
+    servo box monitor phone laptop speaker lamp tool part something thing object ideal suitable
+    works work way help dimensions size sizes design mount bracket holder"""
+STIFF = .01  # of the length. What a person calls stiff, for want of anything better
+STIFFER = ("petg", "pc", "aluminium", "steel", "carbon fibre")
+
+
+def _stiff_enough(q: Asked) -> str | None:
+    """I want a 25 cm arm out of nylon for a 200 g camera, 18 x 6 mm. Is that stiff enough?"""
+    if not q.has("stiff", "rigid", "sturdy", "thick enough", "enough", "how thick", "ok") or not (
+            q.material and q.material.modulus) or not q.has(BEAM, "bracket", "holder", "mount"):
+        return None
+    length = q.called("length", "long|length")
+    flat = not q.has("diameter", "round", "rod", "shaft", "tube", "pipe")
+    if not flat or not (section := _section(q)) or not (length := length or q.one("length")):
+        return None
+    force, mass = q.one("force"), q.one("mass")
+    force = force if force is not None else mass * G if mass else None
+    if not force or not _sure(q, f"{BEAM_WORDS} {STIFF_WORDS}"):
+        return None
+    both = q.has("both", "supported", "resting", "rests", "shelf")
+    way, stiff, lever = (("resting on both ends", 48, .25) if both else
+                         ("fixed at one end, with the load at the other", 3, 1))
+    inertia, half, _ = section
+    e, thick = q.material.modulus * 1e9, 2 * half
+    bend = force * length ** 3 / (stiff * e * inertia)
+    most = q.material.strength * 1e6 * inertia / (half * length * lever)
+    printed, limit = q.material.modulus < 5, STIFF * length
+    share = f"{neat(100 * bend / length, 2)} percent of its length"
+    if most < force:
+        start = f"No, it breaks: {way}, it holds about {grams(most / G)}."
+    elif bend <= limit:
+        start = (f"Yes. {way[0].upper()}{way[1:]}, it bends {si(bend, 'm')}, {share}, and breaks "
+                 f"at about {grams(most / G)}.")
+        if most < force * (3 if printed else 2):
+            start = start.replace("Yes.", "Stiff enough, but not strong enough to be safe.")
+    else:
+        strong = most >= force * (3 if printed else 2) and q.has("strong") and not q.has("stiff")
+        start = (f"{'Strong enough, but soft' if strong else 'No, it is too soft'}: {way}, it "
+                 f"bends {si(bend, 'm')}, {share}. It breaks at about {grams(most / G)}.")
+    out = [start]
+    if bend > limit or most < force * 3:
+        more = max((bend / limit) ** (1 / 3), (force * 3 / most) ** .5)
+        ways = [f"make it {neat(math.ceil(thick * more * 2000) / 2, 3)} mm thick"]
+        shorter = length * min((limit / bend) ** .5, most / (force * 3), 1)
+        if shorter > length / 4:
+            ways.append(f"make it {neat(math.floor(shorter * 100), 3)} cm long")
+        for name in STIFFER:
+            other = tables.material(name)
+            if other and other.modulus > q.material.modulus and (
+                    bend * q.material.modulus / other.modulus <= limit
+                    and other.strength / q.material.strength * most >= force * 3):
+                ways.append(f"keep the size and take {other.called}")
+                break
+        out.append(f"To get below {neat(limit * 1000, 2)} mm, {', or '.join(ways)}. Thickness "
+                   "helps most: twice as thick is eight times as stiff.")
+    out.append("I count 1 percent of the length as stiff.")
+    if printed:
+        out.append("Print it lying flat, because it is weaker across its layers.")
     return " ".join(out)
 
 
@@ -691,6 +754,7 @@ def _printing(q: Asked) -> str | None:
 
 USUAL = "calculated, with typical values for the material"
 PROBLEMS: list[tuple[Callable[[Asked], str | None], str]] = [
+    (_stiff_enough, USUAL + ". A real part differs by its shape and how it was made"),
     (_beam, USUAL + ". A real part differs by its shape and how it was made"),
     (_cylinder, "calculated"), (_spin, "calculated"), (_grows, USUAL), (_regulator,
      "calculated, with typical limits. Check the datasheet of yours"),

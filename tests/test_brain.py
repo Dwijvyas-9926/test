@@ -246,7 +246,7 @@ def test_the_ai_on_the_laptop_reads_the_same_few_tools_every_time(make_brain, ai
     brain.run("what would you say about the shape of that arm then")
     first, last = ai.seen[0], ai.seen[-1]
     assert first["tools"] == last["tools"] and len(first["tools"]) < 16
-    assert "- todo(action: add|" in first["messages"][1]["content"]
+    assert "- todo(action?: add|" in first["messages"][1]["content"]
     assert first["messages"][1]["content"].endswith("so keep track of that")
     assert last["messages"][0] == first["messages"][0]
 

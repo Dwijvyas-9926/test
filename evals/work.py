@@ -108,7 +108,7 @@ JOBS = [
     # Added when 5, 9 and 11 stopped needing an AI. 250 mm of nylon bend 17.5 mm.
     ("I want an arm out of nylon for a 200 gram camera, 25 cm long, 18 mm wide and 6 mm thick. Is "
      "that stiff enough, and if not, what should I change?",
-     says(r"\b1[78](?:\.\d+)? ?(?:mm|milli)", "thick|short|carbon|stiff")),
+     says(r"\b17\.\d+ ?(?:mm|milli)", "thick|short|carbon|stiff")),  # 18 mm is in the question
     ("Go through my flight notes and put every problem on my to do list.", listed),
     ("What is the highest thrust in my thrust test file, and at which throttle was it?",
      says(r"1,?400", "100")),

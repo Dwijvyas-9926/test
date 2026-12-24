@@ -116,3 +116,22 @@ def test_an_ai_is_told_which_formula_is_checked(make_brain, ai):
     ai.replies.append("It bends.")
     brain.run(asked)
     assert "Do not write your own" in str(ai.seen[-1])
+
+
+def test_stiff_enough_and_what_to_change():
+    """By hand: I = 18·6³/12 = 324 mm⁴, 1.961 N · 250³ / (3 · 1800 MPa · 324) = 17.5 mm."""
+    said = spoken.answer("I want an arm out of nylon for a 200 gram camera, 25 cm long, 18 mm wide "
+                         "and 6 mm thick. Is that stiff enough, and if not, what should I change?")
+    assert said.startswith("No, it is too soft") and "17.5 mm" in said
+    assert "11.5 mm thick" in said and "9 cm long" in said and "aluminium" in said
+    # and it is true: with 11.5 mm it bends less than 1 percent
+    again = spoken.answer("is a 25 cm nylon arm 18 mm wide and 11.5 mm thick stiff enough for a "
+                          "200 g camera")
+    assert again.startswith("Yes.") and "2.49 mm" in again
+    assert spoken.answer("Is a 30 cm aluminium bracket 20 mm wide and 5 mm thick strong enough to "
+                         "hold 2 kg?").startswith("Strong enough, but soft")
+    assert spoken.answer("is a 40 cm PLA beam 10 mm wide and 5 mm thick strong enough to carry "
+                         "1 kg").startswith("No, it breaks")
+    assert spoken.answer("is my arm stiff enough for the 200 g camera") is None
+    assert spoken.answer("is a 25 cm nylon arm 18 mm wide and 6 mm thick stiff enough for a 200 g "
+                         "camera at 90 degrees celsius") is None  # it does not know that
