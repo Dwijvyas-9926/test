@@ -50,6 +50,12 @@ def test_an_ai_that_answers_from_memory_is_named(make_brain, ai):
     assert "Not checked" not in speakable(said) and "have not checked" in speakable(said)
 
 
+def test_the_time_does_not_stand_for_a_strength():
+    evidence = labels.Evidence()
+    evidence.add("It is 2026-12-24, 18:48:30 now, and the part weighs 35 g.")
+    assert not evidence.holds("48") and not evidence.holds("24") and evidence.holds("35")
+
+
 def test_what_a_tool_said_counts(make_brain, ai):
     brain = make_brain()
     ai.replies.append([("engineering_table", {"question": "strength of petg"})])

@@ -146,6 +146,12 @@ WORKS = re.compile(r"(?:it works|works now|it'?s working)(?:[ ,:-]+(.+))?", re.I
 FIND = re.compile(r"(?:find|where is|where are|locate) (?:my |the )?(.+)", re.I)
 IN_BROWSER = re.compile(rf"(\S+) (?:in|on|with) ({'|'.join(windows.BROWSERS)})", re.I)
 
+MOST_QUESTIONS = 3  # of the AI for one request
+SMALL = set("a an the is are was do does did of to in on at for with it its this that you your i "
+            "my me would should could can want like what which who how where and or be there"
+            .split())
+
+
 @dataclass
 class Task:
     id: int
@@ -685,9 +691,14 @@ class Brain:
         """A question of the AI. What was answered before, or can be looked up, is not asked."""
         task, plain = self._current(), re.sub(r"\W+", " ", question.lower()).strip()
         before = getattr(task, "answers", None)
-        if before is not None and plain in before:
-            return (f"You asked that already. The answer was: {before[plain]}. Don't ask again, go "
-                    "on with your other tools.")
+        for asked, answer in (before or {}).items():
+            words, others = set(plain.split()) - SMALL, set(asked.split()) - SMALL
+            if asked == plain or len(words & others) > 0.6 * min(len(words), len(others)):
+                return (f"You asked that already. The answer was: {answer}. Don't ask again, go on "
+                        "with your other tools.")
+        if len(before or ()) >= MOST_QUESTIONS:
+            return ("You have asked enough. Go on with your other tools and what you know, or "
+                    "answer now and say what is missing.")
         if task and re.match(r"which|what|where", plain) and (file := self._only_one(
                 task.request, plain)):
             return f"No need to ask: there is only one that fits, {file}. Go on with it."

@@ -950,6 +950,8 @@ def _load_file(brain, m):
     if not (found := brain.index.closest(file)):
         if not re.search(r"\.\w{2,5}$", file) and f"{file} file".lower() not in m[0].lower():
             return None
+        if re.fullmatch(IN_BROWSER, app, re.I):  # "open github.com in Chrome" is a website
+            return None
         file = re.sub("^(?:the|my) ", "", file, flags=re.I)
         said = f"I found no file called {file}. Say its name, or select it in File Explorer."
         return lambda: said

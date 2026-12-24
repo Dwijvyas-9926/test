@@ -16,6 +16,8 @@ MORE = r"°C|°F|K|degrees(?: Celsius)?|percent|%|kg|g|grams?|cm|mm/s"
 NUMBER = r"(?<![\w.,/-])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 QUANTITY = re.compile(rf"{NUMBER}(?:(?: to |-|–| ?[x×] ?)(\d+(?:\.\d+)?))? ?({CORE}|{MORE})"
                       r"(?![\w/])")
+# Says nothing about a quantity
+CLOCK = re.compile(r"\b\d{4}-\d\d-\d\d\b|\b\d{1,2}:\d\d(?::\d\d)?\b")
 ANY = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 ENGINEERING = re.compile(CORE)
 BUILDING = re.compile(
@@ -36,6 +38,7 @@ class Evidence:
         self.numbers: set[float] = set()
 
     def add(self, text: str) -> None:
+        text = CLOCK.sub(" ", text)
         if len(self.numbers) < 60_000:
             self.numbers.update(_value(n) for n in ANY.findall(text))
 

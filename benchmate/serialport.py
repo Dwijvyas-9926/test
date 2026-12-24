@@ -27,6 +27,11 @@ def ports() -> list[tuple[str, str]]:
     return [(p.device, p.description) for p in sorted(list_ports.comports())]
 
 
+def on_usb(port: str) -> bool:
+    """A real cable. Not one of the ports that Windows makes for Bluetooth."""
+    return any(p.device == port and p.vid is not None for p in list_ports.comports())
+
+
 def readings(line: str) -> dict[str, str]:
     """'temp: 23.5 hum=40' -> {'temp': '23.5', 'hum': '40'}; '1,2' -> {'value 1': '1', ...}"""
     pairs = {name.strip(" ,;"): value for name, value in PAIR.findall(line)}

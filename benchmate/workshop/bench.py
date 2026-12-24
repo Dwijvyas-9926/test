@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -17,10 +18,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import sheets, stopping, windows
+from .. import sheets, stopping, system, windows
 from ..policy import Denied
-from ..tools import ToolError, Unclear
-from . import asked, boards, cad, enclosure, kicad, shops, slicer, solids, stock
+from ..tools import Approval, ToolError, Unclear
+from . import asked, boards, cad, enclosure, firmware, kicad, shops, slicer, solids, stock
 from .asked import Change, Wish
 from .boards import Board
 from .enclosure import Case
@@ -30,7 +31,10 @@ from .quantities import neat
 if TYPE_CHECKING:
     from ..brain import Brain
 
-PROBLEMS = (cad.CadError, kicad.KicadError, slicer.SliceError, solids.NoSolid)
+PROBLEMS = (cad.CadError, firmware.FirmwareError, kicad.KicadError, slicer.SliceError,
+            solids.NoSolid)
+CODE = set("""sketch firmware code program arduino platformio file project my the it this that for
+    error""".split())
 GENERIC = set("""board pcb circuit schematic project kicad my the it this that them error file
     printed design a for""".split())
 THE_BOX = re.compile(rf"(?:it|this|that|(?:the |my )?(?:last )?(?:{asked.BOX}|design|lid|print))")
@@ -53,6 +57,8 @@ class Bench:
         self.wants: dict[Path, dict] = {}  # what still has to be sliced there, and how
         self.locks: dict[Path, threading.Lock] = {}
         self.waiting: tuple[float, Wish | None] = (0.0, None)  # a box whose size was asked for
+        self.sketches = home / "sketches.json"  # which board each sketch is for
+        self.sketch: tuple[float, Path | None] = (0.0, None)  # the one compiled last
         self.told: set[tuple] = set()
 
     @property
@@ -120,6 +126,8 @@ class Bench:
             return bool(self._file(wish.name, ".kicad_sch"))
         if wish.do in ("outdated", "update"):
             return bool(self.linked.all())
+        if wish.do in ("compile", "flash"):
+            return bool(self._sketches(wish.name))
         if wish.do == "stock":
             return self.stock.file.exists() or "drawer" in text or "inventory" in text
         if wish.do == "have" or wish.do == "many" and "where" in text.lower():
@@ -500,6 +508,164 @@ class Bench:
         self.brain.open_with(file, by)
         return "\n".join([*said, f"{file.name} is open in {by}. Look at the plate, check that the "
                           "bed is clear, and press Print there. I never start a printer myself."])
+
+    # The program of a board
+
+    def _sketches(self, name: str) -> list[Path]:
+        """The sketches that a name means. Without a name: the one in the Arduino IDE, or the last
+        one compiled."""
+        files = [p for ending in (".ino", "platformio.ini") for p in self._files(ending)
+                 if not {"libraries", "examples", ".pio"} & {x.lower() for x in p.parts}]
+        # A sketch can have several files. The one named like its folder is the first
+        tops = {p.parent for p in files if p.stem == p.parent.name}
+        files = [p for p in files if p.parent not in tops or p.stem == p.parent.name]
+        if wanted := _words(name) - CODE:
+            files = [p for p in files if wanted <= _words(f"{p.stem} {p.parent.name}")]
+            return [p for p in files if wanted == _words(firmware.called(p)) - CODE] or files
+        for _, title, _ in system.windows_open():
+            if shown := re.match(r"(.+?)(?:\.ino)? (?:\||[-\u2013]) Arduino\b", title):
+                if here := [p for p in files if p.stem == shown[1]]:
+                    return here
+        when, last = self.sketch
+        return [last] if last in files and time.time() - when < RECENT else files
+
+    def _for_board(self, sketch: Path, place: str) -> tuple[str, str, str]:
+        """The board that a sketch is for, as its name and what the tools call it, and why."""
+        if sketch.name == "platformio.ini":
+            found = re.search(r"^board *= *(\S+)", firmware.read(sketch), re.M)
+            return found[1] if found else "board", "", ""
+        known = firmware.boards()
+        if not known:
+            raise ToolError("No boards are set up in the Arduino IDE. Open Tools > Board > Boards "
+                            "Manager there and install yours.")
+        try:
+            kept = json.loads(self.sketches.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            kept = {}
+        names, why = [], ""
+        if place and not re.fullmatch(r"com ?\d+|(?:micro)?(?:controller|board)", place):
+            names = firmware.meant(place, known)
+            if not names:
+                raise ToolError(f"No board called {place} is set up in the Arduino IDE. Install it "
+                                "there with Tools > Board > Boards Manager.")
+        elif kind := firmware.fixed(sketch):
+            return next((n for n, k in known.items() if kind.startswith(k)), kind), kind, ""
+        elif (name := kept.get(str(sketch))) in known:
+            return name, known[name], ""
+        else:
+            here = {p.board for p in firmware.plugged() if p.board in known}
+            hint = firmware.hinted(sketch, known)
+            if len(here) == 1:
+                names, why = list(here), "the one that is connected"
+            elif hint and (names := firmware.meant(hint, known)[:1]):
+                why = "assumed from the code. Say \"compile it for\" and the name if it is another"
+        if len(names) != 1:
+            title = f"Which board is {firmware.called(sketch)} for?"
+            likely = names or [n for n in dict.fromkeys(firmware.USUAL.values()) if n in known]
+            if not 1 < len(likely) < 9:
+                likely = firmware.meant(self.brain.ask_for(
+                    f"{title} Say its name as in the Arduino IDE, such as "
+                    f"{next(iter(likely or known))}."), known)
+            if not likely:
+                raise ToolError("No board with that name is set up in the Arduino IDE.")
+            names = [likely[0] if len(likely) == 1 else self.brain.choose(title, likely[:8])]
+        kept[str(sketch)] = names[0]
+        self.sketches.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        return names[0], known[names[0]], why
+
+    def _built(self, wish: Wish) -> tuple[firmware.Built, str]:
+        found = self._sketches(wish.name)
+        sketch = self.brain.pick_path(found) if found else None
+        if not sketch:
+            raise ToolError("I can't find that sketch in your folders.")
+        self.brain.policy.check(sketch)
+        name, kind, why = self._for_board(sketch, wish.place)
+        self.sketch = (time.time(), sketch)
+        self.brain.step(f"compiling {firmware.called(sketch)} for {name}")
+        out = self.sketches.parent / "firmware" / hashlib.sha256(
+            f"{sketch} {kind}".encode()).hexdigest()[:12]
+        return firmware.build(sketch, name, kind, out), why
+
+    def compile(self, wish: Wish) -> str:
+        built, why = self._built(wish)
+        if built.problems:
+            count = len(built.problems)
+            more = f"\nThere are {count - 3} more, often because of the first." if count > 3 else ""
+            return "\n".join([f"{built.name} does not compile for {built.board}. "
+                              f"{'The first mistake' if count > 1 else 'The mistake'}:",
+                              *built.problems[:3]]) + more
+        return self._sizes(built, why) + " Say \"upload it\" to put it on the board."
+
+    @staticmethod
+    def _sizes(built: firmware.Built, why: str = "") -> str:
+        said = f"{built.name} compiles for {built.board}{f' ({why})' if why else ''}."
+        parts = [f"{used / there:.0%} of the {what}" for (used, there), what in (
+            (built.flash, "program memory"), (built.ram, "RAM")) if there]
+        if parts:
+            said += f" It uses {' and '.join(parts)}."
+        if built.ram[1] and built.ram[0] > 0.75 * built.ram[1]:
+            said += (" That leaves little RAM for the work itself, so it may restart or act "
+                     "strangely. Put long texts into F(\"...\") and make large arrays smaller.")
+        return said
+
+    def flash(self, wish: Wish) -> str:
+        """Compile it, ask with a click, and put it on the board."""
+        built, why = self._built(wish)
+        if built.problems:
+            raise ToolError(f"{built.name} does not compile, so the board stays as it is.\n"
+                            + "\n".join(built.problems[:3]))
+        port = self._port(built, wish.place)
+        detail = [f"Sketch: {built.sketch}", f"Board: {built.board}{f' ({why})' if why else ''}",
+                  f"Port: {port}", "It replaces the program that is on the board now."]
+        motors = firmware.drives_motors(built.sketch)
+        if motors:
+            detail.append("It drives motors. Take the propellers off and keep clear first.")
+        if not self.brain.approve(Approval(
+                f"Put {built.name} on the {built.board}?", "\n".join(detail), careful=True,
+                spoken=f"Put {built.name} on the {built.board}?"
+                + (" Take the propellers off first." if motors else ""))):
+            return "Left the board as it is."
+        listening = self.brain.serial.running and self.brain.serial.port.upper() == port.upper()
+        if listening:
+            self.brain.serial.stop()
+        self.brain.step(f"writing {built.name} to the board on {port}")
+        try:
+            firmware.upload(built, port)
+        finally:
+            if listening:
+                self.brain.serial.start(port)
+        return (f"{built.name} is on the {built.board} now. {self._sizes(built).split('. ', 1)[-1]}"
+                + (" I go on recording what it says." if listening else
+                   " Say \"record the serial output\" to see what it says."))
+
+    def _port(self, built: firmware.Built, place: str) -> str:
+        if named := re.fullmatch(r"com ?(\d+)", place):
+            return f"COM{named[1]}"
+        from .. import serialport
+        with contextlib.suppress(firmware.FirmwareError):
+            here = firmware.plugged()
+            if exact := [p for p in here if p.kind and p.board == built.board]:
+                here = exact
+            if len(here) == 1:
+                return here[0].address
+        listed = {p: d for p, d in serialport.ports() if serialport.on_usb(p)}
+        if not listed:
+            raise ToolError("No board is connected. Plug it in with a cable that also carries "
+                            "data. Some cables only charge.")
+        if len(listed) == 1:
+            return next(iter(listed))
+        return self.brain.choose("Which port is the board on?", list(listed.items()))
+
+    def plugged(self, wish: Wish) -> str:
+        from .. import serialport
+        known = {}
+        with contextlib.suppress(firmware.FirmwareError):
+            known = {p.address: p.board for p in firmware.plugged()}
+        listed = [(p, known.get(p) or d) for p, d in serialport.ports() if serialport.on_usb(p)]
+        if not listed:
+            return ("No board is connected by USB. If one is plugged in, try another cable: some "
+                    "only charge. A board with a CH340 or CP2102 chip may need its driver.")
+        return "\n".join(f"{p}: {re.sub(rf' ?[(]{p}[)]', '', name)}" for p, name in listed)
 
     # Slicing
 

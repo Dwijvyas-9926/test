@@ -151,6 +151,25 @@ jobs:
       - run: winget install --id ${{ matrix.program }} --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
       - run: python evals/bench.py ${{ matrix.part }}
 
+  # Sketches compiled by the real Arduino compiler.
+  firmware:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: The compiler that also comes with the Arduino IDE
+        run: |
+          curl.exe -sSfLo cli.zip https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.zip
+          Expand-Archive cli.zip -DestinationPath ..\arduino
+          ..\arduino\arduino-cli.exe core update-index
+          ..\arduino\arduino-cli.exe core install arduino:avr
+      - run: python evals/firmware.py ..\arduino
+
   # Real search engines and a real model. The internet has bad days, so these never block.
   web:
     runs-on: windows-latest

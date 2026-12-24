@@ -291,3 +291,18 @@ def test_an_ai_does_not_ask_twice(make_brain, home, ai, monkeypatch):
     ai.replies.append("Blue it is.")
     _, said = brain.run("help me to choose a colour for my wall and stay with it")
     assert asked == ["Which colour?"] and "The answer was: The blue one" in str(ai.seen[-1])
+
+
+def test_an_ai_does_not_go_on_and_on_asking(make_brain, ai, monkeypatch):
+    brain = make_brain()
+    asked = []
+    monkeypatch.setattr(brain, "ask_for", lambda title: asked.append(title) or "You choose")
+    for question in ("Do you want to add a specific motor part?", "What is the width?",
+                     "What is the motor part number you want to add?", "What is the height?",
+                     "And the colour?"):
+        ai.replies.append([("ask_user", {"question": question})])
+    ai.replies.append("Fine.")
+    brain.run("help me to plan something nice for my motor and its surroundings")
+    assert asked == ["Do you want to add a specific motor part?", "What is the width?",
+                     "What is the height?"]
+    assert "You have asked enough" in str(ai.seen[-1])

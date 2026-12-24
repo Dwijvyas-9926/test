@@ -396,7 +396,32 @@ BOARDS = r"(?:(?P<boards>\d+|an?|one|two|three|four|five|six|ten|twenty) (?:of )
 LIST = r"(?:bom|b\.o\.m\.?|bill of materials?|parts? list|component list|list of parts)"
 OF = rf"(?: (?:for|of|from|on) {BOARDS}(?:(?:the|my) )?(?P<name>.+?))?"
 STOCK = r"(?:parts|stock|inventory|components|drawers?|parts list|parts box)"
+CODE = (r"(?:(?:arduino |platformio )?(?:sketch|firmware|code|program)|arduino file"
+        r"|platformio project)")
+BOARD = r"(?:board|arduino|esp ?\d+\w*|microcontroller|controller|nano|uno|mega|pico|nodemcu)"
+ONTO = (r"(?: (?:to|on|onto|in|into) (?:the |my |an? )?"
+        rf"(?P<place>com ?\d+|(?:[\w.-]+ ){{0,3}}{BOARD}))")
 ASKED: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, pattern in (
+    ("flash", rf"(?:(?:compile|build) (?:it )?and )?(?:upload|flash|burn|put|load) (?:the |my "
+              rf"|this )?(?P<name>it|(?:[\w.-]+ ){{0,3}}{CODE}){ONTO}"),
+    ("flash", rf"(?:(?:compile|build) (?:it )?and )?(?:upload|flash|burn) (?:the |my |this )?"
+              rf"(?P<name>(?:[\w.-]+ ){{0,3}}{CODE})"),
+    ("flash", rf"(?:compile and )?(?:upload|flash|burn) (?P<name>.+?){ONTO}"),
+    ("flash", rf"(?:flash|program) (?:the |my )(?P<place>(?:[\w.-]+ ){{0,3}}{BOARD})(?: with "
+              r"(?:the |my )?(?P<name>.+))?"),
+    ("compile", rf"(?:compile|build|verify)(?: (?:the |my |this )?(?P<name>.+?))?"
+                rf"(?: (?:for|on) (?:the |my |an? )?(?P<place>(?:[\w.-]+ ){{0,3}}{BOARD}))?"),
+    ("compile", rf"check (?:the |my |this )?(?P<name>(?:[\w.-]+ ){{0,3}}{CODE})(?: for (?:errors"
+                r"|mistakes))?"),
+    ("compile", rf"(?:does|will) (?:the |my |this )?(?P<name>(?:[\w.-]+ ){{0,3}}{CODE}) (?:compile"
+                r"|build)"),
+    ("plugged", r"(?:which|what) (?:(?:com|serial|usb) ?ports?|boards?) (?:is|are)(?: there"
+                r"| connected| plugged in| available| my .+ (?:on|at|connected to))"),
+    ("plugged", rf"(?:is|are) (?:the |my |an? |any )?{BOARD}s? (?:connected|plugged in)"),
+    ("plugged", rf"(?:which|what) (?:(?:com|serial|usb) ?)?port (?:is|does) (?:the |my )?{BOARD}"
+                r" (?:on|at|use|connected to|plugged into)"),
+    ("plugged", r"(?:list|show)(?: me)? (?:the |my |all )?(?:(?:com|serial) ?ports?|connected "
+                r"boards)"),
     ("cart", rf"(?:prepare|make|build|fill|create|get)(?: me)? (?:a |the |my )?(?:shopping "
              rf")?(?:cart"
              rf"|basket|order list){OF}"),

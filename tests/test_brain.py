@@ -85,7 +85,8 @@ def test_commands_work_without_ai(make_brain, ai, home, monkeypatch):
     opened = []
     monkeypatch.setattr(windows, "open_with_default", lambda path: opened.append(path.name))
     monkeypatch.setattr(windows, "open_url", lambda *given: opened.append(given))
-    monkeypatch.setattr(windows, "list_apps", lambda: [{"Name": "Arduino IDE", "AppID": "a"}])
+    monkeypatch.setattr(windows, "list_apps", lambda: [
+        {"Name": "Arduino IDE", "AppID": "a"}, {"Name": "Google Chrome", "AppID": "c"}])
     monkeypatch.setattr(windows, "start_app", lambda app: opened.append(app))
     (home / "AVION").mkdir()
     (home / "AVION" / "drop_zone.py").write_text("x")

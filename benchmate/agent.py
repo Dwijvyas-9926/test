@@ -95,7 +95,7 @@ class Agent:
         known = "What you know about the user: " + "; ".join(new) + "\n" if new else ""
         whole = f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{known}{text}"
         self.leaves("your request", len(whole))
-        self.evidence.add(whole)
+        self.evidence.add(f"{known}{text}")  # not the time: 18:48 does not stand for 48 MPa
         return whole
 
     def run_tool(self, name: str, arguments) -> Result:
