@@ -238,3 +238,65 @@ def test_update_replaces_files_or_puts_them_back(tmp_path, monkeypatch):
 def test_problems_reach_the_page_as_words(app):
     with pytest.raises(ToolError, match="no steps"):
         app.call("save_routine", ["x", 99])
+
+
+def test_a_dead_microphone_is_noticed(app):
+    import numpy as np
+
+    from benchmate.voice import BLOCK, RATE, Ears
+    ears, nothing = Ears(), np.zeros(BLOCK, np.float32)
+    seconds = lambda n: range(int(n * RATE / BLOCK))  # noqa: E731
+    assert not any(ears.changed(nothing) for _ in seconds(9))
+    assert sum(ears.changed(nothing) for _ in seconds(9)) == 1 and ears.deaf
+    assert ears.changed(nothing + 1e-3) and not ears.deaf
+    assert not any(ears.changed(nothing) for _ in seconds(60))  # just a silent room
+    app.voice.options["on_ears"]("silent")
+    assert "None of your microphones" in app.events[-1]["note"]
+    app.voice.options["on_ears"]("")
+    assert app.events[-1]["note"] == ""
+
+
+@pytest.mark.parametrize("works, told", [(2, ["Webcam"]), (9, ["silent"]), (0, [])])
+def test_a_silent_microphone_is_replaced_by_one_that_works(monkeypatch, works, told):
+    """Device 1 is chosen in Windows. 0 stands for a chosen one that works."""
+    import sys
+
+    import numpy as np
+
+    from benchmate import voice
+    names = {1: "Headset", 2: "Webcam", 3: "Stereo Mix (Realtek)", 4: "Broken", 5: "Array"}
+    devices = [{"index": i, "name": n, "hostapi": 0, "max_input_channels": 1}
+               for i, n in names.items()]
+
+    class Stream:
+        def __init__(self, device=None, **options):
+            if device == 4:
+                raise OSError("in use")
+            loud = (device or 1) == (works or 1)
+            for _ in range(99):
+                mic.blocks.put_nowait(np.full(voice.BLOCK, 0.01 if loud else 0, np.float32))
+
+        start = close = lambda self: None
+    monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(
+        InputStream=Stream, query_devices=lambda which=None, kind=None: (
+            devices[0] if kind else devices if which is None else devices[which - 1])))
+    heard = []
+    mic = voice.Microphone()
+    listener = voice.Voice.__new__(voice.Voice)
+    listener.microphone, listener.on_ears = mic, heard.append
+    listener.ears, listener._other = voice.Ears(3), ""
+    monkeypatch.setattr(voice.Ears, "__init__", lambda self, patience=3: self.__dict__.update(
+        zeros=0.0, deaf=False, ever=False, patience=3))
+    mic.start()
+    for _ in range(700):
+        if mic.blocks.empty():
+            break
+        listener._next()
+    assert heard == told
+    assert mic.device == (works if told and told != ["silent"] else None)
+
+
+def test_a_greeting_needs_no_ai(app, ai):
+    app.call("ask", ["Hi"])
+    app.finished()
+    assert "What can I do" in app.kinds("reply")[-1]["text"] and not ai.seen

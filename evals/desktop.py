@@ -273,7 +273,10 @@ def click_like_a_person(label):
 
 desktop.use(window("whatsapp"))
 check("click as a person", lambda: click_like_a_person("Ravi Kumar"))
-steps = check("learn a click", lambda: need(teacher.stop(), "Ravi Kumar"))
+steps = check("learn a click", lambda: need(teacher.stop(), "'Ravi Kumar'"))
+check("find it again by that name", lambda: desktop.label(desktop.named("Ravi Kumar")))
+check("a part of two names is not guessed", lambda: need(
+    attempt(lambda: desktop.named("Ravi")), "can mean"))
 print(steps, teacher.skipped)
 check("an unknown person stops it", lambda: need(
     attempt(lambda: desktop.open_chat(chat, "Nobody Here")), "nothing was sent"))

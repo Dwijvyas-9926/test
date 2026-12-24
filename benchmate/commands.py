@@ -166,6 +166,9 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
     add("good morning|good afternoon|good evening|morning|brief me|give me a briefing"
         "|what's new|what did i miss|what's going on", brain.greeting)
     add("good night|goodnight", brain.good_night)
+    hello = f"Hi{f' {brain.config.name}' if brain.config.name else ''}. What can I do for you?"
+    for who in ("", " there", " jarvis", " benchmate"):
+        add("|".join(w + who for w in ("hi", "hello", "hey", "hii", "namaste")), lambda: hello)
     add("what's on my clipboard|what is on my clipboard|read my clipboard|read the clipboard"
         "|what did i copy|what have i copied|read what i copied|read the picture i copied"
         "|what does the picture i copied say", brain.clipboard_text)
@@ -351,7 +354,10 @@ def _press(brain, m):
 def _click(brain, m):
     def run():
         brain.desktop.use_front()
-        number = brain.desktop.named(m[1])
+        try:
+            number = brain.desktop.named(m[1])
+        except system.Several as several:
+            number = brain.desktop.named(brain.choose(f"Click which {m[1]}?", several.found))
         label = brain.desktop.label(number)["label"]
         brain.desktop.click(number)
         return f"Clicked {label}."

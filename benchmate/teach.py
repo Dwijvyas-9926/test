@@ -11,7 +11,7 @@ import re
 import threading
 import time
 
-from .desktop import OFF_LIMITS, USABLE
+from .desktop import OFF_LIMITS, USABLE, lasting_name
 from .windows import _require_windows
 
 BUTTON, CONTROL, SHIFT, ALT, ENTER = 0x01, 0x11, 0x10, 0x12, 0x0D
@@ -92,6 +92,8 @@ class Teacher:
                                _value(control))
             return
         if control.ControlTypeName in USABLE and name:
+            if USABLE[control.ControlTypeName] == "item":
+                name = lasting_name(control, name)
             self._add(program, "click", name)
         else:
             self.skipped.append(name or "a place without a name")

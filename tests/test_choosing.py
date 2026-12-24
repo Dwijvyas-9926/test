@@ -1,6 +1,7 @@
 """Asking which one is meant, instead of guessing."""
 
 import contextlib
+import re
 import time
 from types import SimpleNamespace
 
@@ -171,7 +172,8 @@ def test_moving_asks_which_folder(two, home):
     for place in ("a/twin", "b/twin"):
         (home / place).mkdir(parents=True)
     two.index.refresh()
-    two.picks.append(lambda c: c.pick(["/b" in o.detail for o in c.options].index(True)))
+    two.picks.append(lambda c: c.pick(
+        [bool(re.search(r"[\\/]b,", o.detail)) for o in c.options].index(True)))
     two.run("move test.stl from parts to twin")
     assert (home / "b/twin/test.stl").exists() and not (home / "a/twin/test.stl").exists()
 
@@ -214,3 +216,25 @@ def test_only_looking_never_asks(two):
     with two.only_looking(), contextlib.suppress(Exception):
         two.choose("Which?", ["a", "b"])
     assert not two.asked
+
+
+def test_clicking_a_name_that_fits_two_things(two, monkeypatch):
+    clicked = []
+    box = two.desktop
+    box._window = (1, "Bambu Studio", "bambu-studio.exe")
+    monkeypatch.setattr(box, "use_front", lambda: None)
+    monkeypatch.setattr(box, "_call", lambda job: job(None))
+    monkeypatch.setattr(box, "click", lambda number: clicked.append(box.label(number)["label"]))
+    row = Control("Ravi see you 9:10", "Ravi", "see you", "9:10")
+    other = Control("Ravi Shah hello 9:11", "Ravi Shah", "hello", "9:11")
+    monkeypatch.setattr(box, "_items", [
+        {"kind": "button", "label": "Slice plate", "control": None},
+        {"kind": "button", "label": "Slice all", "control": None},
+        {"kind": "item", "label": row.Name, "control": row},
+        {"kind": "item", "label": other.Name, "control": other}])
+    two.picks.append(lambda c: c.say("all"))
+    two.quick("click slice")  # here, because each task has its own window
+    two.quick("click ravi")  # one row is called exactly that
+    assert clicked == ["Slice all", row.Name] and len(two.asked) == 1
+    assert desktop.lasting_name(other, other.Name) == "Ravi Shah"
+    assert desktop.lasting_name(Control("Save"), "Save") == "Save"

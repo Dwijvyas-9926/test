@@ -316,7 +316,7 @@ function paintVoice() {
     heard.title = heard.textContent; heard.scrollLeft = state.voice === "listening" ? heard.scrollWidth : 0; heard.classList.toggle("cut", heard.scrollLeft > 0);
   }
   const note = $("#voice-note");
-  if (note) { note.textContent = state.voice === "off" ? state.hello.voice_note || (state.hello.voice_ready ? "Voice is off. Turn it on in Settings." : "") : ""; note.hidden = !note.textContent; }
+  if (note) { note.textContent = state.voice === "off" ? state.hello.voice_note || (state.hello.voice_ready ? "Voice is off. Turn it on in Settings." : "") : state.hello.voice_note || ""; note.hidden = !note.textContent; }
   const mute = $("#mute");
   if (mute) {
     mute.hidden = state.voice === "off" && state.hello.voice_ready;
@@ -400,7 +400,7 @@ const on = {
   withdraw(e) { state.questions.delete(e.id); paintQuestions(); },
   answered(e) { state.questions.delete(e.id); paintQuestions(); },
   status(e) { state.status = e.text; paintStatus(); },
-  voice(e) { state.voice = e.state; if (e.note != null) state.hello.voice_note = e.note; if (e.state === "asleep") state.partial = ""; paintVoice(); if (isBar) words(state.shown || "", state.mine); },
+  voice(e) { state.voice = e.state; if (e.note != null) state.hello.voice_note = e.note; if (["asleep", "off", "muted"].includes(e.state)) state.partial = ""; paintVoice(); if (isBar) words(state.shown || "", state.mine); },
   partial(e) { state.partial = e.text; paintVoice(); if (isBar && e.text) words(e.text, true); },
   level(e) { state.level = Math.max(state.level, e.value); },
   wake() {

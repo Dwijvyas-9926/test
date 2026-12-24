@@ -105,6 +105,12 @@ def _holds(item: dict) -> str:
     return f' (holds "{text[:120]}")' if text and text != item["label"] else ""
 
 
+def lasting_name(control, name: str) -> str:
+    """What a row will still be called tomorrow: without its last message, time or size."""
+    first = _first_text(control)
+    return first if first and name.startswith(first) else name
+
+
 def _first_text(control) -> str:
     """The first words inside a row of a list, which is the name in every chat program."""
     waiting, looked = [control], 0
@@ -316,20 +322,31 @@ class Desktop:
         """The number of the item that a spoken label such as "save" or "file menu" means."""
         wanted = _plain(re.sub(r"\b(the|button|link|tab|menu|field|box|icon|option)\b", "",
                                label.lower()))
-        best, score = 0, 0.0
+        best, score = [], 0.0
         for number, item in enumerate(self._items, 1):
             name = _plain(item["label"])
             points = (3 if name == wanted else 2 if name.startswith(wanted) else
                       1.5 if wanted and wanted in name else
                       SequenceMatcher(None, wanted, name).ratio())
-            if wanted and points > score:
-                best, score = number, points
+            if wanted and points and points >= score:
+                best, score = [*best, number] if points == score else [number], points
         if score < 0.75 and not any(i.get("kind") == "seen" for i in self._items):
             if self._call(self._look):
                 return self.named(label)
         if score < 0.75:
             raise ControlError(f"I don't see \"{label}\" in this window.")
-        return best
+        labels = {n: self._items[n - 1]["label"] for n in best}
+        if score in (1.5, 2) and len({_plain(t) for t in labels.values()}) > 1:
+            # A row such as "Ravi, see you, 9:10" is called Ravi, and nothing else is.
+            rows = [n for n in best if self._items[n - 1]["kind"] == "item"]
+            if rows:
+                first = self._call(lambda ui: {
+                    n: _plain(_first_text(self._items[n - 1]["control"])) for n in rows})
+                if whole := [n for n in rows if first[n] == wanted]:
+                    return whole[0]
+            raise system.Several(label, [
+                (t, self._items[n - 1]["kind"]) for n, t in labels.items()])
+        return best[0]
 
     def open_file(self, window: tuple[int, str, str], file: Path, keys: str) -> str:
         """Bring a file into a running program through its own Open or Import dialog."""

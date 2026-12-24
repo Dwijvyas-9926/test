@@ -52,7 +52,7 @@ You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloa
 2. Double-click `setup.bat`.
 3. In the window that opens, pick your AI and your voice.
 
-Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
+If your usual microphone is silent, Benchmate tries your others and tells you which one it uses. Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
 
 It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. `Ctrl+Alt+Space` also works. New versions install from inside the app.
 

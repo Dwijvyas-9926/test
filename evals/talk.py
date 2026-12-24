@@ -161,5 +161,5 @@ quiet()
 app.close()
 # One line may be misheard: these are synthetic voices, and people repeat themselves too. Answering
 # talk that was not for it may not happen.
-print(f"{12 - failed - serious} of 12 right")
+print(f"{10 - failed - serious} of 10 right")
 sys.exit(1 if failed > 1 or serious else 0)

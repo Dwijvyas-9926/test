@@ -182,17 +182,51 @@ class Microphone:
     def __init__(self):
         self.blocks: queue.Queue = queue.Queue(maxsize=100)
         self.stream = None
+        self.device: int | None = None  # None is the one chosen in Windows
+        self._left: list[int] | None = None  # others that were not tried yet
+
+    def another(self) -> str:
+        """The chosen microphone is silent: try the next one. "" after the last, and the chosen
+        one is used again."""
+        import sounddevice
+
+        try:
+            if self._left is None:
+                usual = sounddevice.query_devices(kind="input")
+                self._left = [
+                    d["index"] for d in sounddevice.query_devices()
+                    if d["max_input_channels"] > 0 and d["hostapi"] == usual["hostapi"]
+                    and d["index"] != usual["index"]
+                    and not re.search(r"stereo mix|loopback|mapper|what u hear", d["name"], re.I)]
+            while self._left:
+                self.device = self._left.pop(0)
+                self.stop()
+                self.blocks = queue.Queue(maxsize=100)  # nothing left over from the last one
+                try:
+                    self.start()
+                except Exception:  # in use, or it only works in another format
+                    continue
+                return sounddevice.query_devices(self.device)["name"]
+            self.device = None
+            self.stop()
+            self.start()
+        except Exception:
+            self.device = None
+        return ""
 
     def start(self) -> None:
         import sounddevice
 
+        blocks = self.blocks
+
         def arrived(data, frames, when, status):
             try:
-                self.blocks.put_nowait(data[:, 0].copy())
+                blocks.put_nowait(data[:, 0].copy())
             except queue.Full:
                 pass
         self.stream = sounddevice.InputStream(
-            samplerate=RATE, channels=1, blocksize=BLOCK, dtype="float32", callback=arrived
+            samplerate=RATE, channels=1, blocksize=BLOCK, dtype="float32", callback=arrived,
+            device=self.device,
         )
         self.stream.start()
 
@@ -218,6 +252,23 @@ class Loudspeaker:
                 out.write(part.reshape(-1, 1))
 
 
+class Ears:
+    """Notices a microphone that is switched off or the wrong one: it sends nothing but zeros."""
+
+    def __init__(self, patience: float = 10):
+        self.zeros, self.deaf, self.ever, self.patience = 0.0, False, False, patience
+
+    def changed(self, block: np.ndarray) -> bool:
+        before = self.deaf
+        if np.abs(block).max(initial=0) > 1e-6:
+            self.zeros, self.deaf, self.ever = 0.0, False, True
+        else:
+            # Only if no sound ever came: noise filters also send zeros in a silent room.
+            self.zeros += len(block) / RATE
+            self.deaf = self.deaf or not self.ever and self.zeros > self.patience
+        return self.deaf != before
+
+
 class Voice:
     """The conversation: asleep -> listening -> thinking -> speaking -> listening again.
 
@@ -230,10 +281,12 @@ class Voice:
                  on_partial: Callable[[str], None] = lambda t: None,
                  on_level: Callable[[float], None] = lambda v: None,
                  on_wake: Callable[[], bool] = lambda: True,
+                 on_ears: Callable[[str], None] = lambda text: None,
                  wake_words: list[str] | None = None, voice: str = "Adam", speed: float = 1.1,
                  microphone=None, loudspeaker=None):
         self.on_heard, self.on_state = on_heard, on_state
         self.on_partial, self.on_level, self.on_wake = on_partial, on_level, on_wake
+        self.on_ears, self.ears, self._other = on_ears, Ears(), ""
         self.wake_words = wake_words or list(WAKE_WORDS)
         self.wake = WakeWord(models / "wake", self.wake_words)
         self.detector = SpeechDetector(models / "speech" / "silero_vad.onnx")
@@ -303,9 +356,24 @@ class Voice:
 
     def _next(self) -> np.ndarray | None:
         try:
-            return self.microphone.blocks.get(timeout=0.3)
+            block = self.microphone.blocks.get(timeout=0.3)
         except queue.Empty:
             return None
+        new = not self.ears.ever
+        if self.ears.changed(block):
+            if self.ears.deaf and (other := self._another()):
+                self._other, self.ears = other, Ears(5)
+            elif self.ears.deaf:
+                self._other = ""
+                self.on_ears("silent")
+            else:
+                self.on_ears("")
+        elif new and self.ears.ever and self._other:
+            self.on_ears(self._other)
+        return block
+
+    def _another(self) -> str:
+        return self.microphone.another() if hasattr(self.microphone, "another") else ""
 
     def _hear(self) -> None:
         silent_since = time.monotonic()

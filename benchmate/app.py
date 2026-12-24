@@ -406,7 +406,7 @@ class App:
                 on_state=lambda state: self.send({"kind": "voice", "state": state}),
                 on_partial=lambda text: self.send({"kind": "partial", "text": text}),
                 on_level=lambda value: self.send({"kind": "level", "value": round(value, 3)}),
-                on_wake=self._woken, wake_words=self.config.wake_words,
+                on_wake=self._woken, on_ears=self._ears, wake_words=self.config.wake_words,
                 voice=self.config.voice_name, speed=self.config.voice_speed,
             )
             self.voice.quick = self._needs_no_more
@@ -419,6 +419,18 @@ class App:
                 "I can't use the microphone. Check that one is connected, and that Windows allows "
                 f"it under Settings > Privacy > Microphone. ({type(error).__name__})"
             )
+
+    def _ears(self, found: str) -> None:
+        """found: "silent" if no microphone gives any sound, the name of another one if the usual
+        one was silent and that one works, and "" once the usual one works."""
+        self.voice_note = (
+            "None of your microphones is sending any sound. Look for a microphone key on the "
+            "keyboard, often F4 or F8 with a small light, and check Windows Settings > System > "
+            "Sound > Input.") if found == "silent" else ""
+        self.send({"kind": "voice", "state": self.voice_state(), "note": self.voice_note})
+        if found and found != "silent":
+            self.send({"kind": "notice", "text": f"Your usual microphone is silent, so I'm "
+                       f"listening through {found}."})
 
     def _hear_everything(self, listener) -> None:
         if self.voice:
