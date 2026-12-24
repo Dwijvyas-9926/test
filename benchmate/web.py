@@ -133,6 +133,7 @@ class Web:
 
     def __init__(self):
         self.known: set[str] = set()
+        self.last: list[str] = []
 
     def learn(self, text: str) -> None:
         self.known.update(u.rstrip(".,;:!?") for u in URL.findall(text))
@@ -142,7 +143,8 @@ class Web:
         if not found:
             # Refusing and finding nothing look the same from here, so don't claim either.
             raise WebError("Web search gave no results. Try other words, or again in a minute.")
-        self.known.update(r["url"] for r in found)
+        self.last = [r["url"] for r in found]
+        self.known.update(self.last)
         return found
 
     @staticmethod
@@ -153,6 +155,8 @@ class Web:
             found = []
             try:
                 found = [r for r in _engine(name, query, limit) if r["url"].startswith("http")]
+            except Exception:  # refused, or nothing found: another one will answer
+                pass
             finally:
                 answers.put((name, found))
 
@@ -181,8 +185,9 @@ class Web:
     def allow(self, url: str) -> str:
         if url not in self.known:
             raise WebError(
-                "That address did not come from the user or a search. Search for the page first."
-            )
+                "That address did not come from the user or a search, so it was not opened. "
+                + ("Take one of these from the last search: " + " ".join(self.last[:5])
+                   if self.last else "Search for the page first."))
         return url
 
     def read(self, url: str) -> Page:

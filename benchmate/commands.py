@@ -37,7 +37,7 @@ from .policy import Denied
 from .stopping import Stopped
 from .tools import Approval, ToolError, Unclear
 from .voice import VOICES
-from .workshop import measure, solids, spoken
+from .workshop import advice, measure, solids, spoken
 
 SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
@@ -285,13 +285,43 @@ def is_complete(text: str) -> bool:
 
 def _engineer(brain, text: str) -> Callable[[], str] | None:
     """Threads, materials, wires, drones, sums with units: answered from tables, at once."""
+    about = "\n".join(fact for _, fact in brain.memory.facts())
     for version in dict.fromkeys((text, numbers(text))):
-        if said := spoken.answer(version):
+        if said := spoken.answer(version) or advice.answer(version, about):
             brain.looked_up = version
             return lambda: said
         if brain.looked_up and (said := spoken.next_one(version, brain.looked_up)):
             return lambda: said
     return None
+
+
+SAVED = re.compile(
+    r"(?P<what>.+?),? (?:and|then|and then) (?:save|export|write|put|turn|make|give me) (?:it|that"
+    r"|this|them|the (?:answer|result|comparison|table))(?: to me)? (?:as|in|into|to) (?:an? )?"
+    r"(?:(?:one|1|single)[- ]page |short |new )*(?P<kind>pdf|word|docx)"
+    r"(?: (?:document|file|doc|report))?", re.I)
+KEEP = re.compile(
+    r"(?:save|export|put) (?:your (?:last )?answer|the (?:last )?answer|what you (?:just )?said"
+    r"|that comparison|the comparison) (?:as|in|into|to) (?:an? )?(?:new )?(?P<kind>pdf|word|docx)"
+    r"(?: (?:document|file|doc))?", re.I)
+
+
+def _on_paper(brain, text: str) -> Callable[[], str] | None:
+    """"Compare PLA and PETG for a drone arm and save it as a PDF"."""
+    if m := KEEP.fullmatch(text):
+        title, said = tidy(brain.last_request), brain.last_reply
+        if not said:
+            return None
+    else:
+        m = SAVED.fullmatch(text)
+        job = _engineer(brain, tidy(m["what"])) if m else None
+        if not job:
+            return None
+        title, said = tidy(m["what"]), job()
+    kind = "pdf" if m["kind"].lower() == "pdf" else "word"
+    title = title[:1].upper() + title[1:]
+    return lambda: said + "\n" + brain.tool("write_document", {
+        "title": title, "text": getattr(said, "page", "") or said, "format": kind})
 
 
 def _measured(report: bool = False):
@@ -368,8 +398,8 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
-    if job := brain.bench.find(text) or _engineer(brain, text) or mine.find(brain, text) or (
-            _search(brain, text)):
+    if job := brain.bench.find(text) or _engineer(brain, text) or _on_paper(brain, text) or (
+            mine.find(brain, text) or _search(brain, text)):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):

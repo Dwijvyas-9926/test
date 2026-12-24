@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from benchmate.tools import ToolError
 from benchmate.voice import speakable
 from benchmate.workshop import (
+    advice,
     datasheets,
     flight,
     formulas,
@@ -397,3 +398,45 @@ def test_every_tool_takes_what_it_describes(make_brain):
         schema = tool.definition()["input_schema"]
         validate({k: example(v) for k, v in tool.properties.items()}, schema)
         assert in_short(tool).startswith(f"{tool.name}(")
+
+
+# Which material for what
+
+
+@pytest.mark.parametrize(("said", "first"), [
+    ("Compare PLA, PETG and ASA for a drone arm", "PETG"), ("PLA or PETG for an enclosure", "PETG"),
+    ("which is better for a drone arm, PLA or PETG", "PETG"),
+    ("PLA vs TPU for a phone case", "TPU"),
+    ("what is the best filament for outdoor use", "PETG"), ("best material for a gear", "PETG"),
+    ("should I print the bracket in PLA?", "PLA"),
+    ("compare aluminium 6061 and carbon fibre for a drone frame", "carbon fibre plate"),
+])
+def test_which_material(said, first):
+    told = advice.answer(said, "My printer is a Bambu Lab A1")
+    assert f"I would take {first}" in told and "test one first" in told
+
+
+def test_a_closed_printer_changes_the_choice():
+    said = "compare PLA, PETG and ASA for a drone arm"
+    assert "take ASA, then PETG" in advice.answer(said, "I have a Bambu P1S")
+    assert "ASA would warp on your A1, which is open" in advice.answer(said, "my printer is an A1")
+    assert "With an open one, take PETG" in advice.answer(said)
+
+
+@pytest.mark.parametrize("said", [
+    "what's the best phone for my mother", "best material for a bridge over the Thames",
+    "which is better for my health, tea or coffee", "compare Ravi and Priya for a job",
+    "best book for engineering"])
+def test_other_advice_is_left_to_the_ai(said):
+    assert advice.answer(said) is None
+
+
+def test_an_answer_on_paper(make_brain, home):
+    brain = make_brain()
+    kind, said = brain.run("Compare PLA, PETG and ASA for a drone arm and save it as a word file.")
+    file = home / "Benchmate" / "Documents" / "Compare PLA PETG and ASA for a drone arm.docx"
+    assert kind == "reply" and file.exists(), said
+    from docx import Document
+    page = Document(file)
+    assert [c.text for c in page.tables[0].rows[1].cells][:3] == ["ASA", "1.07", "2.1"]
+    assert "my judgement" in page.paragraphs[-1].text
