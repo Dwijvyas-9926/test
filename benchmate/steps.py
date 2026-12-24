@@ -174,11 +174,26 @@ def plain(text: str) -> str:
     return re.sub(r"[^\w]+", " ", text.lower()).strip()
 
 
-def fitting(label: str, items: list, field: bool = False) -> tuple[list[int], float]:
+def writable(items: list) -> list[int]:
+    """The fields of the page or document itself, without those of the program around it."""
+    return [n for n, i in enumerate(items, 1) if i.kind == "field" and not i.minor
+            and not re.search(r"\baddress\b.*\bbar\b", plain(i.label))]
+
+
+def not_there(label: str, items: list, field: bool, place: str) -> str:
+    """What to say, with the names that would work."""
+    names = [items[n - 1].label for n in writable(items)][:6] if field else []
+    return f"I don't see \"{label}\" {place}." + (
+        f" I can write in: {'; '.join(names)}." if any(names) else "")
+
+
+def fitting(label: str, items: list, field: bool = False,
+            place: str = "") -> tuple[list[int], float]:
     """The numbers of the items that a name such as "save" or "the search box" fits best, and how
     well: 3 the same, 2 the start of it, 1.5 a part of it, below 1 only alike.
 
-    field: something to write in."""
+    field: something to write in. place: the title of the window, which small models like to give
+    instead of a field."""
     wanted, kinds = wanted_name(label), _kinds(label)
     if field:
         kinds = {"field", "seen", "password"}
@@ -190,8 +205,9 @@ def fitting(label: str, items: list, field: bool = False) -> tuple[list[int], fl
             if len(inside) == 1:
                 return inside, 3.0
     best, score = _best(wanted, items, kinds)
-    if field and score < 0.75 and re.fullmatch(ANY_FIELD, wanted):
-        fields = [n for n, i in enumerate(items, 1) if i.kind == "field" and not i.minor]
+    if field and score < 0.75 and (re.fullmatch(ANY_FIELD, wanted)
+                                   or len(wanted) > 3 and wanted in plain(place)):
+        fields = writable(items)
         if len(fields) == 1:
             return fields, 1.0
     if kinds and not field and score < 1.5:  # "the save button" can also be a link

@@ -84,6 +84,8 @@ begin
       + #13#10#13#10 + 'Your files in Documents\Benchmate stay.', mbConfirmation,
       MB_YESNO or MB_DEFBUTTON2) = IDYES then
       More := ' --forget';
-  Exec(ExpandConstant('{app}\python\python.exe'), '-m benchmate.remove --quiet' + More,
+  { From "nul", so that it can never wait for an answer in a window nobody sees }
+  Exec(ExpandConstant('{cmd}'), '/c ""' + ExpandConstant('{app}\python\python.exe')
+    + '" -m benchmate.remove --quiet' + More + ' < nul"',
     ExpandConstant('{app}\app'), SW_HIDE, ewWaitUntilTerminated, Code);
 end;

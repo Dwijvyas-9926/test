@@ -19,7 +19,7 @@ from typing import NamedTuple
 from . import clips, reading, seeing, stopping, system
 from .chats import Message, Piece, messages
 from .reading import Found, View
-from .steps import Step, fitting, plain, wanted_name
+from .steps import Step, fitting, not_there, plain, wanted_name
 from .system import ControlError
 from .windows import IS_WINDOWS
 
@@ -413,17 +413,18 @@ class Desktop:
 
         field: something to write in. quick: only what is known already, without looking further.
         """
-        best, score = fitting(label, self._items, field)
+        title = self._window[1] if self._window else ""
+        best, score = fitting(label, self._items, field, title)
         if score < 0.75 and not quick:
             for look in (self._deeper, self._look):  # scrolled away, or only a picture
                 if any(i.kind == "seen" for i in self._items):
                     break
                 if self._call(look):
-                    best, score = fitting(label, self._items, field)
+                    best, score = fitting(label, self._items, field, title)
                     if score >= 0.75:
                         break
         if score < 0.75:
-            raise ControlError(f"I don't see \"{label}\" in this window.")
+            raise ControlError(not_there(label, self._items, field, "in this window"))
         labels = {n: self._items[n - 1].label for n in best}
         if score in (1.5, 2) and len({plain(t) for t in labels.values()}) > 1:
             # A row such as "Ravi, see you, 9:10" is called Ravi, and nothing else is.

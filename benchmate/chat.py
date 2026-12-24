@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 
-from . import stopping
+from . import deeds, stopping
 from .agent import Agent, AgentError
 from .config import Config
 
@@ -379,7 +379,7 @@ class ChatAgent(Agent):
     def ask(self, text: str) -> str:
         self.stop.clear()
         self.done.clear()
-        self.lasting = True
+        self.lasting, self.declined = True, False
         start = len(self.messages)
         self.messages.append({"role": "user", "content": self.stamped(text)})
         if self.client.config.is_local:
@@ -412,10 +412,15 @@ class ChatAgent(Agent):
 
     def _loop(self, request: str) -> str:
         repeated: dict[str, int] = {}
-        tools = self._tools()
+        tools, asked = self._tools(), False
+        request, _, begun = request.partition("\n\n[You began")
+        before = [("before", begun)] if begun else []
         for step in range(self.max_steps):
             self._trim()
-            text, calls, reason = self.client.send(self.messages, tools, self.on_text, self.stop)
+            # An answer that comes before everything is done is not shown and not read aloud
+            early = not asked and deeds.missing(request, [*self.done, *before])
+            text, calls, reason = self.client.send(
+                self.messages, tools, (lambda piece: None) if early else self.on_text, self.stop)
             if self.stop.is_set():
                 self.messages.append({"role": "assistant", "content": text or "Stopped."})
                 return text or "Stopped."
@@ -428,6 +433,11 @@ class ChatAgent(Agent):
                     raise AgentError("The AI gave an empty answer, so nothing was done. Try "
                                      "again, or choose another AI in Settings.")
                 self.messages.append({"role": "assistant", "content": text})
+                if not asked and not self.declined and (
+                        left := deeds.reminder(request, [*self.done, *before], text)):
+                    asked = True
+                    self.messages.append({"role": "user", "content": left})
+                    continue
                 return text.strip() or "Done."
 
             self.messages.append({"role": "assistant", "content": text, "tool_calls": calls})

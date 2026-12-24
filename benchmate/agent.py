@@ -75,6 +75,7 @@ class Agent:
         self.stop = threading.Event()
         self.done: list[tuple[str, dict]] = []  # successful tool calls, for saving routines
         self.lasting = True  # doing just the same another day would still be right
+        self.declined = False  # the user said no to a step
         folders = "\n".join(f"- {r}" for r in toolbox.policy.roots) or "- none yet"
         # The instructions never change, so a local AI reads them once and not for every request.
         self.system = SYSTEM.format(folders=folders)
@@ -106,6 +107,7 @@ class Agent:
             result = self.toolbox.execute(name, arguments, self.approve)
         except Stopped:  # the conversation still needs a result for this step
             return Result("The user stopped this step in the middle.", False, "stopped")
+        self.declined = self.declined or result.outcome == "declined"
         self.leaves(_left(name, arguments), len(result.text))
         if result.ok:
             self.evidence.add(result.text)

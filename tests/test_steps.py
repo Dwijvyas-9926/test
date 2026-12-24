@@ -6,7 +6,7 @@ import pytest
 
 from benchmate import system
 from benchmate.reading import Found
-from benchmate.steps import fitting, parse, parse_all
+from benchmate.steps import fitting, not_there, parse, parse_all
 from benchmate.system import ControlError
 
 
@@ -148,3 +148,12 @@ def test_what_depended_on_the_screen_is_not_learnt(program, ai):
         ask(program, ai, said, [step])
         program.store.run("UPDATE ways SET time=?", time.time() - 3600)
         assert not program.memory.known_way(said)
+
+
+def test_a_window_given_as_the_field():
+    page = items(("field", "Address and search bar"), ("field", "Search parts"))
+    title = "Parts shop - Profile 1 - Microsoft Edge"
+    assert fitting("Parts shop - Profile 1", page, True, title)[0] == [2]
+    two = items(("field", "Search or start a chat"), ("field", "Type a message"))
+    assert fitting("WhatsApp", two, True, "WhatsApp")[1] < 0.75  # which of them is not certain
+    assert "Type a message" in not_there("WhatsApp", two, True, "in this window")

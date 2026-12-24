@@ -40,9 +40,31 @@ jobs:
           name: BenchmateSetup
           path: dist
       - run: python evals/installer.py dist/BenchmateSetup.exe
+  from-the-old-one:  # the button "Update" in the version that people have now
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: old
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the old one as setup.bat does, and update it to this commit
+        shell: bash
+        working-directory: old
+        run: |
+          rm -rf .git
+          python -m venv .venv
+          .venv/Scripts/python -m pip install --quiet --disable-pip-version-check -e .
+          .venv/Scripts/python -c "import benchmate; print('old:', benchmate.__version__)"
+          .venv/Scripts/python -c "from benchmate import update; update.FILES_AT = 'https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip'; update.install()"
+          .venv/Scripts/python -c "import benchmate, benchmate.ui, benchmate.deeds, benchmate.workshop.shapes; print('new:', benchmate.__version__)"
+          .venv/Scripts/python -m benchmate.remove --quiet
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: try
+    needs: [try, from-the-old-one]
     runs-on: ubuntu-latest
     permissions:
       contents: write

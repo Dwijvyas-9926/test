@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import stopping
 from .reading import Found
-from .steps import Step, fitting
+from .steps import Step, fitting, not_there
 
 CHANNELS = {"edge": "msedge", "chrome": "chrome", "chromium": None}
 SHOWN = 80  # items the AI is shown. The others can be used by name.
@@ -171,7 +171,8 @@ class Browser:
             if score >= 0.75:
                 return self._items[numbers[0] - 1]
             if time.monotonic() > end:
-                raise BrowserError(f'I don\'t see "{step.what}" on this page.')
+                raise BrowserError(not_there(step.what, self._items, step.kind == "type",
+                                             "on this page"))
             stopping.sleep(0.15)
 
     def do(self, step: Step, found: Found | None) -> None:
