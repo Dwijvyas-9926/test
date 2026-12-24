@@ -6,6 +6,7 @@ import ctypes
 import os
 import re
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,15 @@ SETTINGS = {
 
 class ControlError(Exception):
     """Windows could not do it. The message says why."""
+
+
+class NeedsYou(ControlError):
+    """Trying another way would not help or could do harm. The user has to look first."""
+
+
+def waits_for_answer(handle: int) -> bool:
+    """True when a dialog in front of this window has to be answered first."""
+    return sys.platform == "win32" and not ctypes.windll.user32.IsWindowEnabled(handle)
 
 
 def _press(code: int) -> None:

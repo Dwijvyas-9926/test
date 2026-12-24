@@ -98,7 +98,10 @@ check("a typed command is answered", "120" in desktop.type(
     desktop.named("type a request"), "what is 15% of 800", True) or "120" in desktop.read())
 desktop.type(desktop.named("type a request"), "add order propellers to my list", True)
 desktop.click(desktop.named("Today"))
-time.sleep(1)
+for _ in range(20):  # the page can be drawn a moment before Windows lists what is on it
+    if "ropellers" in desktop.read():
+        break
+    time.sleep(0.5)
 check("the to-do is on the Today page", "ropellers" in desktop.read())
 picture("today")
 desktop.click(desktop.named("Talk"))

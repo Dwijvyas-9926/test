@@ -67,6 +67,28 @@ if options.program:
     picture("program started")
     found = check("find the program", lambda: window(name, 5))
     print(check("read it", lambda: desktop.use(found)))
+    if system.waits_for_answer(found[0]):  # the welcome that a new program shows once
+        try:
+            answer = desktop.open_file(found, Path(options.file), options.keys)
+        except ControlError as error:
+            answer = str(error)
+        check("leave a program alone that waits for an answer", lambda: need(answer, "waiting"))
+        for step in range(14):
+            words = seeing.screen((0, 0, 1024, 768))
+            print("welcome:", [t for t, _ in words][:40], flush=True)
+            for choice in ("Get Started", "North America", "Select all", "All", "Finish", "Next",
+                           "Skip", "Confirm"):
+                spot = next((b for t, b in words if t.strip().lower() == choice.lower()), None)
+                if spot and not (choice in ("North America", "Select all", "All") and step % 2):
+                    ctypes.windll.user32.SetCursorPos((spot[0] + spot[2]) // 2,
+                                                      (spot[1] + spot[3]) // 2)
+                    ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)
+                    ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
+                    break
+            time.sleep(3)
+            picture(f"welcome {step}")
+            if not system.waits_for_answer(found[0]):
+                break
     check("import the file", lambda: desktop.open_file(found, Path(options.file), options.keys))
     time.sleep(8)
     picture("file imported")
@@ -196,9 +218,9 @@ clips.write("a password", private=True)
 history.look()
 check("private copies are not remembered", lambda: need(str(len(history.items)), "1"))
 subprocess.Popen(["explorer.exe", "/select,", str(drawing)])
-time.sleep(5)
+time.sleep(8)  # its title changes while it opens
 folder_window = next(w for w in system.windows_open() if w[2].lower() == "explorer.exe")
-desktop.use(folder_window)
+check("read a folder window", lambda: desktop.use(folder_window))
 check("select a file by name", lambda: need(
     desktop.click(desktop.named(drawing.name)), "AVION"))
 check("files selected in Explorer", lambda: need(system.selected_files(), drawing.name))

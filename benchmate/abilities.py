@@ -14,7 +14,7 @@ from .fusion import FORMATS
 from .mail import MailError
 from .research import research
 from .schedule import ScheduleError
-from .system import ControlError
+from .system import ControlError, NeedsYou
 from .tools import Approval, Plan, Tool, ToolError, site_name
 from .web import MAX_DOWNLOAD, WebError, fetch, save_table
 
@@ -304,6 +304,8 @@ def build(brain: Brain) -> list[Tool]:
             keys = IMPORT_KEYS.get(exe.removesuffix(".exe"), "ctrl+o")
             try:
                 return brain.desktop.open_file(running[0], file, keys)
+            except NeedsYou:
+                raise
             except ControlError:  # no such dialog: most programs take the file this way too
                 windows.start_with_file(program["Target"], file)
                 return f"Opening {file.name} in {program['Name']}."

@@ -222,3 +222,14 @@ def test_percent_in_any_spelling(make_brain):
     brain = make_brain()
     for said in ("What is fifteen per cent of eight hundred?", "what is 15% of 800"):
         assert brain.run(said) == ("reply", "120")
+
+
+def test_a_program_that_waits_for_an_answer_is_left_alone(laptop, home, monkeypatch):
+    started = []
+
+    def busy(*given):
+        raise system.NeedsYou("Bambu Studio is waiting for an answer in one of its own windows.")
+    monkeypatch.setattr(laptop.desktop, "open_file", busy)
+    monkeypatch.setattr("benchmate.windows.start_with_file", lambda *given: started.append(given))
+    assert "waiting for an answer" in laptop.run("import test.stl into Bambu Studio")[1]
+    assert started == []

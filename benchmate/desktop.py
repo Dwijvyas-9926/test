@@ -322,6 +322,10 @@ class Desktop:
 
         def job(ui):
             root = self._front(ui)
+            if system.waits_for_answer(window[0]):
+                raise system.NeedsYou(
+                    f"{window[1]} is waiting for an answer in one of its own windows, such as a "
+                    f"first-time setup. Finish that, then ask me again to load {file.name}.")
             ui.SendKeys(key_string(keys), waitTime=0.3)
             dialog, name = self._open_dialog(ui, root)
             name.GetValuePattern().SetValue(str(file))
@@ -330,7 +334,8 @@ class Desktop:
                 if not dialog.Exists(0.2, 0.1):
                     time.sleep(1.5)
                     if window[0] not in {w[0] for w in system.windows_open()}:
-                        raise ControlError(f"{window[1]} closed itself while loading {file.name}.")
+                        raise system.NeedsYou(
+                            f"{window[1]} closed itself while loading {file.name}.")
                     return f"Loaded {file.name} into {window[1]}."
                 time.sleep(0.2)
             raise ControlError(f"{window[1]} did not accept {file.name}.")
