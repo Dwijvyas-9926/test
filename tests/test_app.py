@@ -455,6 +455,40 @@ def test_a_microphone_that_goes_away_is_said_and_taken_back(voice_with):
     assert told == ["lost", ""] and not voice.lost
 
 
+def test_a_stuck_microphone_is_replaced(voice_with, monkeypatch):
+    import queue
+    monkeypatch.setattr("benchmate.voice.STUCK", 0.5)
+    voice, hung = voice_with(), threading.Event()
+    voice._silent_since = 0
+    fresh = SimpleNamespace(blocks=queue.Queue(), start=lambda: None, stop=lambda: None)
+    fresh.fresh = lambda: fresh
+    voice.microphone.fresh = lambda: fresh
+    voice.microphone.stop = lambda: hung.wait(20)
+    voice.start()
+    voice._silent_since = 0  # nothing arrives, so it closes the stuck one, and that hangs
+    assert until(lambda: voice.microphone is fresh, 8)
+    voice.listen()
+    fresh.blocks.put(np_block())
+    assert until(lambda: voice.state == "listening")
+    hung.set()
+
+
+def test_other_ways_to_the_microphone_are_tried(listener):
+    ways = [{"name": "MME", "default_input_device": 1},
+            {"name": "Windows DirectSound", "default_input_device": 2},
+            {"name": "Windows WASAPI", "default_input_device": 5},
+            {"name": "Windows WDM-KS", "default_input_device": 3},
+            {"name": "ASIO", "default_input_device": -1}]
+    listener.sound.query_hostapis = lambda: ways
+    listener.sound.WasapiSettings = lambda auto_convert: auto_convert
+    used = []
+    for turn in range(1, 4):
+        listener.voice.microphone.stop()
+        listener.voice.microphone.another_way(turn)
+        used += listener.sound.open
+    assert used == [2, 5, 1]
+
+
 def np_block():
     import numpy as np
 

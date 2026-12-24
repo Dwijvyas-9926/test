@@ -95,7 +95,10 @@ class Screen:
     @property
     def handle(self) -> int:
         native = self.window.native
-        return native.Handle.ToInt64() if native else 0
+        try:
+            return native.Handle.ToInt64() if native else 0
+        except Exception:  # it was just closed
+            return 0
 
 
 class Shell:

@@ -22,6 +22,7 @@ import numpy as np
 
 RATE = 16_000
 BLOCK = 1600  # a tenth of a second
+STUCK = 20  # seconds without any sign of life from the microphone's thread
 WAKE_WORDS = ("hey jarvis", "hey benchmate")
 # The wake word model only decides at fixed moments, so listeners start at staggered times.
 STAGGER = (0, 6400, 12800)
@@ -241,11 +242,32 @@ class Microphone:
             return
         self.helper = helper
 
-    def _open(self, device: int | None, callback):
+    def fresh(self) -> Microphone:
+        """The same one again, without anything that may be stuck, such as this lock."""
+        global SOUND
+        SOUND = threading.RLock()
+        return Microphone(self.name)
+
+    def another_way(self, turn: int) -> None:
+        """Windows has several ways to reach a microphone. If the usual one gives nothing, the
+        others often still work."""
+        import sounddevice
+
+        with SOUND:
+            ways = [w for w in sounddevice.query_hostapis()
+                    if w["default_input_device"] >= 0 and "WDM" not in w["name"]]
+            way = ways[turn % len(ways)]
+            options = {}
+            if "WASAPI" in way["name"]:
+                options["extra_settings"] = sounddevice.WasapiSettings(auto_convert=True)
+            self.stream = self._open(way["default_input_device"], self._arrived, **options)
+
+    def _open(self, device: int | None, callback, **options):
         import sounddevice
 
         stream = sounddevice.InputStream(samplerate=RATE, channels=1, blocksize=BLOCK,
-                                         dtype="float32", callback=callback, device=device)
+                                         dtype="float32", callback=callback, device=device,
+                                         **options)
         stream.start()
         return stream
 
@@ -451,14 +473,31 @@ class Voice:
         self._until = NO_SPEECH
         self._talking = False
         self._mouth, self._late = 0, 0.0  # which thread speaks, and when it should be done
+        self._ear, self._tick = 0, 0.0  # which thread listens, and when it last did something
         self._lost = 0  # how often in a row no microphone could be opened
         self._recent: deque = deque(maxlen=int(1.2 * RATE / BLOCK))
         self._called = False  # by the wake word, so what was heard starts with a name
 
     def start(self) -> None:
         self.microphone.start()
-        threading.Thread(target=self._hear, daemon=True, name="hear").start()
+        self._new_ear()
         self._new_mouth()
+        threading.Thread(target=self._watch, daemon=True, name="watch").start()
+
+    def _new_ear(self) -> None:
+        self._ear += 1
+        self._tick = time.monotonic()
+        threading.Thread(target=self._hear, args=(self._ear,), daemon=True, name="hear").start()
+
+    def _watch(self) -> None:
+        """A sound driver can hang and never come back. Then start over with a new connection."""
+        while not self._closing.wait(2):
+            if time.monotonic() - self._tick > STUCK and hasattr(self.microphone, "fresh"):
+                self.problem = "The microphone did not answer."
+                self.microphone = self.microphone.fresh()
+                self._new_ear()
+                self._reopen()
+                self._set("asleep")
 
     def _new_mouth(self) -> None:
         self._mouth += 1
@@ -518,6 +557,7 @@ class Voice:
             self.on_state(state)
 
     def _next(self) -> np.ndarray | None:
+        self._tick = time.monotonic()
         try:
             block = self.microphone.blocks.get(timeout=0.3)
         except queue.Empty:
@@ -547,10 +587,10 @@ class Voice:
         words = self.transcriber.text(np.concatenate(blocks)) if blocks else ""
         return self.loudest, words
 
-    def _hear(self) -> None:
+    def _hear(self, ear: int) -> None:
         self._silent_since = time.monotonic()
         self._segment: list[np.ndarray] = []
-        while not self._closing.is_set():
+        while not self._closing.is_set() and ear == self._ear:
             try:
                 self._hear_block(self._next())
             except Exception as error:  # one bad moment must not make it deaf for good
@@ -571,7 +611,7 @@ class Voice:
                 waiting.get_nowait()
         if block is None:
             # After sleep, or when a headset is plugged in, the microphone goes quiet.
-            if time.monotonic() - self._silent_since > 4:
+            if time.monotonic() - self._silent_since > 3:
                 self._reopen()
                 self._silent_since = time.monotonic()
             if not self._wanted.is_set():
@@ -618,12 +658,18 @@ class Voice:
     def _reopen(self) -> None:
         if self._closing.is_set():
             return
+        microphone = self.microphone
         try:
-            self.microphone.stop()
+            microphone.stop()
+            if microphone is not self.microphone:  # this took so long that it was replaced
+                return
             self._asked = False
             if not self.busy_speaking:
                 self._microphone("refresh")
-            self.microphone.start()
+            if self._lost and hasattr(microphone, "another_way"):
+                microphone.another_way(self._lost)
+            else:
+                microphone.start()
         except Exception as error:  # still no microphone: try again in a few seconds
             self.problem = f"{type(error).__name__}: {error}"
         self._lost += 1

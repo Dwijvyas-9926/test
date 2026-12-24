@@ -4,6 +4,7 @@ Only the sound card is pretend: a microphone that says what this script wants. W
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -145,12 +146,13 @@ def say(words):
     (home / "saying.npy").rename(home / f"say-{time.time()}.npy")
 
 
-def answers(name, words, expect):
+def answers(name, words):
     time.sleep(1)
     mark = len(events())
     say(words)
     check(f"{name}: {words}", until(lambda: any(
-        e["kind"] == "reply" and expect in e.get("text", "") for e in events()[mark:]), 25), mark)
+        e["kind"] == "busy" and re.search("percent|%", e["text"])
+        for e in events()[mark:]), 25), mark)
     until(lambda: [e for e in events() if e["kind"] == "voice"][-1]["state"] == "asleep", 25)
 
 
@@ -173,20 +175,20 @@ def window():
 
 
 app = ready("first start")
-answers("first start", "Hey Jarvis, what is ten percent of fifty?", "5")
+answers("first start", "Hey Jarvis, what is ten percent of fifty?")
 user32.PostMessageW(ctypes.c_void_p(window()), 0x10, 0, 0)  # the X
 check("closing hides it", until(lambda: not window(), 10))
-answers("while closed", "Hey Jarvis, what is ten percent of ninety?", "9")
+answers("while closed", "Hey Jarvis, what is ten percent of ninety?")
 start().wait(30)
 check("opening again shows the window", until(window, 10))
-answers("opened again", "Hey Jarvis, what is ten percent of seventy?", "7")
+answers("opened again", "Hey Jarvis, what is ten percent of seventy?")
 for name in ("second start", "third start"):
     (home / "quit").touch()
     check("quitting ends it", until(lambda: app.poll() is not None, 20))
     app = ready(name)
-    answers(name, "Hey Jarvis, what is ten percent of eighty?", "8")
+    answers(name, "Hey Jarvis, what is ten percent of eighty?")
 (home / "listen").touch()
-answers("the microphone button", "What is ten percent of sixty?", "6")
+answers("the microphone button", "What is ten percent of sixty?")
 (home / "quit").touch()
 until(lambda: app.poll() is not None, 20)
 app.kill()

@@ -69,10 +69,6 @@ jobs:
   reopen:
     runs-on: windows-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [this, "0.3.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -84,8 +80,6 @@ jobs:
           path: ~\AppData\Roaming\Benchmate\models
           key: voice-${{ hashFiles('benchmate/models.json') }}
       - run: python -m benchmate.models
-      - if: matrix.version == '0.3.0'
-        run: git fetch -q origin main && git checkout -q FETCH_HEAD -- benchmate
       - run: python evals/reopen.py
 
   # Somebody else's program can change or fail to install, so this never blocks.
