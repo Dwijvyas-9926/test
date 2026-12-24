@@ -30,7 +30,8 @@ GROUP_WORDS = {
     "project": r"project|work(s|ed|ing)|chang|broke|firmware|sketch|serial|sensor|board|esp32"
                r"|arduino|com\d|record|readings?|last good|restore|site|portfolio",
     "brain": r"every|daily|schedul|remind|routine|morning|automat|remember|forget|recall|know"
-             r"|last (time|week|month)|earlier|before|yesterday|to-?dos?|list|note|task|tomorrow",
+             r"|last (time|week|month)|earlier|before|yesterday|to-?dos?|list|note|task|tomorrow"
+             r"|excel|sheet|table|presentation|slides?|powerpoint|pdf|zip|word|document|letter",
 }
 
 

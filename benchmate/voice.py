@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .echo import Echo
+
 RATE = 16_000
 BLOCK = 1600  # a tenth of a second
 STUCK = 20  # seconds without any sign of life from the microphone's thread
@@ -27,6 +29,13 @@ WAKE_WORDS = ("hey jarvis", "hey benchmate")
 # The wake word model only decides at fixed moments, so listeners start at staggered times.
 STAGGER = (0, 6400, 12800)
 NO_SPEECH, PAUSE, LONGEST = 6.0, 0.75, 30.0
+# Nobody stops there, so more is coming: "send it to..."
+HESITATION = 2.0
+HANGING = re.compile(r"\b(?:and|then|to|on|in|into|the|a|an|my|with|from|for|of|by|called|named|or"
+                     r"|but|saying|that says|because|um|uh|hmm)\W*$", re.I)
+# Said while it talks, these end or pause it, also without the wake phrase
+STOPS = {"stop", "enough", "cancel", "quiet", "shut"}
+WAITS = {"wait", "listen", "hold"}
 FOLLOW_UP = 7.0
 VOICES = {
     "Clara": 0, "Nora": 1, "Maya": 2, "Elena": 3, "Ivy": 4,
@@ -157,6 +166,7 @@ class Speaker:
         import sherpa_onnx
 
         self.voice, self.speed = VOICES.get(voice, 5), speed
+        self._said: dict = {}
         files = {
             "duration_predictor": "duration_predictor.int8.onnx",
             "text_encoder": "text_encoder.int8.onnx",
@@ -183,8 +193,16 @@ class Speaker:
         if sample:
             settings.sid, settings.speed = VOICES.get(sample[0], 5), float(sample[1])
         settings.extra = {"lang": "en"}
+        key = (text, settings.sid, settings.speed)
+        if key in self._said:
+            return self._said[key]
         made = self.tts.generate(text, settings)
-        return np.asarray(made.samples, np.float32), made.sample_rate
+        ready = np.asarray(made.samples, np.float32), made.sample_rate
+        if len(text) < 60:  # "Done." and "On it." are said often: have them ready
+            if len(self._said) > 60:
+                self._said.clear()
+            self._said[key] = ready
+        return ready
 
 
 SOUND = threading.RLock()  # the list of sound devices is not read while it is being renewed
@@ -386,7 +404,7 @@ class SecondEar:
 
     Only while someone speaks after a pause. The words are compared and thrown away."""
 
-    FIRST = int(2.0 * RATE / BLOCK)
+    LOOKS = (11, 20)  # after 1.1 s, which is enough for the wake phrase, and once more after 2 s
 
     def __init__(self, detector: Path, transcriber: Transcriber, wake_words: list[str]):
         self.detector, self.transcriber = SpeechDetector(detector), transcriber
@@ -399,7 +417,7 @@ class SecondEar:
     def reset(self) -> None:
         self.before: deque = deque(maxlen=6)  # speech often starts softly, before it is noticed
         self.sentence: list[np.ndarray] = []
-        self.quiet, self.done, self.job = 0, False, None
+        self.quiet, self.looks, self.job = 0, 0, None
 
     def heard(self, block: np.ndarray) -> list[np.ndarray] | None:
         """The sentence so far, if it begins with the wake phrase."""
@@ -419,9 +437,9 @@ class SecondEar:
                 self.reset()
                 return found
         long = len(self.sentence)
-        if self.sentence and not self.done and (
-                long >= self.FIRST or self.quiet >= 3 and long >= 7):
-            self.done = True
+        if self.sentence and not self.job and self.looks < 2 and (
+                long >= self.LOOKS[self.looks] or self.quiet >= 3 and long >= 7):
+            self.looks = 2 if self.quiet >= 3 else self.looks + 1
             self.job = self.pool.submit(self.transcriber.text, np.concatenate(self.sentence))
         if self.sentence and self.quiet >= 6 and not self.job:
             last = self.sentence[-6:]
@@ -430,6 +448,18 @@ class SecondEar:
         elif long > 60:
             self.sentence = self.sentence[:1]  # a long talk: only its beginning mattered
         return None
+
+
+def cuts_in(heard: str, saying: str) -> str:
+    """What the user said over its own voice: "stop", "wait" or "". The microphone also hears the
+    loudspeaker, so words like the ones it is just saying do not count."""
+    own = re.findall(r"[a-z']+", saying.lower())
+    for word in re.findall(r"[a-z']+", heard.lower()):
+        for kind, words in (("stop", STOPS), ("wait", WAITS)):
+            if word in words and not any(
+                    SequenceMatcher(None, word, o).ratio() > 0.7 for o in own):
+                return kind
+    return ""
 
 
 class Voice:
@@ -471,7 +501,11 @@ class Voice:
         self._closing = threading.Event()
         self._wanted = threading.Event()  # someone asked to listen without the wake word
         self._until = NO_SPEECH
-        self._talking = False
+        self._talking, self._number = False, 0
+        self._saying: deque = deque(maxlen=3)  # the last sentences, to know its own voice
+        self._over: deque = deque(maxlen=16)  # what the microphone hears while it talks
+        self._over_job, self._over_count = None, 0
+        self.echo = Echo()
         self._mouth, self._late = 0, 0.0  # which thread speaks, and when it should be done
         self._ear, self._tick = 0, 0.0  # which thread listens, and when it last did something
         self._lost = 0  # how often in a row no microphone could be opened
@@ -549,7 +583,10 @@ class Voice:
 
     @property
     def busy_speaking(self) -> bool:
-        return self._talking or not self._to_say.empty()
+        """Told to be quiet, it counts as quiet at once, even if a sentence is still being made."""
+        now = self._round
+        return self._talking and self._number == now or any(
+            job and job[2] == now for job in list(self._to_say.queue))
 
     def _set(self, state: str) -> None:
         if state != self.state:
@@ -573,7 +610,7 @@ class Voice:
         elif self._asked and getattr(self.microphone, "works", False):
             self._asked = False
             self._microphone("drop_others")
-        return block
+        return self.echo.clean(block)
 
     def _microphone(self, what: str):
         """Something only a real microphone can do."""
@@ -627,7 +664,9 @@ class Voice:
             self._recent.append(block)
             if self.wake.heard(block) and self.on_wake():
                 self._wake()
-            elif self.state != "listening" and not self.busy_speaking:
+            elif self.busy_speaking:
+                self._while_talking(block)
+            elif self.state != "listening":
                 if (said := self.second.heard(block)) and self.on_wake():
                     self._wake()
                     self._said = said if self.clean(self.second.words) else None
@@ -635,6 +674,28 @@ class Voice:
             self._wanted.clear()
             if not self.muted:
                 self._listen()
+
+    def _while_talking(self, block: np.ndarray) -> None:
+        """Let the user cut in with "stop" or "wait", without the wake phrase."""
+        self._over.append(block)
+        self._over_count += 1
+        speech = self.second.detector.speech(block)
+        if self._over_job and self._over_job.done():
+            job, self._over_job = self._over_job, None
+            kind = cuts_in(job.result(), " ".join(self._saying))
+            if kind:
+                self.hush()
+                self._over.clear()
+                self._recent.clear()
+                if kind == "wait":
+                    self._until = NO_SPEECH
+                    self._wanted.set()
+                else:
+                    self.on_heard("Stop.")
+        elif speech and not self._over_job and self._over_count >= 5:
+            self._over_count = 0
+            self._over_job = self.second.pool.submit(
+                self.transcriber.text, np.concatenate(self._over))
 
     def _wake(self) -> None:
         self.hush()
@@ -718,7 +779,8 @@ class Voice:
                 if pause or not silent and now - last_partial > 0.6 and ahead.took < 0.5:
                     last_partial = now
                     ahead.start(sound)
-            if (spoke and silent > PAUSE) or heard > LONGEST:
+            more = early and HANGING.search(early)
+            if spoke and silent > (HESITATION if more else PAUSE) or heard > LONGEST:
                 break
             if not spoke and heard > self._until:
                 break
@@ -747,6 +809,9 @@ class Voice:
             re.escape(w.split()[-1]) for w in self.wake_words
         ])
         called = rf"^\W*(?:(?:hey|hay|hi|a|okay|ok)\W+)?(?:{names})\b\W*"
+        if self._called:  # called while it was talking: what came before was its own voice
+            text = re.sub(rf"^.*?\b(?:hey|hay|hi|okay|ok)\W+(?:{names})\b\W*", "", text,
+                          flags=re.I)
         text = re.sub(called, "", text, flags=re.I)
         text = re.sub(r"^\W*hey\W*$", "", text, flags=re.I)
         # Cut off or misheard names, like "Harvest, what is...".
@@ -772,18 +837,22 @@ class Voice:
                 return (number != self._round or mouth != self._mouth
                         or self._closing.is_set())
 
-            self._late, self._talking = time.monotonic() + 60, True
+            self._late, self._number, self._talking = time.monotonic() + 60, number, True
+            self._saying.append(sentence)
             try:
                 if sentence and not stale():
                     sound, rate = self.speaker.sound(sentence, sample)
                     if not stale():
                         self._late = time.monotonic() + len(sound) / rate + 5
                         self._set("speaking")
+                        self.echo.play(sound, rate, self.microphone.blocks.qsize() * BLOCK)
                         self.loudspeaker.play(
                             sound, rate, stale, lambda v: self.on_level(min(1.0, v * 6))
                         )
             except Exception:  # no speakers: the words are on screen anyway
                 pass
+            if stale():
+                self.echo.stop()
             if mouth != self._mouth:
                 return
             self._talking = False

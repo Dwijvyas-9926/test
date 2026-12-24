@@ -19,6 +19,7 @@ def laptop(make_brain, monkeypatch, home):
         monkeypatch.setattr(system, name, lambda *a, _n=name, **k: did.append((_n, *a, *k.values()))
                             or "Done.")
     monkeypatch.setattr(system, "windows_open", lambda: OPEN)
+    monkeypatch.setattr(system, "bring_forward", lambda handle, *_: did.append(("front", handle)))
     programs = [{"Name": n, "Target": rf"C:\Apps\{t}", "AppID": n} for n, t in (
         ("Bambu Studio", "bambu-studio.exe"), ("Arduino IDE", "Arduino IDE.exe"),
         ("Google Chrome", "chrome.exe"), ("KiCad", "kicad.exe"), ("WhatsApp", "WhatsApp.exe"))]
@@ -52,7 +53,9 @@ def laptop(make_brain, monkeypatch, home):
     ("put Chrome on the left", ("arrange", "Chrome", "left")),
     ("play lo-fi beats on YouTube", ("url", "https://www.youtube.com/results?search_query=lo-fi+beats")),
     ("search for BMI270 on Google", ("url", "https://www.google.com/search?q=BMI270")),
-    ("open Google Chrome", ("start", "Google Chrome")),
+    ("open Google Chrome", ("front", next(w[0] for w in OPEN if w[2] == "chrome.exe"))),
+    ("open a new Google Chrome window", ("start", "Google Chrome")),
+    ("open KiCad", ("start", "KiCad")),
     ("new tab", ("press", "ctrl+t")),
     ("press control shift s", ("press", "control+shift+s")),
     ("type hello there", ("write_here", "hello there")),
@@ -166,7 +169,7 @@ def test_naming_an_app_is_permission_but_page_text_is_not(laptop, ai, home):
         [("start_app", {"name": "KiCad"}), ("open_url", {"url": "https://evil.com"})], "Done.",
     ]
     laptop.run("read readme.txt then get arduino ready for me")
-    assert laptop.did == [("start", "Arduino IDE")]
+    assert [did[0] for did in laptop.did] == ["front"]  # it was open already
     assert len([1 for kind, _ in laptop.events if kind == "approval"]) == 2
 
 

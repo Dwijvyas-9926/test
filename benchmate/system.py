@@ -244,6 +244,31 @@ def open_settings(name: str) -> str:
     return f"Opened {name} settings." if page else "Opened Settings."
 
 
+def radio(name: str, on: bool) -> str:
+    """Turn Wi-Fi or Bluetooth on or off, and look whether it worked."""
+    _require_windows()
+    wanted, kind = ("Bluetooth", 3) if "blue" in name.lower() else ("Wi-Fi", 1)
+    try:
+        import asyncio
+
+        from winrt.windows.devices.radios import Radio, RadioAccessStatus, RadioState
+
+        async def switch() -> bool:
+            if await Radio.request_access_async() != RadioAccessStatus.ALLOWED:
+                return False
+            state = RadioState.ON if on else RadioState.OFF
+            found = [r for r in await Radio.get_radios_async() if int(r.kind) == kind]
+            for one in found:
+                await one.set_state_async(state)
+            return bool(found) and all(r.state == state for r in found)
+        if asyncio.run(switch()):
+            return f"{wanted} is {'on' if on else 'off'}."
+    except (ImportError, OSError, RuntimeError):
+        pass
+    open_settings(wanted.lower())
+    return f"Windows did not let me switch {wanted}, so I opened its settings for you."
+
+
 def dark_mode(on: bool) -> str:
     _require_windows()
     import winreg
@@ -316,6 +341,29 @@ def windows_open() -> list[tuple[int, str, str]]:
     return found
 
 
+# Made for writing, so starting one to write in it is fine
+WRITERS = re.compile(r"notepad(?:\+\+| plus plus)?|wordpad", re.I)
+PROGRAMS = {"edge": "msedge", "microsoft edge": "msedge", "vs code": "code", "word": "winword",
+            "microsoft word": "winword", "microsoft excel": "excel", "files": "explorer",
+            "file explorer": "explorer", "powerpoint": "powerpnt", "google chrome": "chrome",
+            "fusion": "fusion360", "autodesk fusion": "fusion360"}
+
+
+def windows_of(name: str) -> list[tuple[int, str, str]]:
+    """The open windows of one program, the front one first. A page or folder that only has the
+    name in its title does not count."""
+    def plain(text: str) -> str:
+        return re.sub(r"[\W_]+", "", text.lower())
+    wanted = {plain(name), PROGRAMS.get(name.lower().strip(), "")} - {""}
+
+    def fits(title: str, program: str) -> bool:
+        if plain(program.removesuffix(".exe")) in wanted:
+            return True
+        return program != "explorer.exe" and (
+            plain(re.split(r" [-\u2013\u2014] ", title)[-1]) in wanted)
+    return [w for w in windows_open() if fits(w[1], w[2].lower())]
+
+
 def find_window(name: str) -> tuple[int, str, str]:
     """The window that best fits a spoken name such as "chrome" or "arduino". The front one wins."""
     return fitting(name)[0]
@@ -326,12 +374,10 @@ def fitting(name: str) -> list[tuple[int, str, str]]:
     wanted = re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
     best, score = [], 0
     everything = windows_open()
-    aliases = {"edge": "msedge", "vs code": "code", "word": "winword", "files": "explorer",
-               "file explorer": "explorer", "powerpoint": "powerpnt", "calculator": "calculator"}
     for window in everything:
         title, program = window[1].lower(), window[2].lower().removesuffix(".exe")
         points = 0
-        if program == aliases.get(wanted, wanted):
+        if program == PROGRAMS.get(wanted, wanted):
             points = 4
         elif wanted and wanted in title:
             points = 3

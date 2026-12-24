@@ -187,6 +187,11 @@ for name in ("second start", "third start"):
     check("quitting ends it", until(lambda: app.poll() is not None, 20))
     app = ready(name)
     answers(name, "Hey Jarvis, what is ten percent of eighty?")
+for key in (0x11, 0x12, 0x20):  # Ctrl, Alt, Space
+    user32.keybd_event(key, 0, 0, 0)
+for key in (0x20, 0x12, 0x11):
+    user32.keybd_event(key, 0, 2, 0)
+answers("the keyboard shortcut", "What is ten percent of forty?")
 (home / "listen").touch()
 answers("the microphone button", "What is ten percent of sixty?")
 (home / "quit").touch()

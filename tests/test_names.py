@@ -1,0 +1,261 @@
+"""Names that speech recognition spells its own way, and learning from corrections and tasks."""
+
+import numpy as np
+import pytest
+
+from benchmate.echo import RATE, Echo
+from benchmate.memory import Memory
+from benchmate.names import Names
+from benchmate.store import Store
+from benchmate.voice import HANGING, cuts_in
+
+
+@pytest.fixture
+def names(tmp_path):
+    made = Names(Store(tmp_path / "x.db"), lambda: ["Bambu Studio", "Obsidian", "Avion"])
+    made.met("Ravi Kumar")
+    return made
+
+
+@pytest.mark.parametrize("heard, right", [  # most of these were really heard in our tests
+    ("Open bamboo studio and import test.stl.", "Open Bambu Studio and import test.stl."),
+    ("Export the step file of the avian design in Fusion 360.",
+     "Export the step file of the Avion design in Fusion 360."),
+    ("Export the Avian Design Infusion 360.", "Export the Avian Design in Fusion 360."),
+    ("message Ravi Han WhatsApp.", "message Ravi hi on WhatsApp."),
+    ("message ravi high on whatsapp", "message ravi hi on WhatsApp"),
+    ("send it to Robbie on WhatsApp.", "send it to Ravi on WhatsApp."),
+    ("open vs code and git hub", "open VS Code and GitHub"),
+    ("ask chat gpt about esp 32 pins", "ask ChatGPT about ESP32 pins"),
+])
+def test_names_are_put_right(names, heard, right):
+    assert names.fix(heard) == right
+
+
+@pytest.mark.parametrize("text", [
+    "Move the report to the review folder", "read it to me", "buy a bamboo plant",
+    "Search Google for jupiter the planet", "take a note: one note about paint",
+    "set the volume to 30", "to review the plan", "it depends on shape and size",
+    "use cloud AI services", "Open the canvas app", "what is on my list",
+])
+def test_ordinary_words_are_left_alone(names, text):
+    assert names.fix(text) == text
+
+
+LAST = "Export the step file of the wing dezign for Ravvy in Fusion 360."
+
+
+@pytest.mark.parametrize("said, again", [
+    ("No, I said Ravi.", LAST.replace("Ravvy", "Ravi")[:-1]),
+    ("not Ravvy, Ravi", LAST.replace("Ravvy", "Ravi")[:-1]),
+    ("I meant R-A-V-I", LAST.replace("Ravvy", "Ravi")[:-1]),
+    ("No, I said open Chrome", "open Chrome"),
+])
+def test_a_correction_does_it_again(names, said, again):
+    assert names.correction(said, LAST)[0].rstrip(".") == again
+
+
+@pytest.mark.parametrize("said", ["I mean it", "I meant the other one", "open Chrome", "no",
+                                  "I mean what is this", "I said thank you"])
+def test_other_sentences_are_no_corrections(names, said):
+    assert names.correction(said, LAST) is None
+
+
+def test_a_corrected_word_is_known_from_then_on(names):
+    names.correction("No, I said Vyom.", "open the viome folder")
+    assert names.fix("Send the Viome report") == "Send the Vyom report"
+    assert names.correction("when I say blinky I mean Blink Test", "")[1].startswith("Okay")
+    assert names.fix("open blinky") == "open Blink Test"
+    assert not names.learn("the file", "Avion")  # too common to always mean something else
+
+
+def test_what_worked_twice_is_done_again_without_the_ai(make_brain, ai, home):
+    brain = make_brain()
+    (home / "plan.txt").write_text("x")
+    steps = [("open_path", {"path": str(home / "plan.txt")})]
+    for _ in range(2):
+        brain.memory.worked("Please get my plan ready", steps, True)
+    opened = []
+    brain.toolbox.tools["open_path"].plan = lambda path: __import__(
+        "benchmate.tools", fromlist=["Plan"]).Plan(lambda: opened.append(path) or "Opened it.")
+    assert brain.run("get my plan ready") == ("reply", "Opened it.")
+    assert opened == [str(home / "plan.txt")]
+
+
+def test_only_what_means_the_same_every_time_is_repeated(tmp_path):
+    memory = Memory(Store(tmp_path / "x.db"))
+    one, other = [("start_app", {"name": "Chrome"})], [("start_app", {"name": "Edge"})]
+    for request, way, whole in (("start browsing", one, True), ("open this", one, True),
+                                ("message Ravi", one, False)):
+        memory.worked(request, way, whole)
+        assert memory.known_way(request) == []  # once can be luck
+        memory.worked(request, way, whole)
+    assert memory.known_way("Start browsing, please") == one
+    assert memory.known_way("open this") == memory.known_way("message Ravi") == []
+    memory.worked("start browsing", other, True)
+    assert memory.known_way("start browsing") == []  # it was done differently: wait and see
+    assert "start_app" in memory.similar_way("start my browsing")
+    assert memory.similar_way("what is a servo") == ""
+
+
+@pytest.mark.parametrize("heard, saying, kind", [
+    ("Stop.", "The motors arrived.", "stop"), ("wait wait", "The motors arrived.", "wait"),
+    ("the next step is", "The next step is printing.", ""), ("stop", "Press stop first.", ""),
+    ("The motors", "The motors arrived.", ""), ("", "x", ""),
+])
+def test_cutting_in(heard, saying, kind):
+    assert cuts_in(heard, saying) == kind
+
+
+def test_it_waits_when_more_is_coming():
+    assert HANGING.search("Take a screenshot and send it to")
+    assert HANGING.search("Open Chrome and.")
+    assert not HANGING.search("Open Chrome.")
+
+
+def test_its_own_voice_is_taken_out_of_the_microphone():
+    rng = np.random.default_rng(0)
+    own = np.convolve(rng.normal(0, 0.1, 6 * RATE), np.ones(4) / 2)[:6 * RATE].astype(np.float32)
+    other = np.zeros(8 * RATE, np.float32)
+    at = 4 * RATE
+    other[at:at + RATE] = 0.1 * np.sin(np.arange(RATE) * 0.2)
+    room = np.zeros(2600)
+    room[2400], room[2500] = 0.5, 0.2  # 0.15 s late, with an echo
+    heard = other.copy()
+    heard[:6 * RATE] += np.convolve(own, room)[:6 * RATE].astype(np.float32)
+    echo = Echo()
+    echo.play(own, RATE)
+    clean = np.concatenate([echo.clean(b) for b in heard.reshape(-1, 1600)])
+
+    def loud(sound, start, end):
+        return float(np.sqrt(np.mean(sound[int(start * RATE):int(end * RATE)] ** 2)))
+    assert loud(clean, 2, 3.9) < 0.1 * loud(heard, 2, 3.9)
+    assert loud(clean, 4.1, 4.9) > 0.6 * loud(other, 4.1, 4.9)
+    assert np.array_equal(Echo().clean(other[:1600]), other[:1600])  # untouched in silence
+
+
+@pytest.fixture
+def notepad(make_brain, monkeypatch):
+    """A brain with pretend windows. What it does to them ends up in brain.did."""
+    from benchmate import system, windows
+
+    brain = make_brain()
+    brain.did, brain.open = [], []
+    brain.toolbox._apps = [{"Name": "Notepad", "AppID": "np"}, {"Name": "Word", "AppID": "wd"}]
+    monkeypatch.setattr(system, "windows_open", lambda: list(brain.open))
+    monkeypatch.setattr(system, "bring_forward", lambda h, *_: brain.did.append(("front", h)))
+    monkeypatch.setattr(windows, "start_app", lambda app: (
+        brain.did.append(("start", app)), brain.open.append((9, "Untitled - Notepad", "n.exe"))))
+    monkeypatch.setattr(brain.desktop, "put_text", lambda w, text: brain.did.append((w[0], text)))
+    monkeypatch.setattr(brain.desktop, "use", lambda w: brain.did.append(("use", w[0])))
+    monkeypatch.setattr(brain.desktop, "write_here", lambda text: brain.did.append(("here", text)))
+    return brain
+
+
+@pytest.mark.parametrize("said", [
+    "In Notepad write buy milk", "open notepad and write buy milk", "write buy milk in notepad.",
+    "In the notepad, type buy milk", "type buy milk in note pad",
+    "go to notepad and write buy milk"])
+def test_writes_in_the_notepad_that_is_open(notepad, said):
+    notepad.open += [(5, "How to use Notepad - Google Chrome", "chrome.exe"),
+                     (4, "*list - Notepad", "Notepad.exe")]
+    assert notepad.run(said) == ("reply", "Wrote it in Notepad.")
+    assert notepad.did == [(4, "Buy milk")] or notepad.did == [(4, "buy milk")]
+
+
+def test_starts_notepad_only_if_none_is_open(notepad, ai):
+    assert notepad.run("in notepad write hello")[1] == "Wrote it in Notepad."
+    assert notepad.did == [("start", "np"), (9, "Hello")]
+    assert "open already" in notepad.run("open notepad")[1]
+    assert notepad.did[2:] == [("front", 9)]
+    assert notepad.run("open a new notepad")[1] == "Started Notepad."
+    ai.replies.append("Dear Sir, I was ill.")
+    notepad.run("in notepad write a letter to my principal")
+    assert notepad.did[-1] == (9, "Dear Sir, I was ill.")
+    notepad.open.insert(0, (7, "Document1 - Word", "WINWORD.EXE"))
+    assert notepad.run("write hello there in word")[1] == "Wrote it in Word."
+    assert notepad.did[-2:] == [("use", 7), ("here", "Hello there")]
+
+
+def test_makes_files(make_brain, home, monkeypatch):
+    import zipfile
+
+    from docx import Document
+
+    from benchmate import windows
+    opened = []
+    monkeypatch.setattr(windows, "open_with_default", lambda path: opened.append(str(path)))
+    brain = make_brain()
+    for said in ("Make a new file called meeting notes",
+                 "Create a Word document called project plan",
+                 "Create an Excel sheet named expenses", "make a file called hello.py",
+                 "create a text file called shopping that says milk and eggs"):
+        assert "Made" in brain.run(said)[1], said
+    assert (home / "shopping.txt").read_text() == "Milk and eggs"
+    assert (home / "meeting notes.txt").exists() and (home / "hello.py").exists()
+    assert Document(str(home / "project plan.docx")).paragraphs == []
+    assert "xl/workbook.xml" in zipfile.ZipFile(home / "expenses.xlsx").namelist()
+    assert "already" in brain.run("create a text file called shopping")[1]
+    brain.answers.append((False,))
+    brain.run("delete shopping.txt")
+    assert (home / "shopping.txt").exists()  # it asked, and the answer was no
+
+
+def test_office_files_the_ai_makes(make_brain, monkeypatch, home):
+    import zipfile
+
+    from pptx import Presentation
+
+    from benchmate import sheets, windows
+    monkeypatch.setattr(windows, "open_with_default", lambda path: None)
+    brain = make_brain()
+    yes = lambda request: True  # noqa: E731
+    done = brain.toolbox.execute("write_spreadsheet", {"name": "Expenses", "rows": [
+        ["Rent", "5,000"], ["Food", "3000"], ["Phone", "09876543210"], ["Total", "=SUM(B1:B2)"],
+    ]}, yes)
+    assert done.ok, done.text
+    sheet = zipfile.ZipFile(done.text[6:]).read("xl/worksheets/sheet1.xml").decode()
+    assert "<v>5000</v>" in sheet and "<f>SUM(B1:B2)</f>" in sheet and ">09876543210</t>" in sheet
+    assert sheets.number("1,50,000") == 150000 and sheets.number("2.5") == 2.5
+    done = brain.toolbox.execute("make_presentation", {"title": "Drones", "slides": [
+        {"title": "Motors", "points": ["KV", "Thrust"]}]}, yes)
+    assert [s.shapes.title.text for s in Presentation(done.text[6:]).slides] == ["Drones", "Motors"]
+    (home / "photo.png").write_bytes(b"")
+    from PIL import Image
+    Image.new("RGB", (4, 4)).save(home / "photo.png")
+    assert brain.run("convert photo.png to pdf")[1].endswith("photo.pdf")
+    assert brain.run("zip the photo.png")[1].endswith("photo.zip")
+
+
+@pytest.fixture
+def sent(make_brain, home, monkeypatch):
+    brain = make_brain()
+    brain.sent = []
+    monkeypatch.setattr(brain, "open_whatsapp", lambda person: person)
+    monkeypatch.setattr(brain.desktop, "send_chat", lambda title, text, files: brain.sent.append(
+        (title, text, [f.name for f in files])))
+    monkeypatch.setattr(brain, "approve", lambda request: True)
+    (home / "resume.pdf").write_text("x")
+    brain.names.met("Ravi Kumar")
+    return brain
+
+
+@pytest.mark.parametrize("said, what", [
+    ("send my resume to Ravi on WhatsApp", ("Ravi", "", ["resume.pdf"])),
+    ("make a text file called ideas and send it to Ravi on WhatsApp", ("Ravi", "", ["ideas.txt"])),
+    ("zip the resume and send it to Ravi on WhatsApp", ("Ravi", "", ["resume.zip"])),
+    ("send good morning to Ravi on WhatsApp", ("Ravi", "Good morning", [])),
+    ("send Ravi a message that I will be late", ("Ravi", "I will be late", [])),
+    ("tell Ravi I am coming", ("Ravi", "I am coming", [])),
+])
+def test_it_sends_the_thing_and_not_its_name(sent, said, what):
+    assert sent.run(said)[0] == "reply"
+    assert sent.sent == [what]
+
+
+@pytest.mark.parametrize("said", [
+    "send my holiday photos to Ravi on WhatsApp", "tell me a joke", "tell Ravi to come early",
+    "type my address in the chrome search bar", "write my address in notepad"])
+def test_what_it_does_not_fully_understand_goes_to_the_ai(sent, ai, said):
+    ai.replies.append("Hm.")
+    assert sent.run(said) == ("reply", "Hm.") and sent.sent == []

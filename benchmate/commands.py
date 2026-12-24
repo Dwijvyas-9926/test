@@ -11,6 +11,7 @@ import operator
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote_plus
 
 from . import checkup, clips, system, windows
@@ -55,20 +56,29 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "close the tab": "ctrl+w", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab",
     "reopen tab": "ctrl+shift+t", "reopen the tab": "ctrl+shift+t", "go back": "alt+left",
     "go forward": "alt+right", "refresh": "f5", "refresh the page": "f5", "reload": "f5",
+    "open a new tab": "ctrl+t", "copy it": "ctrl+c", "print it": "ctrl+p",
+    "print this document": "ctrl+p", "print the document": "ctrl+p",
     "save": "ctrl+s", "save it": "ctrl+s", "save this": "ctrl+s", "save the file": "ctrl+s",
     "undo": "ctrl+z", "undo that": "ctrl+z", "redo": "ctrl+y", "copy": "ctrl+c",
     "copy this": "ctrl+c", "copy that": "ctrl+c", "paste": "ctrl+v", "paste it": "ctrl+v",
     "select all": "ctrl+a", "select everything": "ctrl+a", "zoom in": "ctrl+=",
     "zoom out": "ctrl+-", "print this": "ctrl+p", "find on page": "ctrl+f",
 }
+KIND = r"(?:microsoft |ms )?(?:text|txt|plain|word|excel|csv)"
 FILE_WORD = r"[\w .()+-]+?\.\w{1,8}|[\w .()+-]+?"
 LAPTOP = r"(?:the |my |this )?(?:laptop|computer|pc|screen|system|machine)"
 
 POLITE = re.compile(
-    r"^(?:(?:please|ok(?:ay)?|hey|now|so|also|and|just|kindly|can you|could you|would you|will you"
+    r"^(?:(?:please|(?:hey )?jarvis"
+    r"|ok(?:ay)?|hey|now|so|also|and|just|kindly|can you|could you|would you|will you"
     r"|i want you to|i need you to|go ahead and)[ ,]+)+|(?:[ ,]+(?:please|for me|right now|now"
     r"|thanks|thank you))+$", re.I,
 )
+ABILITIES = (
+    "I work your laptop for you. I open and arrange programs, write in them, find, make, move and "
+    "send files, message people on WhatsApp, check email, search the web and research, keep your "
+    "reminders and lists, and control volume, brightness and the like. I ask before anything is "
+    "sent or deleted. Type help to see examples.")
 OPERATORS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.Div: operator.truediv, ast.Pow: operator.pow, ast.USub: operator.neg,
@@ -85,14 +95,14 @@ def tidy(text: str) -> str:
 def find(brain, text: str) -> Callable[[], str] | None:
     whole = tidy(text)
     if job := _single(brain, whole):
-        return job
+        return lambda: brain.track(job())
     parts = re.split(r",? (?:and then|then|and also|and) |[,;] ", whole)
     if not 1 < len(parts) <= 6:
         return None
     jobs = [_single(brain, tidy(p)) for p in parts]
     if not all(jobs):
         return None
-    return lambda: "\n".join(job() for job in jobs)
+    return lambda: "\n".join(brain.track(job()) for job in jobs)
 
 
 COMPLETE = re.compile(
@@ -139,13 +149,29 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         "|increase volume", lambda: system.change_volume(10))
     add("quieter|softer|volume down|turn it down|turn down the volume|turn the volume down"
         "|decrease the volume|decrease volume|lower the volume", lambda: system.change_volume(-10))
+    add("volume full|full volume|volume max|max volume|maximum volume|volume to full|volume to max"
+        "|set the volume to full|set volume to max", lambda: system.set_volume(100))
+    add("make the screen brighter|turn up the brightness|turn the brightness up"
+        "|make my screen brighter|brightness badhao", lambda: system.set_brightness(by=20))
+    add("make the screen dimmer|make the screen darker|turn down the brightness"
+        "|turn the brightness down|make my screen dimmer", lambda: system.set_brightness(by=-20))
+    add("open settings|open the settings|settings", lambda: system.open_settings(""))
+    add("check my mail|check my email|check mail|check email|check my emails|any new mail"
+        "|any new emails|do i have any new emails|do i have new mail|read my unread emails"
+        "|read my emails|read my mail|read my email", brain.new_mail)
+    add("close all windows|close everything|close all apps|close all programs"
+        "|close all the windows", brain.close_everything)
+    add("what can you do|what all can you do|how can you help me|how can you help|what do you do",
+        lambda: ABILITIES)
     add("brighter|brightness up|increase brightness|increase the brightness|make it brighter",
         lambda: system.set_brightness(by=20))
     add("dimmer|brightness down|decrease brightness|decrease the brightness|make it dimmer"
         "|dim the screen", lambda: system.set_brightness(by=-20))
     add("play|pause|resume|pause the music|play the music|pause music|play music|resume the music"
         "|pause the video|play the video|pause it|stop the music", lambda: system.media("play"))
-    add("next song|next track|skip|skip this|skip this song|next video|play the next song",
+    add("thanks|thank you|thanks a lot", lambda: "Any time.")
+    add("next song|play next song|play next|next track|skip|skip this|skip this song|next video"
+        "|play the next song",
         lambda: system.media("next"))
     add("previous song|previous track|play the previous song|last song",
         lambda: system.media("previous"))
@@ -446,7 +472,149 @@ def _click(brain, m):
     return run
 
 
+# "write a letter to my principal" is a job for the AI. "write buy milk" is not.
+COMPOSE = re.compile(
+    r"(?:me )?(?:(?:a|an|the|some|my|\d+|two|three|five|ten) (?:[\w-]+ ){0,3}?(?:letter|e-?mail"
+    r"|poem|story|essay|paragraph|summary|list|notes?|application|speech|script|introduction"
+    r"|message|article|report|lines?|sentences?|points|ideas|description|plan|joke|text|program"
+    r"|code)\b.*|(?:code|program|script|notes|essay|letter|poem|story|summary|points)"
+    r" (?:for|about|on|to|of) .+|(?:something|anything|a bit|a little) (?:about|on|for) .+"
+    r"|about .+)", re.I)
+MORE = re.compile(
+    r" (?:and|then) (?:then )?(?:save|send|close|press|print|open|make|name)\b", re.I)
+
+
+# "type my address in the search bar"
+PLACE = re.compile(r" (?:in|into|inside|on) (?:the |my |this |that )?(?:[\w-]+ ){0,3}"
+                   r"(?:bar|box|field|cell|column|row|page|document|window|app|chat|tab|form"
+                   r"|file)$", re.I)
+
+
+def _write_in(brain, m):
+    text = m["text"]
+    if text and re.fullmatch(r"(?:the |today's )?(?:date|time)(?: today)?", text, re.I):
+        text = f"{datetime.now():{'%d %B %Y' if 'date' in text.lower() else '%H:%M'}}"
+    app = re.sub(r"^(?:the|my) | (?:app|window)$", "", m["app"].strip(), flags=re.I)
+    app = {"note pad": "notepad"}.get(app.lower(), app)
+    if MORE.search(m[0]) or not (system.WRITERS.fullmatch(app) or system.windows_of(app)):
+        return None
+
+    if text and (mine := re.match(r"my (\w+)", text, re.I)):
+        if mine[1].lower() != "name" or not brain.config.name:
+            return None  # "write my address": the AI may know it, and asks if not
+        text = brain.config.name + text[mine.end():]
+
+    def run():
+        words = text or ""
+        if words.lower() in ("", "something", "anything", "this", "some text", "text"):
+            words = brain.ask_for("What should I write?")
+        elif COMPOSE.fullmatch(words) and not m[0].lower().startswith("type"):
+            brain.step("writing it")
+            words = brain.ask_ai(
+                f"Write {words}. Answer with only the finished text itself, ready to use, in "
+                "plain text without Markdown.").strip()
+        else:
+            words = _said(words)
+        return brain.write_in(app, words)
+    return run
+
+
+def _paste_into(brain, m):
+    app = m[1].strip()
+    if not (system.WRITERS.fullmatch(app) or system.windows_of(app)):
+        return None
+    return lambda: brain.write_in(app, brain.clipboard_text())
+
+
+def _is_known(brain, person: str) -> bool:
+    return person.split()[0].lower() in {p.split()[0].lower() for p in brain.names.people()}
+
+
+def _text_known(brain, m):
+    """"text Ravi", "message Ravi I will be late": only for people the user has written to."""
+    if not _is_known(brain, m["person"]):
+        return None
+    if m["text"]:
+        return _message(brain, m)
+    return lambda: brain.tool("send_whatsapp", {
+        "person": m["person"],
+        "text": _said(brain.ask_for(f"What should I say to {named(m['person'])}?"))})
+
+
+def _clear(brain, m):
+    if not system.WRITERS.fullmatch(m[1]) or not (there := system.windows_of(m[1])):
+        return None
+
+    def run():
+        brain.desktop.use(brain.desktop.find_exactly(there[0]))
+        brain.desktop.press("ctrl+a")
+        brain.desktop.press("delete")
+        return f"Cleared {m[1]}. Press Ctrl+Z to get it back."
+    return run
+
+
+def _to_files(tool: str):
+    """zip the college folder, convert the report to pdf"""
+    def action(brain, m):
+        try:
+            with brain.only_looking():
+                brain.filing.things(m[1], None)
+        except Unclear:
+            pass
+        except (ToolError, OSError):
+            return None
+
+        def run():
+            paths = [str(p) for p in brain.filing.things(m[1], None)]
+            return "\n".join(brain.tool("convert_to_pdf", {"path": p}) for p in paths) \
+                if tool == "convert_to_pdf" else brain.tool(tool, {"paths": paths})
+        return run
+    return action
+
+
+def _alarm(brain, m):
+    at = "at " if re.match(r"\d+(?!.*(?:min|hour|sec))", m[1], re.I) else ""
+    when = f"{at}{m[1].strip()}"
+    if "me" in m[0].lower().split():  # nobody asks to be woken at six in the evening
+        when = re.sub(r"\bat (\d{1,2}(?::\d\d)?)(?! ?[ap]\.?m|:|\d| in the)", r"at \1 am", when)
+    found = parse_when(f"{when} to wake up")
+    return (lambda: brain.companion.remind(found[0], "Alarm")) if found else None
+
+
+def _full(brain, m):
+    if not (there := system.windows_of(re.sub(r"^(?:the|my) ", "", m[2], flags=re.I))):
+        return None
+    return lambda: system.arrange("", "maximise", there[0])
+
+
+def _radio(brain, m):
+    on = (m["on"] or m["on2"]).lower() == "on"
+    return lambda: system.radio(m["what"], on)
+
+
+def _new_file(brain, m):
+    where, text = m["where"] or m["there"] or "", m["text"] or ""
+    if MORE.search(m["name"]):
+        return None  # "... called ideas and send it to Ravi" is two commands
+    kind = f"{m['kind'] or ''} {m['sort']}".strip()
+    return lambda: brain.filing.new_file(kind, m["name"], where, _said(text))
+
+
+def _recycle(brain, m):
+    try:  # only when it is clear which files. Otherwise the AI works it out.
+        with brain.only_looking():
+            brain.filing.things(m["what"], brain.filing.place(m["where"]) if m["where"] else None)
+    except Unclear:
+        pass
+    except (ToolError, OSError):
+        return None
+    return lambda: brain.filing.recycle(m["what"], m["where"] or "")
+
+
 def _write(brain, m):
+    if MORE.search(m[1]) or PLACE.search(m[1]) or re.match(r"(?:in|into|on|to) ", m[1], re.I):
+        return None  # that is more than words to type
+
     def run():
         brain.desktop.use_front()
         brain.desktop.write_here(m[1])
@@ -461,9 +629,11 @@ def _timer(brain, m):
 
 def _remind(brain, m):
     found = parse_when(m[1])
-    if not found or not found[1]:
+    if not found:
         return None
     when, what = found
+    if not what:
+        return lambda: brain.companion.remind(when, _said(brain.ask_for("Remind you of what?")))
     return lambda: brain.companion.remind(when, what[:1].upper() + what[1:])
 
 
@@ -501,6 +671,37 @@ def _message(brain, m):
     text = re.sub(r"(?:,| and send it)? (?:on|in|via|through|over) whats ?app$", "", m["text"],
                   flags=re.I)
     return lambda: brain.tool("send_whatsapp", {"person": m["person"], "text": _said(text)})
+
+
+def _send(brain, m):
+    """"send X to Ravi on WhatsApp": X can be a file, "it" or the words themselves."""
+    what, person = m["text"].strip(), m["person"]
+    if re.fullmatch(r"(?:it|this|that|them|these|those|this file|that file|the (?:file|picture"
+                    r"|screenshot|photo|document))", what, re.I):
+        def run():
+            files = brain.made_lately() or [Path(p) for p in system.selected_files()]
+            if not files:
+                raise ToolError("Send what? Say the name of the file, or select it first.")
+            return brain.tool("send_whatsapp", {"person": person, "files": list(map(str, files))})
+        return run
+    named_file = re.match(r"(?:my|the|our|this|latest|last|newest|all) ", what, re.I)
+    if named_file or re.search(r"\.\w{2,5}$| (?:file|pdf|photo|picture|document)$", what, re.I):
+        try:
+            with brain.only_looking():
+                brain.filing.things(what, None)
+        except Unclear:
+            pass
+        except (ToolError, OSError):
+            return None  # not a file that is known: the AI finds out what is meant
+        return lambda: brain.tool("send_whatsapp", {
+            "person": person, "files": [str(p) for p in brain.filing.things(what, None)]})
+    return _message(brain, m)
+
+
+def _tell(brain, m):
+    if not _is_known(brain, m["person"]) and not re.search("whats ?app", m[0], re.I):
+        return None
+    return _message(brain, m)
 
 
 def _message_what(brain, m):
@@ -664,6 +865,22 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:set |turn |put |change )?(?:the )?(?:screen )?brightness (?:to |at )?(\d+)"
      r"(?: ?%| percent)?", _brightness),
     (r"open (?:the )?([\w-]+) settings", _settings),
+    (r"(?:turn|switch) (?:(?P<on>on|off) )?(?:the |my )?(?P<what>wi-?fi|bluetooth)(?: (?P<on2>on"
+     r"|off))?", lambda b, m: _radio(b, m) if m["on"] or m["on2"] else None),
+    (r"(?:wake me(?: up)?|get me up)((?: at| in| tomorrow).+)", _alarm),
+    (r"(?:increase|decrease|raise|lower) (?:the )?volume to (\d+)(?: ?%| percent)?", _volume),
+    (r"(make )(.+?) (?:full ?screen|bigger|full size)", _full),
+    (r"(?:set |put )?(?:an? |the )?alarm (?:for |at )?((?:in )?.+)", _alarm),
+    (r"open (?:a )?new tab (?:and go to|and open|with|for) (.+)", _open),
+    (r"(?:go to|visit|browse to|take me to) ((?:https?://)?[\w-]+(?:\.[\w-]+)+(?:/\S*)?)", _open),
+    (r"(?:clear|empty|erase)(?: everything in)? (?:the |my )?([\w+ ]{2,30})", _clear),
+    (r"(?:zip|compress) (?:up )?(.+)", _to_files("zip_files")),
+    (r"(?:convert|save|export|turn|change) (?!this |it )(.+?) (?:to|as|into) (?:an? )?pdf",
+     _to_files("convert_to_pdf")),
+    (r"save (?:it|this|this file|the file|this document|the document)? ?(?:as|with the name)"
+     r" (?!(?:an? )?(?:pdf|word|excel|picture|image|jpg|png|csv|docx?|copy|template)\b)(.+?)"
+     r"(?: (?:in|on|to) (?:the |my )?(.+))?",
+     lambda b, m: None if b.teacher.watching or b.lesson else lambda: b.save_as(m[1], m[2] or "")),
     (rf"lock(?: {LAPTOP})?", _lock),
     (rf"(?:go to sleep|sleep|put {LAPTOP} to sleep)", _sleep),
     (rf"(shut down|shutdown|turn off|restart|reboot)(?: {LAPTOP})?", _power),
@@ -685,7 +902,27 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"[\w=-]+)*)(?: key)?", _press),
     (r"(?:click|tap)(?: on)? (?:the )?(.+)", _click),
     (r"(?:press|choose|select) (?:on )?the (.+)", _click),
+    # "in notepad write buy milk", "open notepad and type hello", "write hello in notepad"
+    (r"(?:(?:in|into|on|inside|open|go to|switch to)(?: up)? )(?P<app>(?!(?:a )?new\b)"
+     r"[\w+ .-]{2,40}?),?(?: and)?(?: then)? (?:write|type|enter|note down|put)(?: down)?"
+     r"(?:[ :,]+(?:that )?(?P<text>.+))?", _write_in),
+    (r"(?:write|type|enter|put|add) (?:in|into|on|to) (?P<app>[\w+ .-]{2,40}?),? (?:that|saying|:) "
+     r"(?P<text>.+)", _write_in),
+    (r"paste (?:it|this|that|what i copied|the text)? ?(?:in|into|inside|to) (?:the |my )?(.+)",
+     _paste_into),
+    (r"(new (?:notepad|wordpad|word|excel)(?: window)?)", _open),
+    (r"open (?:the |my )?file (?:called |named )?(.+)", _open),
+    (r"(?:write|type|enter|write down|put|add)[ :,]+(?P<text>.+) (?:in|into|on|inside|onto|to) "
+     r"(?P<app>[\w+ .-]{2,40}?)", _write_in),
     (r"(?:type|dictate|type out|write here)[ :,]+(.+)", _write),
+    (rf"(?:make|create|add|start)(?: me)? (?:a |an )?(?:new |blank |empty )*(?P<kind>{KIND})? ?"
+     r"(?P<sort>file|document|doc|sheet|spreadsheet|workbook)(?: (?:in|inside|on) (?:the |my )?"
+     r"(?P<there>[\w .-]+?))?,? (?:called|named|with the name) (?P<name>[\w .()'+-]+?)"
+     r"(?: (?:in|inside|on|under) (?P<where>(?:the |my )?[\w .-]+?))?"
+     r"(?:,? (?:and )?(?:that says|saying|with the text|containing|and write)[ :,]+(?P<text>.+))?",
+     _new_file),
+    (r"(?:delete|remove|trash|recycle|throw away) (?:the |my )?(?P<what>[\w .()'+-]+?)"
+     r"(?: (?:from|in|on) (?P<where>(?:the |my )?[\w .-]+))?", _recycle),
     (r"(?:set |start )?(?:a |an )?(?:timer )?(?:for |of )?(\d+(?:\.\d+)?)[ -]?"
      r"(s|sec|seconds?|m|min|minutes?|h|hours?)(?: timer)", _timer),
     (r"(?:set |start )?(?:a |an )?timer (?:for |of )?(\d+(?:\.\d+)?)[ -]?"
@@ -713,6 +950,8 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"|under) (.+)", lambda b, m: lambda: b.filing.new_folder(m[1], m[2])),
     (r"(?:make|create|add) (?:a |an )?(?:new )?folder (?:in|inside|on|under) (.+?),? (?:called"
      r"|named) (.+)", lambda b, m: lambda: b.filing.new_folder(m[2], m[1])),
+    (r"(?:make|create|add) (?:a |an )?(?:new )?folder (?:called |named )(.+)",
+     lambda b, m: lambda: b.filing.new_folder(m[1])),
     (r"rename (?:the )?(?:file |folder )?(.+?) (?:to|as) (.+)",
      lambda b, m: lambda: b.filing.rename(m[1], m[2])),
     (r"(?:done|finished|that's it|stop)?[ ,]*(?:and )?(?:call it|save it as|name it) (.+)",
@@ -767,8 +1006,15 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"{2,300}?) (?:on|in|via|through) whats ?app"
      r"|send a whats ?app (?:message )?to (?P<other>[\w .'-]{2,40})",
      _message_what),
-    (r"(?:send|say) (?P<text>.+?) to (?P<person>[\w .'-]{2,40}?) (?:on|in|via|through) whats ?app",
-     _message),
+    (r"(?:send|say|share|forward) (?P<text>.+?) to (?P<person>[\w .'-]{2,40}?)"
+     r" (?:on|in|via|through) whats ?app", _send),
+    (r"(?:send|drop|give) (?!me\b|it\b|this\b|that\b)(?P<person>[\w.'-]+(?: [\w.'-]+)?) a "
+     r"(?:whats ?app )?(?:message|text|msg)(?: on whats ?app)?,?(?: saying| that says| that| to say"
+     r"|:) (?P<text>.+)", _message),
+    (r"(?:message|text|whats ?app|send (?:a )?(?:message|text) to) (?P<person>[\w.'-]+)"
+     r"(?:,? (?P<text>.+))?", _text_known),
+    (r"tell (?!me\b|us\b|him\b|her\b|them\b)(?P<person>[\w.'-]+) (?:that )?(?!to\b|about\b)"
+     r"(?P<text>.+)", _tell),
     (r"(?:summari[sz]e|explain|translate|rewrite|fix|shorten|improve|reply to)(?: the)?"
      r"(?: grammar (?:of|in))? (?:what i copied|my clipboard|the clipboard|the copied text|copied"
      r" text)(?: .+)?", _clipboard_ai),

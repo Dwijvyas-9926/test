@@ -373,8 +373,25 @@ class Desktop:
             raise ControlError(f"{window[1]} did not accept {file.name}.")
         return self._call(job)
 
+    def save_as(self, window: tuple[int, str, str], file: Path, keys: str) -> str:
+        """Save what a program has open under a new name, and look whether the file is there."""
+        self._window = self.find_exactly(window)
+
+        def job(ui):
+            root = self._front(ui)
+            ui.SendKeys(key_string(keys), waitTime=0.3)
+            _, name = self._open_dialog(ui, root, ("1001",))
+            name.GetValuePattern().SetValue(str(file))
+            name.SendKeys("{Enter}", waitTime=0.5)
+            for _ in range(40):
+                if file.exists():
+                    return f"Saved {file}"
+                time.sleep(0.25)
+            raise ControlError(f"{window[1]} did not save {file.name}.")
+        return self._call(job)
+
     @staticmethod
-    def _open_dialog(ui, root):
+    def _open_dialog(ui, root, ids=("1148",)):
         """The Open dialog and its file name box. Other dialogs, such as a welcome wizard, are of
         the same kind, so the box is what tells them apart."""
         until = time.time() + 10
@@ -382,12 +399,13 @@ class Desktop:
             for control, _ in ui.WalkControl(root, maxDepth=3):
                 if control.ClassName != "#32770":
                     continue
-                for box in (control.EditControl(AutomationId="1148"),
-                            control.ComboBoxControl(AutomationId="1148").EditControl()):
+                for box in [b for i in ids for b in (
+                        control.EditControl(AutomationId=i),
+                        control.ComboBoxControl(AutomationId=i).EditControl())]:
                     if box.Exists(0.2, 0.1):
                         return control, box
             time.sleep(0.2)
-        raise ControlError("I did not see its Open window.")
+        raise ControlError("I did not see its file window.")
 
     # Messages, in WhatsApp or any chat program built the same way
 

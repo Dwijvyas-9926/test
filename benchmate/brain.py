@@ -37,6 +37,7 @@ from .index import Index
 from .journal import Journal, SpeechNotes
 from .mail import Mail, MailError
 from .memory import Memory
+from .names import Names
 from .patience import Watch, downloads, wait
 from .policy import Denied, Policy
 from .project import Project, when
@@ -45,7 +46,7 @@ from .serialport import SerialLogger, ports
 from .store import Store
 from .system import ControlError, Gone, Several
 from .teach import Teacher, describe
-from .tools import Approval, Toolbox, ToolError, Unclear
+from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
@@ -88,6 +89,9 @@ routines / run NAME\tsee or run your saved routines"""
 DOMAIN = re.compile(
     r"https?://\S+|[\w-]+(\.[\w-]+)*\.(com|org|net|io|in|dev|app|edu|gov|co)(/\S*)?", re.I
 )
+# Documents without macros, and designs
+DOCUMENTS = {".docx", ".xlsx", ".pptx", ".odt", ".rtf", ".stl", ".step", ".stp", ".3mf", ".f3d",
+             ".zip", ".ino", ".c", ".h", ".cpp"}
 BACKGROUND = re.compile(
     r"[ ,]*(?:(?:and|but) )?(?:please )?(?:(?:do|run) (?:it|that|this|all of (?:it|that|this)) )?"
     r"in (?:the )?(?:bg|background)[ .!]*$|^in (?:the )?(?:bg|background)[ ,]+", re.I)
@@ -97,7 +101,6 @@ THIS_JOB = re.compile(r"\b(it|this|that|print|slic\w+|render\w*|export\w*|import
 WORKS = re.compile(r"(?:it works|works now|it'?s working)(?:[ ,:-]+(.+))?", re.I)
 FIND = re.compile(r"(?:find|where is|where are|locate) (?:my |the )?(.+)", re.I)
 IN_BROWSER = re.compile(rf"(\S+) (?:in|on|with) ({'|'.join(windows.BROWSERS)})", re.I)
-
 
 @dataclass
 class Task:
@@ -134,7 +137,9 @@ class Brain:
         self.hear_everything = None  # set by the app while the voice is on
         self.clips = clips.History()
         self.filing = Filing(self)
-        self.last_reply = ""
+        self.last_reply = self.last_request = ""
+        self._made: tuple[float, Path | None] = (0.0, None)  # the file made last
+        self.names = Names(self.store, self._own_names)
         self.schedule = Schedule(self.store)
         self.policy = Policy(config)
         self.index = Index(home / "index.db", self.policy)
@@ -154,6 +159,7 @@ class Brain:
         )
         self.toolbox.add(abilities.build(self))
         self.toolbox.choose = self.choose
+        self.toolbox.met = self.names.met
         if not config.web:
             for name in [n for n, t in self.toolbox.tools.items() if t.group in ("web", "browser")]:
                 del self.toolbox.tools[name]
@@ -196,9 +202,21 @@ class Brain:
         with task.lock:
             self._here.task = task
             try:
+                if corrected := self.names.correction(text, self.last_request):
+                    text, answer = corrected
+                    if not text:
+                        self.last_reply = answer
+                        self.emit("reply", task.id, answer)
+                        return
+                    self.memory.forget_way(self.last_request)
+                    if answer:
+                        self.step(answer)
+                self.last_request = text
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))
                 reply = self.quick(BACKGROUND.sub("", text).strip() or text)
+                if reply is None:
+                    reply = self._as_before(text)
                 if reply is None:
                     learned = self.companion.learn(text)
                     if learned:
@@ -216,6 +234,93 @@ class Brain:
                 task.busy = False
                 self.emit("idle", task.id, None)
 
+    def _as_before(self, text: str) -> str | None:
+        """Do it the way that worked before, without asking the AI. None if there is none."""
+        out, way = [], self.memory.known_way(text)
+        for tool, arguments in way:
+            if self.stopped():
+                return "\n".join([*out, "Stopped."])
+            if tool not in self.toolbox.tools:
+                return None
+            self.step(tool.replace("_", " "))
+            result = self.toolbox.execute(tool, arguments, self.approve)
+            if result.outcome == "declined":
+                return "\n".join([*out, "Okay, I left it."])
+            if not result.ok:  # something changed since then
+                self.memory.forget_way(text)
+                if out:
+                    raise ToolError("\n".join([*out, result.text]))
+                return None
+            out.append(result.text)
+        if out:
+            self._habit(text, way)
+        return "\n".join(out) or None
+
+    def _habit(self, text: str, steps: list[tuple[str, dict]]) -> None:
+        if self.memory.note_habit(text, steps):
+            self.notice("You've done this three times now. \"Save as routine\" makes it one click.")
+
+    def track(self, reply: str) -> str:
+        """Remember files that were just made, for "send it to Ravi"."""
+        for line in re.findall(r"^(?:Saved|Made) (.+?)\.?$", reply or "", re.M):
+            with contextlib.suppress(OSError, ValueError):
+                if (path := Path(line)).is_file():
+                    self.just_made(path)
+        return reply
+
+    def just_made(self, path: Path) -> None:
+        self._made = (time.time(), path)
+
+    def made_lately(self) -> list[Path]:
+        at, path = self._made
+        return [path] if path and time.time() - at < 600 and path.exists() else []
+
+    def save_as(self, name: str, where: str = "") -> str:
+        window = next(iter(system.windows_open()), None)
+        if window is None:
+            raise ToolError("Nothing is open to save.")
+        program = window[2].lower().removesuffix(".exe")
+        name = re.sub(r'[\\/:*?"<>|]', "", name).strip(" .'")
+        if not re.search(r"\.[a-z]\w{0,5}$", name, re.I):
+            name += {"winword": ".docx", "excel": ".xlsx", "powerpnt": ".pptx"}.get(program, ".txt")
+        folder = self.filing.place(where) if where else self.filing.usual()
+        path = self.policy.check_change(folder / name)
+        if path.exists():
+            raise ToolError(f"{path.name} is already in {folder.name}. Give me another name.")
+        office = program in ("winword", "excel", "powerpnt")
+        return self.desktop.save_as(window, path, "f12" if office else "ctrl+shift+s")
+
+    def new_mail(self) -> str:
+        messages = self.mail.unread(3)
+        if not messages:
+            return "No unread email from the last three days."
+        shown = "\n".join(
+            f"{re.sub(r'<.*', '', m.sender).strip() or m.sender}: {m.subject}"
+            for m in messages[:5])
+        more = f"\nAnd {len(messages) - 5} more." if len(messages) > 5 else ""
+        return f"{len(messages)} unread.\n{shown}{more}"
+
+    def close_everything(self) -> str:
+        there = system.windows_open()
+        if not there:
+            return "Nothing is open."
+        if not self.approve(Approval(
+                f"Close all {len(there)} windows?", "\n".join(w[1] for w in there),
+                always_ask=True, spoken=f"Close all {len(there)} windows?")):
+            return "Okay, I left them."
+        for window in there:
+            system.arrange("", "close", window)
+        time.sleep(1.5)
+        left = system.windows_open()
+        return "Closed them all." if not left else (
+            f"Closed {len(there) - len(left)}. Still open, probably asking whether to save: "
+            + ", ".join(w[1][:40] for w in left[:4]) + ".")
+
+    def _own_names(self) -> list[str]:
+        """Programs and projects here. Only what is known already, so it never waits."""
+        programs = [p["Name"] for p in (self.toolbox._apps or [])]
+        return programs + [p.folder.name for p in self.projects]
+
     def _think(self, task: Task, text: str) -> str:
         if task.agent is None:
             options = {
@@ -229,13 +334,15 @@ class Brain:
                 from .claude import ClaudeAgent
                 task.agent = ClaudeAgent(ai, self.toolbox, self.approve, **options)
             task.agent.stop = task.stop
+        before = len(task.agent.done)
         reply = task.agent.ask(text)
+        now = task.agent.done[before:]
+        self.memory.worked(text, now, all(self.toolbox.tools[n].repeatable for n, _ in now))
         task.steps = [
             (name, arguments) for name, arguments in task.agent.done
             if self.toolbox.tools[name].repeatable
         ]
-        if self.memory.note_habit(text, task.steps):
-            self.notice("You've done this three times now. \"Save as routine\" makes it one click.")
+        self._habit(text, task.steps)
         return reply
 
     def _client(self):
@@ -272,7 +379,10 @@ class Brain:
 
     def _facts_for(self, text: str) -> list[str]:
         name = [f"Their name is {self.config.name}"] if self.config.name else []
-        return name + self.memory.facts_for(text)
+        way = self.memory.similar_way(text)
+        programs = dict.fromkeys(w[2].removesuffix(".exe") for w in system.windows_open() if w[2])
+        there = [f"Programs open now, front one first: {', '.join(programs)}"] * bool(programs)
+        return name + there + self.memory.facts_for(text) + ([way] if way else [])
 
     def warm_up(self) -> None:
         """Get the local AI ready before the first request, and again after other work."""
@@ -491,6 +601,11 @@ class Brain:
             raise ToolError(result.text)
         return result.text
 
+    def open_there(self, path) -> str:
+        """Open what the user named. Programs and scripts still ask, as they could be anything."""
+        safe = Path(path).is_dir() or Path(path).suffix.lower() in DOCUMENTS
+        return self._tool("open_path", {"path": str(path)}, trusted=safe)
+
     def opener(self, name: str) -> Callable[[], str] | None:
         """How to open something the user named. None if it is unclear, so the AI gets it."""
         browser = "default"
@@ -504,22 +619,38 @@ class Brain:
         plain = re.sub(r"\s+(folder|app|program)$", "", name, flags=re.I)
         for root in self.policy.roots:
             if root.name.lower() == plain.lower():
-                return lambda: self._tool("open_path", {"path": str(root)})
+                return lambda: self.open_there(root)
         several = False
         if not name.lower().endswith(" folder"):
             try:
                 with self.only_looking():
                     plan = self.toolbox.plan("start_app", {"name": plain})
-                return lambda: self.tool("start_app", {"name": plan.approval.named})
+                new = "new " if ANOTHER.match(plain) else ""
+                return lambda: self.tool("start_app", {"name": new + plan.approval.named})
             except Unclear:
                 several = True
             except (ToolError, OSError):
                 pass
+        if match := re.fullmatch(r"(.+) (?:in|from|inside) (.+)", plain, re.I):
+            try:  # "the latest file in Downloads"
+                with self.only_looking():
+                    found = self.filing.things(match[1], self.filing.place(match[2]))
+                return lambda: self.open_there(found[0])
+            except (ToolError, Denied, OSError):
+                pass
         found = self.index.folders(plain)
+        if not found and " and " not in plain:
+            try:
+                with self.only_looking():
+                    found = [str(p) for p in self.filing.things(plain, None)]
+            except Unclear:  # several files have this name, so the user is asked which one
+                return lambda: self.open_there(self.filing.things(plain, None)[0])
+            except (ToolError, Denied, OSError):
+                pass
         if not found and re.search(r"\.\w{1,8}$", plain):
             found = self.index.closest(plain)
         if found:
-            return lambda: self._tool("open_path", {"path": str(self.pick_path(found))})
+            return lambda: self.open_there(self.pick_path(found))
         return (lambda: self.tool("start_app", {"name": plain})) if several else None
 
     def open_url(self, url: str, browser: str = "default") -> str:
@@ -659,6 +790,26 @@ class Brain:
                         Option(w[1][:60], w[2].removesuffix(".exe")) for w in same])
                 return self.desktop.find_exactly(same[pick])
         raise ToolError(f"I see no open window for {name}. If it is a browser tab, open that tab.")
+
+    def write_in(self, app: str, text: str) -> str:
+        """Into the window that is open. Only if there is none, the program is started."""
+        window = next(iter(system.windows_of(app)), None)
+        if window is None:
+            if not system.WRITERS.fullmatch(app):
+                window = self.writing_window(app)
+            else:
+                self.toolbox.plan("start_app", {"name": app}).run()
+                window = self.wait_for_window(app)
+        window = self.desktop.find_exactly(window)
+        name = re.split(r" [-\u2013\u2014] ", window[1])[-1]
+        if re.match(r"winword|excel|powerpnt|code|soffice", window[2], re.I):
+            self.desktop.use(window)  # these keep the cursor where the user left it
+            self.desktop.write_here(text)
+        else:
+            self.desktop.put_text(window, text)
+            if not system.WRITERS.fullmatch(app):
+                return f"Put it in {name}. It is not sent."
+        return f"Wrote it in {name}."
 
     def _chat(self, person: str):
         self.step(f"reading WhatsApp: {person}")
@@ -1063,7 +1214,7 @@ class Brain:
             ("index", 300, self._refresh_index), ("schedule", 15, self._run_due),
             ("projects", 30, self._watch_projects), ("laptop", 120, self._watch_laptop),
             ("websites", 1800, self._watch_websites), ("reminders", 3, self._watch_reminders),
-            ("warm", 240, self.warm_up),
+            ("warm", 240, self.warm_up), ("programs", 3600, self.toolbox.look_for_programs),
             *([("clipboard", 1, self.clips.look)] if self.config.clipboard_history
               and IS_WINDOWS else []),
             *([("timeline", 20, self._watch_window)] if self.config.timeline else []),

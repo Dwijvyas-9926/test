@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from send2trash import send2trash
 
-from . import documents, windows
+from . import documents, system, windows
 from .actionlog import ActionLog
 from .index import Index
 from .memory import Memory
@@ -121,6 +121,9 @@ class Unclear(ToolError):
         self.names = names
 
 
+ANOTHER = re.compile(r"(?:(?:a|one) )?(?:new|another|second|one more) (?=\w)", re.I)
+
+
 def best_match(name: str, choices: list[dict]) -> dict:
     """The program a typed or spoken name means. "bamboo studio" finds Bambu Studio."""
     wanted = _squash(name)
@@ -203,6 +206,7 @@ class Toolbox:
         self.moved: list[tuple[Path, Path]] = []  # the last move, so it can be undone
         self._apps: list[dict] | None = None
         self._programs: list[dict] | None = None
+        self.met: Callable | None = None  # told about people the user wrote to
         self.choose: Callable | None = None  # asks the user which one is meant
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
@@ -231,7 +235,8 @@ class Toolbox:
                 {"path": path}, ["path"], self._open, repeatable=True,
             ),
             Tool(
-                "start_app", "Start an installed program by its Start menu name.",
+                "start_app", "Open an installed program by its Start menu name. If it is open "
+                "already, that window comes to the front. Say \"new Notepad\" for one more window.",
                 {"name": {"type": "string"}}, ["name"], self._start_app,
                 repeatable=True,
             ),
@@ -309,6 +314,8 @@ class Toolbox:
                 outcome, text = "declined", "The user declined this."
             else:
                 text, ok, outcome = plan.run(), True, "done"
+                if name == "send_whatsapp" and self.met:
+                    self.met(str(arguments.get("person", "")))
         except ToolError as error:
             outcome, text = "refused or failed", str(error) + self._hint(arguments)
         except Exception as error:  # one broken tool must not lose the conversation
@@ -433,10 +440,21 @@ class Toolbox:
             self._apps = windows.list_apps()
         return self._apps
 
+    def look_for_programs(self) -> None:
+        """Ahead of time and now and then, so that opening something never waits for it."""
+        if windows.IS_WINDOWS:
+            self._apps = windows.list_apps()
+            self._programs = windows.list_programs()
+
     def _start_app(self, name: str) -> Plan:
+        another = ANOTHER.match(name)
+        name = re.sub(r" window$", "", name[another.end():]) if another else name
         app = self._which(name, self.apps())
 
         def run():
+            if not another and (there := system.windows_of(app["Name"])):
+                system.bring_forward(there[0][0])
+                return f"{app['Name']} is open already, so I brought it to the front."
             windows.start_app(app["AppID"])
             return f"Started {app['Name']}."
         return Plan(run, Approval(

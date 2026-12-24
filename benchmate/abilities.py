@@ -375,6 +375,47 @@ def build(brain: Brain) -> list[Tool]:
             return f"Saved {path}"
         return Plan(_guard(run))
 
+    def place_for(name, ending):
+        from . import office
+        name = re.sub(r"[^\w -]+", "", re.sub(rf"\{ending}$", "", name)).strip()[:80] or "New"
+        folder = brain.config.output_dir / "Documents"
+        folder.mkdir(parents=True, exist_ok=True)
+        return office.free(folder / f"{name}{ending}")
+
+    def made(path):
+        brain.just_made(path)
+        with contextlib.suppress(ToolError, OSError):
+            brain.toolbox.plan("open_path", {"path": str(path)}).run()
+        return f"Saved {path}"
+
+    def do_sheet(name, rows):
+        from . import sheets
+        path = place_for(name, ".xlsx")
+        sheets.write(path, [[sheets.number(cell) for cell in row] for row in rows])
+        return made(path)
+
+    def do_slides(title, slides):
+        from . import office
+        path = place_for(title, ".pptx")
+        office.presentation(path, title, slides)
+        return made(path)
+
+    def do_pdf(path):
+        from . import office
+        target = office.pdf(policy.check_change(policy.check(path)))
+        brain.just_made(target)
+        return f"Saved {target}"
+
+    def do_zip(paths, name=""):
+        from . import office
+        given = [policy.check_change(policy.check(p)) for p in paths]
+        if not given:
+            raise ToolError("No files were given.")
+        name = re.sub(r"[^\w -]+", "", name.removesuffix(".zip")) or given[0].stem
+        target = office.archive(given, given[0].parent / f"{name}.zip")
+        brain.just_made(target)
+        return f"Saved {target}"
+
     def plan_step(program, action, label, text=""):
         """Repeat something the user showed with "watch me"."""
         def run():
@@ -657,14 +698,37 @@ def build(brain: Brain) -> list[Tool]:
         ),
         Tool(
             "put_text",
-            "Write text into the message box of another open program or web page, in the "
-            "background. It is not sent.",
+            "Write text into another open program or web page, such as Notepad or the message "
+            "box of a chat. It is not sent.",
             {"app": TEXT, "text": TEXT}, ["app", "text"], plan_put, "desktop",
         ),
         Tool(
             "write_document",
             "Create a Word document. Text may use '## ' headings, '- ' lists and | tables |.",
             {"title": TEXT, "text": TEXT}, ["title", "text"], plan_document, "brain",
+        ),
+        simple(
+            "write_spreadsheet", "Create an Excel file and open it. Each row is a list of cells. "
+            "A cell may be a formula such as =SUM(B2:B5).",
+            {"name": TEXT, "rows": {"type": "array", "items": {"type": "array", "items": TEXT}}},
+            ["name", "rows"], do_sheet, "brain",
+        ),
+        simple(
+            "make_presentation", "Create a PowerPoint file and open it.",
+            {"title": TEXT, "slides": {"type": "array", "items": {
+                "type": "object", "properties": {
+                    "title": TEXT, "points": {"type": "array", "items": TEXT}},
+                "required": ["title", "points"]}}},
+            ["title", "slides"], do_slides, "brain",
+        ),
+        simple(
+            "convert_to_pdf", "Make a PDF of a Word, Excel, PowerPoint, text or picture file.",
+            {"path": TEXT}, ["path"], do_pdf, "brain", True,
+        ),
+        simple(
+            "zip_files", "Pack files or folders into one zip file next to them.",
+            {"paths": {"type": "array", "items": TEXT}, "name": TEXT}, ["paths"], do_zip, "brain",
+            True,
         ),
         Tool(
             "app_step", "One step of a job the user showed.",

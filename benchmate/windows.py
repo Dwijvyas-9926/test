@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -142,7 +143,8 @@ def listen_for_hotkey(text: str, on_press) -> None:
         message = wintypes.MSG()
         while registered[0] and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == 0x0312:  # WM_HOTKEY
-                on_press()
+                with contextlib.suppress(Exception):  # the next press must still work
+                    on_press()
 
     threading.Thread(target=loop, daemon=True, name="hotkey").start()
     ready.wait(5)

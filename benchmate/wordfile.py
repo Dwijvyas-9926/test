@@ -50,3 +50,12 @@ def _rich(paragraph, text: str) -> None:
     for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", text)):
         if part:
             paragraph.add_run(part.replace("`", "")).bold = bool(i % 2)
+
+
+def blank(path: Path, text: str = "") -> None:
+    from docx import Document
+
+    document = Document()
+    if text:
+        document.add_paragraph(text)
+    document.save(str(path))

@@ -26,7 +26,7 @@ def folder() -> Path:
 
 def wanted() -> list[dict]:
     """The files this laptop needs. The larger, more accurate hearing model needs some memory."""
-    big = psutil.virtual_memory().total > 9 * 2**30
+    big = psutil.virtual_memory().total > 7 * 2**30
     files = json.loads(LIST.read_text(encoding="utf-8"))
     return [f for f in files if f.get("size_class", "") in ("", "big" if big else "small")]
 

@@ -68,14 +68,23 @@ class Ear:
     """Takes as long as speaking would, and notes when each sentence began."""
 
     def __init__(self):
-        self.began = []
+        self.began, self.loud = [], 0.0
 
     def play(self, sound, rate, stopped, level):
         self.began.append(time.monotonic())
         end = time.monotonic() + len(sound) / rate
+        if self.loud:  # the microphone hears it too, as on a laptop
+            walls = np.random.default_rng(0).normal(0, 0.25, 1600) * np.exp(-np.arange(1600) / 250)
+            walls[0] = 1
+            walls = np.concatenate([np.zeros(2400), walls])  # 0.15 s late
+            size = int(len(sound) * RATE / rate)
+            sound = np.interp(np.arange(size) * rate / RATE, np.arange(len(sound)), sound)
+            room.hear(np.convolve(sound, walls)[:size + 2400] * self.loud, RATE)
         while time.monotonic() < end and not stopped():
             level(0.2)
             time.sleep(0.02)
+        if self.loud and stopped():
+            room.pending.clear()
 
 
 room, ear, events = Room(), Ear(), []
@@ -221,12 +230,70 @@ def second_ear():
     serious = serious or "heard my name" not in heard
 
 
-serious, parts = False, sys.argv[1:] or ["conversation", "second_ear"]
+LONG = ("The motors arrived on Monday and all four of them were tested on the bench. "
+        "The second one runs a little warmer than the others, so check its bearings. "
+        "After that the frame can be printed, which takes about six hours in one piece.")
+
+
+def over(word):
+    """Mix a word into what the microphone hears right now, on top of its own voice."""
+    sound, rate = person.sound(word)
+    size = int(len(sound) * RATE / rate)
+    sound = np.interp(np.arange(size) * rate / RATE, np.arange(len(sound)), sound)
+    blocks = np.pad(sound, (0, -size % BLOCK)).astype(np.float32).reshape(-1, BLOCK)
+    for i, block in enumerate(blocks):
+        if i < len(room.pending):
+            room.pending[i] = room.pending[i] + block
+        else:
+            room.pending.append(block)
+    return time.monotonic() + len(blocks) * BLOCK / RATE
+
+
+def interrupt():
+    """Cutting in while it talks, with its own voice in the microphone, and how fast it wakes."""
+    global failed
+    voice, ear.loud = app.voice, 0.3
+    voice.speaker.sound(LONG)
+    voice.say(LONG)
+    until(lambda: voice.state == "speaking", 20)
+    whole = until(lambda: voice.state == "asleep" and not voice.busy_speaking, 40)
+    fine = whole and len(ear.began) == 3
+    failed += not fine
+    print("PASS" if fine else "FAIL", "          its own voice does not interrupt it")
+    for word, state in (("Stop.", "asleep"), ("Wait.", "listening"), ("Hey Jarvis.", "listening")):
+        time.sleep(1)
+        ear.began.clear()
+        voice.say(LONG)
+        until(lambda: ear.began, 20)
+        time.sleep(1.2)
+        end = over(word)
+        fine = until(lambda s=state: voice.state == s and not voice.busy_speaking, 6)
+        print("PASS" if fine else "FAIL", f"{time.monotonic() - end:9.1f}s  "
+              f"after {word!r} over its own voice it is {voice.state}")
+        failed += not fine
+        room.pending.clear()
+        voice.hush()
+        quiet()
+    ear.loud = 0
+    for name in ("Nora", "Adam", "Maya", "Theo"):
+        time.sleep(1.5)
+        person.use(name, 1.1)
+        mark = len(events)
+        room.hear(*person.sound("Hey Jarvis."))
+        fine = until(lambda m=mark: any(e["kind"] == "wake" for e in events[m:]), 6)
+        until(lambda: not room.pending, 5)
+        wait = max(0, time.monotonic() - room.said_at)
+        print("PASS" if fine else "FAIL", f"{wait:9.1f}s  until {name} had woken it")
+        failed += not fine
+        quiet()
+
+
+serious, parts = False, sys.argv[1:] or ["conversation", "second_ear", "interrupt"]
 for part in parts:
-    {"conversation": conversation, "second_ear": second_ear}[part]()
+    {"conversation": conversation, "second_ear": second_ear, "interrupt": interrupt}[part]()
 app.close()
 # One line may be misheard: these are synthetic voices, and people repeat themselves too. Answering
 # talk that was not for it may not happen.
-lines = 12 * ("conversation" in parts) + 3 * ("second_ear" in parts)
+lines = 12 * ("conversation" in parts) + 3 * ("second_ear" in parts) + 8 * ("interrupt" in parts)
 print(f"{lines - failed} of {lines} heard and answered" + (", but see FAIL" if serious else ""))
 sys.exit(1 if failed > 1 or serious else 0)

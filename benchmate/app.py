@@ -16,10 +16,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import __version__, local_ai, models, system, update, vault, windows
-from .brain import HELP, Brain, Question
+from .brain import BACKGROUND, HELP, Brain, Question
 from .choosing import Choice, which
 from .commands import is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
+from .names import CORRECTS
 from .tools import ToolError, printable
 from .voice import VOICES, Microphone, is_called, microphones, speakable
 
@@ -91,10 +92,12 @@ class App:
         self.voice = None
         self.voice_note = ""
         self.make_microphone = Microphone
+        self.hotkey = config.hotkey  # the one that works, which can be another
         self._helper = ""  # another microphone that stands in, once the user was told
         self.questions: dict[int, Question] = {}
         self.spoken: dict[int, Narrator] = {}  # tasks that were asked for aloud
         self._numbers = itertools.count(1)
+        self._next: list[tuple[str, int | None, bool]] = []  # asked for while it was working
         self._current: tuple[int, float] = (0, 0.0)  # the conversation and when it was last used
         self._turns = 0
         self._checking = False
@@ -140,7 +143,7 @@ class App:
             "version": __version__, "ready": self.config.ready, "name": self.config.name,
             "wake": self.config.wake_words[0] if self.config.wake_words else "",
             "voice": self.voice_state(), "voice_note": self.voice_note, "help": HELP,
-            "voice_ready": models.ready(), "hotkey": self.config.hotkey, "newer": self.newer,
+            "voice_ready": models.ready(), "hotkey": self.hotkey, "newer": self.newer,
         }
 
     def voice_state(self) -> str:
@@ -149,7 +152,7 @@ class App:
         return "muted" if self.voice.muted else self.voice.state
 
     def ask(self, text: str, task_id: int | None = None, aloud: bool = False) -> int:
-        """Typed or spoken. Continues the conversation, or works alongside it if it is busy."""
+        """Typed or spoken. One thing at a time: what comes while it works is done after that."""
         text = text.strip()
         if not text:
             return 0
@@ -157,21 +160,49 @@ class App:
         task = self.brain.tasks.get(task_id or number)
         if task and (task.busy or (not task_id and time.time() - used > SAME_CONVERSATION)):
             task = None
-        if self.voice:
-            self.voice.hush()
         chosen = task.id if task else None
+        if self.voice and not self._working():
+            self.voice.hush()
         for number, question in list(self.questions.items()):
             if isinstance(question, Choice) and not aloud and task_id is None and (
                     question.options or not STOP.fullmatch(text)) and question.say(text):
                 self._settled(number)
                 return question.task_id
+        said = tidy(text)
+        if (working := self._working()) and not is_complete(said) and not BACKGROUND.search(text):
+            if CORRECTS.fullmatch(said):  # "no, I said Avion": what it is doing is wrong
+                self._next.insert(0, (text, None, aloud))
+                for task in working:
+                    self.brain.stop(task.id)
+            else:
+                self._next.append((text, task_id, aloud))
+                self.send({"kind": "notice", "text": f"Next, when this is done: {text}"})
+                if aloud:
+                    first = next(iter(self.questions.values()), None)
+                    self._say("I'll do that next." if not isinstance(first, Question) else
+                              f"That comes next. First, {first.request.spoken or 'please answer'}",
+                              listen=bool(first))
+            if not self._working():  # it finished in this very moment
+                self._go_on()
+            return working[0].id
         # Known before it starts, because an instant command answers before submit returns.
         self._next_aloud = aloud
         task = self.brain.submit(text, chosen)
         self._current = (task.id, time.time())
         return task.id
 
+    def _working(self) -> list:
+        """What has to be finished first. Work the user sent to the background does not count."""
+        return [t for t in list(self.brain.tasks.values())
+                if t.busy and not BACKGROUND.search(t.request)]
+
+    def _go_on(self) -> None:
+        if self._next and not self._working():
+            self.ask(*self._next.pop(0))
+
     def stop(self, task_id: int = 0) -> None:
+        if not task_id:
+            self._next.clear()
         for task in list(self.brain.tasks.values()):
             if task.busy and task_id in (0, task.id):
                 self.brain.stop(task.id)
@@ -352,6 +383,7 @@ class App:
         self.config, told = config, self.brain.told
         self.questions.clear()
         self.spoken.clear()
+        self._next.clear()
         self._current = (0, 0.0)
         self.brain = Brain(config, self._emit)
         self.brain.told = told
@@ -523,6 +555,7 @@ class App:
 
     def heard(self, text: str) -> None:
         """One finished spoken sentence."""
+        text = self.brain.names.fix(text)
         said = tidy(text) or text
         self._turns += 1
         if self.questions:
@@ -626,12 +659,13 @@ class App:
             narrator.finish(text)
             if self.voice:
                 more = self.config.follow_up and self._turns < MAX_TURNS
-                self.voice.finish(listen=more and not self.spoken)
+                self.voice.finish(listen=more and not self.spoken and not self._next)
         self.send({"kind": "changed"})
 
-    def _on_idle(self, task_id: int, _) -> dict:
+    def _on_idle(self, task_id: int, _) -> None:
         self._current = (self._current[0], time.time())
-        return {}
+        self.send({"kind": "idle", "task": task_id})
+        self._go_on()
 
     def _on_approval(self, task_id: int, question: Question) -> dict:
         number, request = next(self._numbers), question.request

@@ -305,11 +305,12 @@ function draw() {
 }
 
 const wake = () => (state.hello.wake || "hey jarvis").replace(/\b\w/g, c => c.toUpperCase());
+const keys = () => (state.hello.hotkey || "").split("+").filter(Boolean).map(k => k[0].toUpperCase() + k.slice(1)).join("+");
 function paintVoice() {
   document.querySelectorAll("[data-voice]").forEach(n => n.dataset.voice = state.voice);
   const words = {
     off: "Type a request",
-    muted: "Microphone paused. Type a request", asleep: state.notes ? `Taking notes. Say "${wake()}, stop taking notes"` : `Say "${wake()}", or type`, listening: "Listening",
+    muted: "Microphone paused. Type a request", asleep: state.notes ? `Taking notes. Say "${wake()}, stop taking notes"` : `Say "${wake()}"${keys() && innerWidth > 760 ? `, press ${keys()}` : ""}, or type`, listening: "Listening",
     thinking: "Working", speaking: "Speaking",
   };
   const heard = $("#heard");
@@ -415,6 +416,7 @@ const on = {
   async settings() { state.hello = await call("hello"); paintVoice(); },
   download(e) { state.download = e; paintDownload(); },
   taking_notes(e) { state.notes = e.on; paintVoice(); },
+  hotkey(e) { state.hello.hotkey = e.keys; paintVoice(); },
   update(e) { state.hello.newer = e.version; paintStatus(); },
 };
 let early = [];  // events that arrive before the page is ready
@@ -641,7 +643,7 @@ async function settingsPage() {
     "Files and web": [folderField(s, "folders", "Folders I may use", "I only touch files in these."), folderField(s, "blocked_folders", "Private folders inside those", "Always off-limits."), folderField(s, "projects", "Projects to watch", "So I can say what changed since it last worked."),
       field("Your websites", lines(s, "websites"), "I tell you when one is down."), toggle(s, "web", "Search and browse the web"), field("Browser I work in", pick(s, "browser", ["edge", "chrome"]))],
     "This laptop": [toggle(s, "startup", "Start with Windows", "So the wake phrase works whenever the laptop is on."), toggle(s, "timeline", "Remember which windows I work in", "Only on this laptop. It draws your day and answers \"where was I?\"."), toggle(s, "clipboard_history", "Remember what I copied lately", "Only until Benchmate closes. Passwords are left out. Works after a restart."),
-      field("Hotkey to talk", text(s, "hotkey"), "Works after a restart."),
+      field("Keyboard shortcut to talk", text(s, "hotkey"), "Wakes me from any program. A new one works after a restart."),
       el("div", { className: "under", style: "margin-top:22px" }, el("button", { type: "button", className: "link", textContent: "Use from the Claude app", on: { click: async () => toast(await call("connect_claude")) } }), el("button", { type: "button", className: "link", textContent: "Open data folder and action log", on: { click: () => call("open_data") } })),
       el("p", { className: "lead", textContent: `Benchmate ${state.hello.version}` }), state.hello.newer && updateButton()],
   };

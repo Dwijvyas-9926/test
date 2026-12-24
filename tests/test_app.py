@@ -300,6 +300,7 @@ def listener(monkeypatch):
     monkeypatch.setitem(sys.modules, "sounddevice", sound)
     made = voice.Voice.__new__(voice.Voice)
     made.on_ears, made.ears, made._asked = heard.append, voice.Ears(), False
+    made.echo = voice.Echo()
     made.loudest, made.sound_test, made.microphone = 0.0, None, voice.Microphone()
     made.microphone.start()
 
@@ -573,3 +574,53 @@ def test_voice_from_settings_is_used_and_trying_one_changes_nothing(app):
     assert app.voice.said[-1] == ("Ivy", 1.4) and app.config.voice_name == "Adam"
     assert app.call("save_settings", [{"voice_name": "Theo", "voice_speed": 0.8}]) == ""
     assert app.voice.how == ("Theo", 0.8)
+
+
+def test_it_finishes_one_task_before_the_next(app, monkeypatch):
+    began, go = [], threading.Event()
+
+    def think(task, text):
+        began.append(text)
+        go.wait(5)
+        return "Stopped." if task.stop.is_set() else f"Did {text}."
+    monkeypatch.setattr(app.brain, "_think", think)
+    monkeypatch.setattr(app.brain, "quick", lambda text: "Done." if text == "mute" else None)
+    app.heard("prepare the first plan")
+    app.until(lambda: began)
+    app.heard("then prepare the second plan")
+    app.ask("prepare the third plan")
+    app.heard("mute")  # an instant command need not wait
+    app.until(lambda: any(e["text"] == "Done." for e in app.kinds("reply")))
+    assert began == ["prepare the first plan"]
+    assert len([e for e in app.kinds("notice") if e["text"].startswith("Next")]) == 2
+    go.set()
+    app.until(lambda: len(app.kinds("reply")) == 4)
+    app.finished()
+    assert began == ["prepare the first plan", "then prepare the second plan",
+                     "prepare the third plan"]
+    go.clear()
+    app.ask("prepare the fourth plan")
+    app.until(lambda: len(began) == 4)
+    app.ask("prepare the fifth plan")
+    app.heard("stop")  # ends this one and drops what was waiting
+    go.set()
+    app.finished()
+    time.sleep(0.1)
+    assert len(began) == 4
+
+
+def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
+    began = []
+
+    def think(task, text):
+        began.append(text)
+        if len(began) == 1:
+            task.stop.wait(5)
+        return "Okay."
+    monkeypatch.setattr(app.brain, "_think", think)
+    app.heard("export the viome design")
+    app.until(lambda: began)
+    app.heard("No, I said Vyom.")
+    app.until(lambda: len(began) == 2)
+    app.finished()
+    assert began[1] == "export the Vyom design"

@@ -49,6 +49,10 @@ CASES = [  # request, acceptable first tools, text that must appear in the argum
     ("give me a shout once the render in Fusion is through", "tell_me_when", ""),
     ("write this into my project log: motor 3 runs hot", "journal", "motor 3"),
     ("make a Word document with a one page plan for my drone", "write_document", "rone"),
+    ("put my rent of 5000 and food of 3000 into an Excel sheet with a total",
+     "write_spreadsheet", "5000"),
+    ("make slides about how brushless motors work", "make_presentation", "otor"),
+    ("add the sentence we fly on Sunday to the notepad I have open", "put_text", "Sunday"),
     ("take the price table on https://example.com/prices and mail it to ravi@example.com",
      "save_web_tables read_web_page browser_open", "example.com"),
 ]

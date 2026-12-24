@@ -1,0 +1,112 @@
+"""Everyday requests, in the words people use, and what each one must do. AI means that the words
+leave something open, so nothing may be done on a guess.
+
+After changing everyday.txt or what a request does, read every changed line:
+    python tests/test_everyday.py
+"""
+
+import re
+from pathlib import Path
+
+LIST = Path(__file__).with_name("everyday.txt")
+OPEN = [(1, "Untitled - Notepad", "Notepad.exe"), (2, "YouTube - Google Chrome", "chrome.exe"),
+        (3, "WhatsApp", "WhatsApp.exe"), (4, "report - Word", "WINWORD.EXE"),
+        (5, "Untitled - BambuStudio", "bambu-studio.exe")]
+PROGRAMS = ("Notepad", "Google Chrome", "Word", "Excel", "WhatsApp", "Bambu Studio", "Spotify",
+            "Autodesk Fusion", "Calculator", "Camera", "Visual Studio Code", "File Explorer",
+            "PowerPoint")
+
+
+def doing(home, patch):
+    """Returns a function that says something to a brain with pretend windows."""
+    from benchmate import system, tools, windows
+    from benchmate.brain import Brain
+    from benchmate.config import Config
+
+    did, last = [], []
+
+    def note(name, answer="Done."):
+        def act(*given, **named):
+            given = [g[1] if isinstance(g, tuple) else g for g in (*given, *named.values())]
+            given = [[p.name for p in g] if isinstance(g, list) else g for g in given]
+            did.append(" ".join([name, *(g.name if isinstance(g, Path) else str(g)
+                                         for g in given)]).strip())
+            return answer
+        return act
+    documents, downloads = home / "Documents", home / "Downloads"
+    (documents / "College").mkdir(parents=True)
+    downloads.mkdir()
+    for path in (documents / "resume.pdf", documents / "report.docx", documents / "notes.txt",
+                 downloads / "test.stl", documents / "College" / "physics.pdf"):
+        path.write_text("x")
+    patch(system, "windows_open", lambda: list(OPEN))
+    patch(system, "selected_files", lambda: [])
+    for name in ("set_volume", "change_volume", "mute", "media", "set_brightness", "lock", "power",
+                 "screenshot", "open_settings", "show_desktop", "arrange", "radio",
+                 "bring_forward"):
+        patch(system, name, note(name))
+    programs = [{"Name": n, "Target": n, "AppID": n} for n in PROGRAMS]
+    patch(windows, "list_apps", lambda: programs)
+    patch(windows, "list_programs", lambda: programs)
+    patch(windows, "start_app", note("start"))
+    patch(windows, "open_url", lambda url, browser: did.append(f"go to {url}"))
+    patch(windows, "open_with_default", lambda path: did.append(f"open {Path(path).name}"))
+    patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
+    patch(tools, "send2trash", lambda path: did.append(f"recycle {Path(path).name}"))
+
+    def emit(kind, task, value):
+        if kind == "approval":
+            did.append(f"ASKS {value.request.title}")
+            value.answer(True)
+        elif kind == "choice":
+            did.append(f"ASKS {value.title}")
+            value.say("some words")
+        elif kind in ("reply", "error"):
+            last[:] = [value]
+    brain = Brain(Config(folders=[str(documents), str(downloads)], name="Dev",
+                         url="http://127.0.0.1:9/v1"), emit)
+    brain.index.refresh()
+    brain.names.met("Ravi Kumar")
+    for name in ("use", "press", "write_here", "scroll", "open_file", "open_chat", "send_chat",
+                 "put_text", "save_as"):
+        patch(brain.desktop, name, note(name, "Ravi Kumar"))
+    patch(brain.desktop, "use_front", lambda: None)
+    patch(brain.desktop, "find_exactly", lambda window: window)
+    patch(brain, "clipboard_text", lambda: "copied words")
+    patch(brain, "new_mail", note("mail"))
+    patch(brain, "_think", lambda task, text: did.append("AI") or "Hm.")
+    patch(brain, "ask_ai", lambda prompt: did.append("compose") or "a text")
+
+    def say(text):
+        did.clear()
+        brain.submit(brain.names.fix(text)).thread.join(20)
+        return "; ".join(did) or re.sub(r"\S*[\\/]", "", last[0])[:60]
+    say.brain = brain
+    return say
+
+
+def lines():
+    return [line.split(" => ") for line in LIST.read_text(encoding="utf-8").splitlines()
+            if " => " in line]
+
+
+def test_everyday_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("BENCHMATE_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr("benchmate.brain.vault.get", lambda name: "")
+    say = doing(tmp_path, monkeypatch.setattr)
+    wrong = []
+    for text, right in lines():
+        if (seen := say(text)) != right:
+            wrong.append(f"{text}\n    should: {right}\n    did:    {seen}")
+    say.brain.close()
+    say.brain.store.close()
+    assert not wrong, "\n" + "\n".join(wrong)
+
+
+if __name__ == "__main__":
+    import os
+    import tempfile
+    home = Path(tempfile.mkdtemp())
+    os.environ["BENCHMATE_HOME"] = str(home / "data")
+    speak = doing(home, setattr)
+    LIST.write_text("".join(f"{text} => {speak(text)}\n" for text, _ in lines()), encoding="utf-8")

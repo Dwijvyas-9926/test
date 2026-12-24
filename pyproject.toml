@@ -4,16 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "benchmate"
-version = "0.3.1"
+version = "0.3.2"
 description = "A voice companion that runs your Windows laptop, and asks before it matters."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "Send2Trash>=1.8", "keyring>=24", "ddgs>=9", "trafilatura>=2", "lxml>=5", "pypdf>=5", "python-docx>=1.1",
+    "python-pptx>=1",
     "pyserial>=3.5", "psutil>=5.9", "playwright>=1.50", "mcp>=2.4,<3",
     "numpy>=2", "sherpa-onnx>=2.0.4,<3", "sentencepiece>=0.2", "sounddevice>=0.5", "pillow>=11",
     "pywebview>=6.2,<7; sys_platform == 'win32'", "pystray>=0.19; sys_platform == 'win32'",
     "winrt-runtime>=3; sys_platform == 'win32'",
+    "winrt-Windows.Devices.Radios>=3; sys_platform == 'win32'",
     "winrt-Windows.Foundation>=3; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections>=3; sys_platform == 'win32'",
     "winrt-Windows.Globalization>=3; sys_platform == 'win32'",

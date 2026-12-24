@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -9,7 +10,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import system
+from . import sheets, system, wordfile
 from .policy import Denied
 from .tools import KINDS, Approval, ToolError
 
@@ -98,13 +99,15 @@ class Filing:
                          if _plain(p.name) == _plain(name)] or self._walk(name)
         return self._one(found, f"I know no folder called {name}.")
 
-    def _walk(self, name: str, seconds: float = 2) -> list[Path]:
-        """Look on the disk itself, for a folder that is new or empty and so not in the index."""
+    def _walk(self, name: str, seconds: float = 2, files: bool = False) -> list[Path]:
+        """Look on the disk itself, for what is new or empty and so not in the index."""
         found, end = [], time.time() + seconds
         for root in self.brain.policy.roots:
-            for here, folders, _ in os.walk(root):
+            for here, folders, inside in os.walk(root):
                 folders[:] = [f for f in folders if not f.startswith((".", "node_modules", "$"))]
                 found += [Path(here, f) for f in folders if _plain(f) == _plain(name)]
+                found += [Path(here, f) for f in inside if files and _plain(name) in (
+                    _plain(f), _plain(Path(f).stem))]
                 if time.time() > end:
                     break
         return found
@@ -177,6 +180,8 @@ class Filing:
             index = self.brain.index
             files = [] if folder_meant else [r["path"] for r in index.search(name, 40)]
             found = [p for p in map(Path, [*index.folders(name), *files]) if fits(p) and p.exists()]
+        if not found and not source and not folder_meant:
+            found = self._walk(name, files=True)  # new, or moved since the index was made
         if not found and source:
             names = {p.stem.lower(): p for p in source.iterdir()}
             close = get_close_matches(Path(name).stem.lower(), names, 1, 0.75)
@@ -259,13 +264,50 @@ class Filing:
             {"source": str(item), "destination": str(item.with_name(new))}]})
         return f"{item.name} is now {new}."
 
-    def new_folder(self, name: str, where: str) -> str:
-        folder = self.place(where) / re.sub(r'[\\/:*?"<>|]', "", name).strip()
+    def usual(self) -> Path:
+        """Where new things go if no place was named."""
+        roots = self.brain.policy.roots
+        return next((r for r in roots if r.name.lower() == "documents"), roots[0])
+
+    def new_folder(self, name: str, where: str = "") -> str:
+        folder = self.place(where) if where else self.usual()
+        folder /= re.sub(r'[\\/:*?"<>|]', "", name).strip()
         folder = self.brain.policy.check_change(folder)
         if folder.exists():
             return f"{folder} is already there."
         folder.mkdir()
         return f"Made {folder}."
+
+    def new_file(self, kind: str, name: str, where: str = "", text: str = "") -> str:
+        """An empty (or short) file, opened right away so the user can go on in it."""
+        ending = {"word": ".docx", "excel": ".xlsx", "spread": ".xlsx", "csv": ".csv"}.get(
+            re.match(r"word|excel|spread|csv|", kind.lower())[0], ".txt")
+        name = re.sub(r'[\\/:*?"<>|]', "", name).strip(" .'")
+        if not name:
+            raise ToolError("What should it be called?")
+        if not re.search(r"\.[a-z]\w{0,5}$", name, re.I):
+            name += ending
+        folder = self.place(where) if where else self.usual()
+        path = self.brain.policy.check_change(folder / name)
+        if path.exists():
+            return f"{path.name} is already in {folder.name}. Say \"open {path.name}\"."
+        if path.suffix.lower() == ".docx":
+            wordfile.blank(path, text)
+        elif path.suffix.lower() == ".xlsx":
+            sheets.write(path, [[text]] if text else [])
+        else:
+            path.write_text(text, encoding="utf-8")
+        self.brain.index.refresh()
+        self.brain.just_made(path)
+        with contextlib.suppress(ToolError):
+            self.brain.tool("open_path", {"path": str(path)})
+        return f"Made {path.name} in {folder.name}."
+
+    def recycle(self, what: str, where: str) -> str:
+        things = self.things(what, self.place(where) if where else None)
+        self.brain._tool("recycle_files", {"paths": [str(p) for p in things]})
+        return f"{things[0].name if len(things) == 1 else f'{len(things)} items'} went to the " \
+               "Recycle Bin."
 
     def undo(self) -> str:
         pairs = self.brain.toolbox.moved

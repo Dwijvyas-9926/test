@@ -63,6 +63,40 @@ class Memory:
         )
         return self.store.rows("SELECT count FROM habits WHERE steps=?", key)[0][0] == HABIT_AFTER
 
+    # Ways that worked
+
+    def worked(self, request: str, steps: list, whole: bool) -> None:
+        """Keep how a request was done. whole: these steps alone do it, also on another day."""
+        key, way = _plain(request), json.dumps(steps, sort_keys=True)
+        if not steps or not key:
+            return
+        known = self.store.rows("SELECT steps, same FROM ways WHERE request=?", key)
+        same = known[0][1] + 1 if known and known[0][0] == way else 1
+        self.store.run("INSERT OR REPLACE INTO ways VALUES (?,?,?,?,?)",
+                       key, way, same, int(whole and not DEPENDS.search(key)), time.time())
+
+    def known_way(self, request: str) -> list[tuple[str, dict]]:
+        """The steps, once the same request was done the same way twice."""
+        rows = self.store.rows("SELECT steps FROM ways WHERE request=? AND whole=1 AND same>=2",
+                               _plain(request))
+        return [tuple(step) for step in json.loads(rows[0][0])] if rows else []
+
+    def forget_way(self, request: str) -> bool:
+        return bool(self.store.run("DELETE FROM ways WHERE request=?", _plain(request)))
+
+    def similar_way(self, request: str) -> str:
+        """Which tools did a similar request before, as a hint for the AI."""
+        words, best = _words(request), (0.5, "", [])
+        for key, steps in self.store.rows(
+                "SELECT request, steps FROM ways ORDER BY time DESC LIMIT 300"):
+            other = _words(key)
+            score = len(words & other) / max(1, len(words | other))
+            if score > best[0]:
+                best = (score, key, [name for name, _ in json.loads(steps)])
+        if not best[1]:
+            return ""
+        return f"\"{best[1][:80]}\" worked before with: {', '.join(dict.fromkeys(best[2]))}"
+
     def is_allowed(self, key: str) -> bool:
         return bool(key and self.store.rows("SELECT 1 FROM allowed WHERE key=?", key))
 
@@ -83,6 +117,19 @@ class Memory:
 
     def allow(self, key: str) -> None:
         self.store.run("INSERT OR IGNORE INTO allowed VALUES (?)", key)
+
+
+# These mean something else every time, so the steps of last time would be wrong
+DEPENDS = re.compile(r"\b(?:it|this|that|these|those|them|he|she|him|her|there|here|again|same|last"
+                     r"|latest|newest|recent|current|now|today|tomorrow|yesterday|tonight|next"
+                     r"|previous|other|another|new|random)\b")
+
+
+def _plain(request: str) -> str:
+    """The same request said a little differently: without capitals, stops and courtesies."""
+    text = re.sub(r"[^\w\s.%-]|\.(?=\s|$)", "", request.lower())
+    text = re.sub(r"\b(?:please|the|my|a|an|can you|could you|will you|hey|jarvis)\b", " ", text)
+    return " ".join(text.split())
 
 
 def _words(text: str) -> set[str]:

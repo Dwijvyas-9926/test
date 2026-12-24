@@ -142,10 +142,7 @@ class Shell:
         from . import mcp_server
         mcp_server.follow()
         self._tray()
-        try:
-            windows.listen_for_hotkey(self.app.config.hotkey, self._hotkey)
-        except (OSError, ValueError) as error:
-            self.send({"kind": "notice", "text": f"The hotkey is off: {error}"})
+        self._register_hotkey()
         threading.Thread(target=self._hide_bar_when_done, daemon=True).start()
         threading.Thread(target=self._opened_again, daemon=True).start()
 
@@ -253,6 +250,22 @@ class Shell:
         self.quit(start_again=True)
 
     # Windows itself
+
+    def _register_hotkey(self) -> None:
+        """The chosen one, or the next that no other program has taken."""
+        wanted = self.app.config.hotkey
+        for keys in dict.fromkeys((wanted, "ctrl+alt+space", "ctrl+shift+space", "ctrl+alt+j")):
+            try:
+                windows.listen_for_hotkey(keys, self._hotkey)
+            except (OSError, ValueError):
+                continue
+            self.app.hotkey = keys
+            self.app.send({"kind": "hotkey", "keys": keys})
+            if keys != wanted:
+                self.app.send({"kind": "notice", "text": f"Another program uses {wanted}, so "
+                               f"press {keys} to talk to me."})
+            return
+        self.app.hotkey = ""
 
     def _hotkey(self) -> None:
         if not self.app.voice:
