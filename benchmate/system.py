@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import re
@@ -136,6 +137,32 @@ def lock() -> str:
     _require_windows()
     ctypes.windll.user32.LockWorkStation()
     return "Locked."
+
+
+BLOCKED = ("Windows does not let desktop programs use the microphone. Open Windows Settings > "
+           "Privacy & security > Microphone and turn on \"Let desktop apps access your "
+           "microphone\". Say or type \"open microphone settings\" and I'll take you there.")
+
+
+def microphone_blocked() -> bool:
+    """Whether Windows itself keeps the sound from us. The microphone then only sends silence."""
+    if not IS_WINDOWS:
+        return False
+    import winreg
+    path = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for place in ("microphone", r"microphone\NonPackaged"):
+            with contextlib.suppress(OSError), winreg.OpenKey(root, rf"{path}\{place}") as key:
+                if winreg.QueryValueEx(key, "Value")[0] == "Deny":
+                    return True
+    return False
+
+
+def empty_bin() -> str:
+    """Only after the user agreed: nothing in there can be brought back afterwards."""
+    _require_windows()
+    ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 1 | 2 | 4)  # no questions of its own
+    return "The Recycle Bin is empty."
 
 
 def locked() -> bool:

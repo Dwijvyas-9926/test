@@ -246,7 +246,28 @@ def test_problems_reach_the_page_as_words(app):
         app.call("save_routine", ["x", 99])
 
 
-def test_a_dead_microphone_is_noticed(app):
+@pytest.mark.parametrize("set_to_deny, blocked", [
+    ("", False), ("microphone", True), (r"microphone\NonPackaged", True)])
+def test_windows_blocking_the_microphone(monkeypatch, set_to_deny, blocked):
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+
+    from benchmate import system
+
+    def open_key(root, path):
+        if root == "machine" and path.endswith("NonPackaged"):
+            raise FileNotFoundError
+        return contextlib.nullcontext((root, path.split("ConsentStore\\")[1]))
+    monkeypatch.setattr(system, "IS_WINDOWS", True)
+    monkeypatch.setitem(sys.modules, "winreg", SimpleNamespace(
+        HKEY_LOCAL_MACHINE="machine", HKEY_CURRENT_USER="user", OpenKey=open_key,
+        QueryValueEx=lambda key, name: (
+            "Deny" if key == ("user", set_to_deny) else "Allow", 1)))
+    assert system.microphone_blocked() is blocked
+
+
+def test_a_dead_microphone_is_noticed(app, monkeypatch):
     import numpy as np
 
     from benchmate.voice import BLOCK, RATE, Ears
@@ -258,6 +279,9 @@ def test_a_dead_microphone_is_noticed(app):
     assert not any(ears.changed(nothing) for _ in seconds(60))  # just a silent room
     app.voice.options["on_ears"]("silent")
     assert "None of your microphones" in app.events[-1]["note"]
+    monkeypatch.setattr("benchmate.system.microphone_blocked", lambda: True)
+    app.voice.options["on_ears"]("silent")
+    assert "Windows does not let" in app.events[-1]["note"]
     app.voice.options["on_ears"]("")
     assert app.events[-1]["note"] == ""
 

@@ -493,6 +493,8 @@ class App:
         if self.voice.muted:
             return "The microphone is paused. Click \"Resume\" first."
         name = self.config.microphone or "Your microphone"
+        if system.microphone_blocked():
+            return system.BLOCKED
         if self.voice.lost:
             return f"{name} does not answer. ({self.voice.problem or 'It sends nothing'})"
         loudest, words = self.voice.test_sound()
@@ -518,8 +520,9 @@ class App:
     def _ears(self, found: str) -> None:
         """found: "silent" if no microphone gives any sound, the name of another one if the usual
         one was silent and that one works, and "" once the usual one works."""
-        self.voice_note = "The microphone went away. I keep trying to reach it." \
-            if found == "lost" else (
+        blocked = found in ("silent", "lost") and system.microphone_blocked()
+        self.voice_note = system.BLOCKED if blocked else (
+            "The microphone went away. I keep trying to reach it.") if found == "lost" else (
             "None of your microphones is sending any sound. Look for a microphone key on the "
             "keyboard, often F4 or F8 with a small light, and check Windows Settings > System > "
             "Sound > Input.") if found == "silent" else ""

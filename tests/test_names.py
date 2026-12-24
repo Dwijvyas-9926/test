@@ -460,3 +460,36 @@ def test_a_voice_change_heard_a_little_wrong(make_brain):
     brain = make_brain()
     brain.run("Check your voice to Nora.")
     assert brain.config.voice_name == "Nora"
+
+
+def test_repeat_that_says_it_again_and_does_nothing(make_brain, monkeypatch):
+    from benchmate import system
+    brain, did = make_brain(), []
+    monkeypatch.setattr(system, "set_volume", lambda level: did.append(level) or "Volume 40.")
+    brain.run("volume 40")
+    assert brain.run("Repeat that.")[1] == "Volume 40." and did == [40]
+    brain.run("do it again")
+    assert did == [40, 40]
+
+
+def test_undo_means_the_move_that_was_just_made(make_brain, monkeypatch, home):
+    from benchmate import commands
+    pressed = []
+    monkeypatch.setattr(commands, "_shortcut", lambda brain, keys: pressed.append(keys) or "Done.")
+    (home / "Lab").mkdir()
+    (home / "wing.stl").write_text("x")
+    brain = make_brain()
+    brain.run("move wing.stl to Lab")
+    assert (home / "Lab" / "wing.stl").exists()
+    brain.run("undo that")
+    assert (home / "wing.stl").exists() and pressed == []
+    brain.run("undo that")
+    assert pressed == ["ctrl+z"]
+
+
+@pytest.mark.parametrize("said, does", [
+    ("search youtube for drones and play the first one", False),
+    ("search youtube for salt and pepper", True)])
+def test_a_second_task_is_not_searched_for(make_brain, said, does):
+    from benchmate import commands
+    assert (commands.find(make_brain(), said) is not None) is does

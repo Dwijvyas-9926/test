@@ -227,7 +227,7 @@ class Brain:
                     self.memory.forget_way(self.last_request)
                     if answer:
                         self.step(answer)
-                if commands.tidy(text).lower() not in commands.AGAIN:
+                if commands.tidy(text).lower() not in commands.AGAIN | commands.SAY_AGAIN:
                     self.last_request = text
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))

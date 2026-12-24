@@ -43,7 +43,7 @@ def doing(home, patch):
     patch(system, "selected_files", lambda: [])
     for name in ("set_volume", "change_volume", "mute", "media", "set_brightness", "lock", "power",
                  "screenshot", "open_settings", "show_desktop", "arrange", "radio",
-                 "bring_forward", "screen_off"):
+                 "bring_forward", "screen_off", "empty_bin"):
         patch(system, name, note(name))
     programs = [{"Name": n, "Target": n, "AppID": n} for n in PROGRAMS]
     patch(windows, "list_apps", lambda: programs)

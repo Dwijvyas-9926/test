@@ -19,7 +19,7 @@ from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
-from .tools import ToolError, Unclear
+from .tools import Approval, ToolError, Unclear
 from .voice import VOICES
 
 SEARCH_SITES = {
@@ -80,7 +80,7 @@ SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "underline this": "ctrl+u", "make it italic": "ctrl+i", "make this italic": "ctrl+i",
     "copy it": "ctrl+c", "print it": "ctrl+p",
     "print this document": "ctrl+p", "print the document": "ctrl+p",
-    "undo": "ctrl+z", "undo that": "ctrl+z", "redo": "ctrl+y", "copy": "ctrl+c",
+    "redo": "ctrl+y", "copy": "ctrl+c",
     "copy this": "ctrl+c", "copy that": "ctrl+c", "paste": "ctrl+v", "paste it": "ctrl+v",
     "select all": "ctrl+a", "select everything": "ctrl+a", "zoom in": "ctrl+=",
     "zoom out": "ctrl+-", "print this": "ctrl+p", "find on page": "ctrl+f",
@@ -158,8 +158,12 @@ def _find(brain, text: str) -> Callable[[], str] | None:
 
 
 A_LITTLE = re.compile(r" (?:just )?(?:a (?:little bit|little|bit)|slightly)(?: more$)?")
-AGAIN = {"again", "do it again", "do that again", "repeat that", "repeat it", "once more",
-         "one more time", "same again"}
+AGAIN = {"again", "do it again", "do that again", "once more", "one more time", "same again"}
+SAY_AGAIN = {"repeat that", "repeat it", "repeat", "say that again", "say it again", "pardon",
+             "what did you say", "what was that", "come again", "sorry what"}
+AND_THEN = re.compile(  # a second task inside what looks like words to search for
+    r"(?:,| and| then)+ (?:play|open|click|send|tell|read|show|download|copy|save|give|write"
+    r"|summari[sz]e|compare|pick|choose|buy|order|put|make|list|paste|mail|email|message)\b", re.I)
 COMPLETE = re.compile(
     r"(?:un)?mute|louder|quieter|brighter|dimmer|play|pause|resume|skip|next (?:song|track)"
     r"|screenshot|take a screenshot|dark mode|light mode|show (?:the )?desktop|battery"
@@ -183,6 +187,9 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in AGAIN:
         before = tidy(brain.last_request)
         return find(brain, before) if before and before.lower() not in AGAIN else None
+    if lower in SAY_AGAIN:
+        before = brain.last_reply
+        return lambda: before or "I haven't said anything yet."
     if job := _search(brain, text):
         return job
     for pattern, answer in STATUS:
@@ -265,7 +272,8 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         lambda: system.dark_mode(True))
     add("light mode|turn on light mode|switch to light mode|turn off dark mode|disable dark mode",
         lambda: system.dark_mode(False))
-    add("show desktop|show the desktop|show me the desktop|minimise everything"
+    add("show desktop|show the desktop|show me the desktop|show my desktop"
+        "|minimise everything"
         "|minimize everything|minimise all|minimize all|go to desktop", system.show_desktop)
     add("what's open|what is open|list windows|which windows are open|what windows are open",
         _windows)
@@ -322,6 +330,9 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         brain.save_clipboard)
     add("clear my clipboard|clear the clipboard|empty the clipboard",
         lambda: (clips.clear(), "Cleared.")[1])
+    add("undo|undo that|undo it|undo this", lambda: _undo(brain))
+    add("empty the recycle bin|empty my recycle bin|empty recycle bin|empty the bin"
+        "|empty the trash", lambda: _empty_bin(brain))
     add("undo the move|undo that move|undo the last move|undo move|put it back|put them back"
         "|move it back|move them back", brain.filing.undo)
     add("what are my reminders|show my reminders|reminders|my reminders|my timers"
@@ -433,7 +444,29 @@ def _lock(brain, m):
 
 
 def _sleep(brain, m):
-    return lambda: system.power("sleep")
+    if re.search(LAPTOP, m[0], re.I):
+        return lambda: system.power("sleep")
+
+    def run():  # it may have been said to the companion and not about the laptop
+        if brain.approve(Approval("Put the laptop to sleep?", "Your programs stay open.",
+                                  always_ask=True)):
+            return system.power("sleep")
+        return "All right, it stays on."
+    return run
+
+
+def _empty_bin(brain) -> str:
+    if brain.approve(Approval("Empty the Recycle Bin?", "What is in it cannot be brought back.",
+                              always_ask=True)):
+        return system.empty_bin()
+    return "All right, I left it as it is."
+
+
+def _undo(brain) -> str:
+    """The files if I just moved them, else whatever was done in the window in front."""
+    if "undo the move" in brain.last_reply:
+        return brain.filing.undo()
+    return _shortcut(brain, "ctrl+z")
 
 
 def _arrange(brain, m):
@@ -499,7 +532,8 @@ def search_for(text: str) -> tuple[str, str, str] | None:
 
 
 def _search(brain, text: str) -> Callable[[], str] | None:
-    if not (found := search_for(text)):
+    found = search_for(text)
+    if not found or AND_THEN.search(found[0]):
         return None
     words, site, browser = found
 
