@@ -6,6 +6,7 @@ approval, nothing happens until the user accepts exactly what the approval shows
 
 from __future__ import annotations
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -316,7 +317,8 @@ class Toolbox:
             else:
                 text, ok, outcome = plan.run(), True, "done"
                 if self.done:
-                    self.done(name, arguments, text)
+                    with contextlib.suppress(Exception):  # only notes: the job itself is done
+                        self.done(name, arguments, text)
                 if name == "send_whatsapp" and self.met:
                     self.met(str(arguments.get("person", "")))
         except ToolError as error:

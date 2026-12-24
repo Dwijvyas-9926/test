@@ -120,7 +120,8 @@ EVERYDAY_FILES = {".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf", ".t
                   ".odt", ".rtf", ".png", ".jpg", ".jpeg"}  # what opens them is not in question
 ALL_SORTS = {"chrome", "msedge", "firefox", "brave", "opera", "explorer", "whatsapp",
              "applicationframehost", "searchhost", "windowsterminal", "cmd", "powershell",
-             "python", "pythonw"}  # what these show says little about what belongs together
+             "python", "pythonw", "spotify", "discord", "telegram", "slack", "teams", "ms-teams",
+             "outlook", "olk", "zoom", "steam"}  # says little about what belongs together
 BACKGROUND = re.compile(
     r"[ ,]*(?:(?:and|but) )?(?:please )?(?:(?:do|run) (?:it|that|this|all of (?:it|that|this)) )?"
     r"in (?:the )?(?:bg|background)[ .!]*$|^in (?:the )?(?:bg|background)[ ,]+", re.I)
@@ -761,9 +762,13 @@ class Brain:
         if shown:
             same = [p for p in self.index.closest(shown) if plain(shown) in (
                 plain(Path(p).name), plain(Path(p).stem))]
-            thing = Links.thing("file", same[0]) if same else Links.thing("work", shown)
-            self.links.together(Links.thing("app", app), thing)
-            self._along(thing)
+            if same:
+                thing = Links.thing("file", same[0])
+            elif plain(re.split(r"\s[-\u2013\u2014|]\s", title)[-1]).startswith(app):
+                thing = Links.thing("work", shown)  # a design that is not a file, as in Fusion
+            if thing:
+                self.links.together(Links.thing("app", app), thing)
+                self._along(thing)
         self._shown = (program, title, thing)
 
     def _along(self, *things: str) -> None:
@@ -790,7 +795,7 @@ class Brain:
             if len(self.toolbox.moved) == 1:
                 self.just_made(self.toolbox.moved[0][1])
             return
-        paths = [given.get("path"), *given.get("paths", []), *given.get("files", []),
+        paths = [given.get("path"), *(given.get("paths") or []), *(given.get("files") or []),
                  *re.findall(r"^(?:Saved|Made) (.+?)\.?$", answer, re.M)]
         things = []
         for path in filter(None, paths):

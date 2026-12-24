@@ -161,4 +161,6 @@ def test_moving_a_file_keeps_its_links(lab):
 def test_private_windows_and_browsers_leave_no_links(lab):
     lab.brain.saw("chrome.exe", "wing.stl - Google Chrome")
     lab.brain.saw("Notepad.exe", "password.txt - Notepad")
+    lab.brain.saw("Spotify.exe", "Daft Punk - One More Time")
+    lab.brain.saw("player.exe", "Some Band - Some Song")
     assert lab.brain.store.rows("SELECT * FROM links") == []
