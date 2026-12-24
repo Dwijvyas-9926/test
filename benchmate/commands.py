@@ -548,10 +548,10 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      lambda b, m: lambda: _last(b, m["person"])),
     (r"what did (?P<person>.+?) (?:last )?(?:say|send|text|write|message)(?: me)?(?: last)?"
      r" (?:on|in) whats ?app", lambda b, m: lambda: _last(b, m["person"])),
-    (r"paste (?:the )?(?:(second|third|fourth|fifth)(?:[ -]last)?|(?:number |item )?(\d+)(?:st|nd"
-     r"|rd|th)?)(?: (?:last )?(?:thing|one|item|text)?(?: (?:that )?i copied)?)?",
-     lambda b, m: _paste(b, int(m[2] or 0) or ["second", "third", "fourth", "fifth"].index(
-         m[1].lower()) + 2)),
+    (r"paste (?:the )?(?:(first|second|third|fourth|fifth)(?:[ -]last)?|(?:number |item )?(\d+)"
+     r"(?:st|nd|rd|th)?)(?: (?:last )?(?:thing|one|item|text)?(?: (?:that )?i copied)?)?",
+     lambda b, m: _paste(b, int(m[2] or 0) or ["first", "second", "third", "fourth", "fifth"].index(
+         m[1].lower()) + 1)),
     (r"paste (?:what|the thing|the text) i (?:had )?copied (?:before|earlier)(?: (?:that|this))?",
      lambda b, m: _paste(b, 2)),
     (r"what did i copy (?:about|with|from) (.+)", lambda b, m: lambda: b.clips.describe(m[1])),
@@ -569,7 +569,8 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      lambda b, m: lambda: b.take_notes(m[1] or "")),
     (r"(?:record|transcribe) (?:this |the |my )?((?:.+ )?(?:lecture|meeting|class|talk|seminar))",
      lambda b, m: lambda: b.take_notes(m[1])),
-    (r"(?:log|journal|log that|log this)[ :,]+(?:that )?(.+)",
+    (r"(?:log|journal|log that|log this)[ :,]+(?!(?:in|out|off|on|me|into)\b)(?:that )?"
+     r"(.+)",
      lambda b, m: lambda: b.log(m[1])),
     (r"write (?:up |a |the |my )*(?:project )?report (?:for|on|about) (?:my |the )?(.+?)"
      r"(?: project)?", lambda b, m: _report(b, m[1])),
@@ -606,6 +607,10 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:summari[sz]e|explain|translate|rewrite|fix|shorten|improve|reply to)(?: the)?"
      r"(?: grammar (?:of|in))? (?:what i copied|my clipboard|the clipboard|the copied text|copied"
      r" text)(?: .+)?", _clipboard_ai),
+    (r"copy (?:all )?(?:the )?(?:text|words|writing|code|error)(?: that is| that's)? (?:from|on|in"
+     r"|of) (?:this|the|my) (?:picture|image|photo|screen|window|video|page|pdf|error|app|program)",
+     lambda b, m: b.copy_seen),
+    (r"([\d.]+ ?(?:%| percent) of [\d.,]+)", _sum),
     (r"(?:what(?:'s| is)|calculate|how much is|work out) ([\d(].*)", _sum),
     (r"([\d(][\d\s.+*/()^%x-]*)", _sum),
     (COMMAND.pattern, _move),

@@ -42,7 +42,7 @@ _add("rotation", ("rpm", 2 * math.pi / 60), ("rad/s|radians per second", 1),
 _add("data", ("byte", 1), ("kb|kilobyte", 1e3), ("mb|megabyte", 1e6), ("gb|gigabyte", 1e9),
      ("tb|terabyte", 1e12), ("kib", 1024), ("mib", 1024 ** 2), ("gib", 1024 ** 3))
 _add("time", ("second|sec|s", 1), ("minute|min", 60), ("hour|hr|h", 3600), ("day", 86400),
-     ("week", 604800), ("ms|millisecond", 1e-3))
+     ("week", 604800), ("year", 31536000), ("ms|millisecond", 1e-3))
 UNITS |= {
     "c": ("heat", 1, 273.15), "celsius": ("heat", 1, 273.15), "centigrade": ("heat", 1, 273.15),
     "f": ("heat", 5 / 9, 459.67 * 5 / 9), "fahrenheit": ("heat", 5 / 9, 459.67 * 5 / 9),

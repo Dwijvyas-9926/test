@@ -206,3 +206,13 @@ def test_spoken_labels_find_the_button():
     assert box.named("file menu") == 1
     with pytest.raises(ControlError):
         box.named("print")
+
+
+@pytest.mark.parametrize("said", [
+    "log out", "log in to github", "log me in to amazon", "cut it in half", "watch this video",
+    "transfer money to ravi", "move on to the next song", "what is the current price of a pi 5",
+    "how many moons does jupiter have", "save it as pdf", "read the last email from sam",
+])
+def test_these_are_left_to_the_ai(make_brain, said):
+    from benchmate.commands import find
+    assert find(make_brain(), said) is None

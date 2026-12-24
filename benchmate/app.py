@@ -98,6 +98,7 @@ class App:
         self._downloading = False
         self._next_aloud = False
         self._voice_lock = threading.Lock()
+        self.greeted = threading.Event()  # the page is there and has asked for its contents
         self.shell = None  # the windows, when there are any
         self.brain = Brain(config, self._emit)
 
@@ -129,6 +130,7 @@ class App:
         return getattr(self, name)(*arguments)
 
     def hello(self) -> dict:
+        self.greeted.set()
         return {
             "version": __version__, "ready": self.config.ready, "name": self.config.name,
             "wake": self.config.wake_words[0] if self.config.wake_words else "",

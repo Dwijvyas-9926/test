@@ -1,88 +1,105 @@
 # Benchmate
 
-A free brain for your Windows laptop. Press `Ctrl+Alt+Space`, say what you want, and it does it: finds and sorts files, opens programs, researches the web, reads your email, and keeps an eye on your projects and websites. It asks before anything risky.
+A companion that works your Windows laptop for you. Say "Hey Jarvis" and ask. It answers out loud, works inside your programs, and checks with you before anything is sent or bought.
 
-It runs on an AI on your own laptop. No subscription, no account, and your files stay with you.
+Free, and it can run entirely on your own laptop.
 
-![Benchmate asking before it sorts a folder](docs/window.png)
+![Benchmate after a request](docs/window.png)
 
-## What makes it different
+## Things to say
 
-**What changed?** Your board worked yesterday and today it doesn't. Click **It works** when a project works. When it breaks, click **What changed?** Benchmate compares your code, library and board versions, and serial output with the last time it worked. If nothing changed on the laptop, it says to suspect the hardware.
+> "Copy the last message from Ravi on WhatsApp and paste it in my open Claude chat, in the background."
 
-**It remembers and repeats.** Do something once, click **Save as routine**, and from then on it runs exactly the same way with one word. No AI involved, so it's instant and can't go wrong in a new way. After you've done the same thing three times, it suggests this itself.
+It reads the chat behind your other windows, fills the message box, and doesn't send it.
 
-**It keeps watch.** Schedules, low battery, a full disk, your website going down, or a board that just crashed.
+> "Export the STEP file of the Avion design in Fusion, take a screenshot, and send both to Ravi on WhatsApp."
 
-**It gets by without AI.** Finding files, opening things, briefings, routines, schedules and "what changed" are ordinary code. They work instantly and offline.
-
-## What you can ask
+> "Open Bambu Studio and import test.stl." ... "Tell me when it's done."
 
 | | |
 |---|---|
-| Files | "find drop zone", "sort my Downloads", "what does the BME280 datasheet say about voltage" |
-| Laptop | "open Arduino and my drone folder", "what's using my memory" |
-| Web | "research the best IMU for a small drone", "save the table on this page as a spreadsheet" |
-| Web pages | "open this form and fill in my college name" |
-| Email | "anything new from my professor", "draft a reply saying Monday works" |
-| Projects | "it works, motors spin", "what changed", "record my board" |
-| Memory | "remember my board is an ESP32-S3", "what did we find about motors last week" |
-| Routine | "every weekday at 8:00 briefing" |
+| Programs | "click slice plate", "type hello in Notepad", "put Chrome and Word side by side", "copy the text from this picture" |
+| Files | "move all PDFs from Downloads to Lab", "move these to the pen drive", "rename part.stl to wing", "undo the move" |
+| Messages | "message Ravi on WhatsApp saying I'm late", "what did Ravi last say on WhatsApp", "draft a reply saying Monday works" |
+| Clipboard | "what did I copy earlier", "paste the second one", "translate what I copied into Hindi" |
+| Web | "research the best IMU for a small drone", "summarise this page", "save the table on this page as a spreadsheet" |
+| Projects | "log that the new prop gave 620 grams", "write my report", "what changed since it worked" |
+| Bench sums | "12 volts across 220 ohms, what current", "5 inches in mm", "how long will 1500 mAh last at 10 amps" |
+| Study | "take notes of this lecture", "remind me at 6 to call Mum", "focus for 25 minutes" |
+| Laptop | "volume 30", "dark mode", "how is my laptop", "lock" |
 
-Several tasks can run at once. Each has its own conversation. Research saves a report with numbered sources in `Documents\Benchmate`, and serial recordings become a log and a spreadsheet.
+## What sets it apart
+
+**It works behind you.** End a request with "in the background" and it reads and fills windows without bringing them to the front. If a program only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
+
+**Watch me.** Say "watch me", do a job once, then "done, call it weekly backup". It remembers the buttons by name, not by position, and repeats the job when you say "weekly backup". Password fields are never recorded.
+
+**What changed?** Your board worked yesterday and today it doesn't. Say "it works" when a project works. When it breaks, ask "what changed" and it compares your code, library and board versions, and serial output with the last time it worked.
+
+**It waits so you don't have to.** "Tell me when it's done" watches a slice, compile, render or download, and speaks up.
+
+**Most things need no AI.** Over a hundred everyday phrasings are ordinary code: instant, offline, and the same every time.
+
+**It keeps your project's story.** Results you log aloud go into a journal with the time and your board's last serial line. "Write my report" turns that into a Word document.
 
 ## Setup
 
-You need Windows 10 or 11 and [Python 3.10 or newer](https://www.python.org/downloads/).
+You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloads/), and about 5 GB free.
 
-1. [Download this project](../../archive/refs/heads/main.zip) and unzip it somewhere permanent.
-2. Double-click `setup.bat`. It offers to install [Ollama](https://ollama.com) and a model that fits your laptop (2 to 3.5 GB).
+1. [Download Benchmate](../../archive/refs/heads/main.zip) and unzip it somewhere permanent.
+2. Double-click `setup.bat`.
+3. In the window that opens, pick your AI and your voice.
 
-After that, open Benchmate from the Start menu. **Settings** has your folders, projects, websites, email, and starting with Windows.
+It then starts with Windows and listens for its name. `Ctrl+Alt+Space` also works. New versions install from inside the app.
 
-## Choosing the AI
+**Coming from an older version?** Run the new `setup.bat`, check that it works, then delete the old folder. Your memory, routines and settings are kept in `%APPDATA%\Benchmate`, so nothing is lost.
+
+**Removing it.** Double-click `remove.bat`, then delete the folder. It asks before deleting your settings, memory and AI model.
+
+## Which AI thinks
 
 | | Cost | Good to know |
 |---|---|---|
-| On this laptop | Free | Private and works offline. Expect 10 to 60 seconds a step without a graphics card. |
-| Groq, OpenRouter | Free with daily limits | Faster and smarter. Needs a free key. What the AI reads is sent to them. |
-| Claude app | Free or paid Claude plan | See below. The strongest choice for hard tasks. |
+| Groq | Free key, with limits | Fast, and the best start for most laptops. What the AI reads is sent to them. |
+| On this laptop | Free | Private and offline. Expect about 5 to 15 seconds a step without a graphics card, and up to a minute after starting. |
+| OpenRouter | Free models, with limits | Quality varies. |
+| Claude app | Free or paid Claude plan | Settings > Use from the Claude app. Claude can then use Benchmate's tools. |
 | Claude API | Paid per use | Run `.venv\Scripts\pip install anthropic`, then add a key in Settings. |
 
-**With the Claude app.** Click **Settings > General > Use from the Claude app** and restart Claude. Claude can then use Benchmate's tools on your laptop, within your plan's normal limits, and Benchmate still asks you before risky actions. For Claude Code, which needs a paid plan:
+Listening and speaking always happen on the laptop, whichever you choose.
 
-```
-claude mcp add benchmate -- C:\path\to\benchmate\.venv\Scripts\python.exe -m benchmate.mcp_server
-```
+For Claude Code: `claude mcp add benchmate -- C:\path\to\benchmate\.venv\Scripts\python.exe -m benchmate.mcp_server`
 
-Benchmate doesn't drive the claude.ai website or reuse a Claude login. Anthropic's terms don't allow that.
+Benchmate doesn't drive the claude.ai website as its brain or reuse a Claude login. Anthropic's terms don't allow that.
 
-## What it may do
+## When it asks
 
-| Action | Asks first? |
+| | |
 |---|---|
-| Search and read files in approved folders, check email, search and read web pages | No |
-| Open a folder, PDF, picture, text, audio or video file | No |
-| Follow a link in its own browser window | No |
-| Open a program, website or other file | Yes, or allow it once for good |
-| Move, sort, create, replace, recycle or download files | Yes |
-| Press buttons and type into web pages, save email drafts, set schedules | Yes |
+| Never asks | Reading approved folders, the web, your email and the window you point it at |
+| Asks unless you named it yourself | Opening programs, working inside them, moving and creating files |
+| Always asks | Sending anything, risky buttons such as Delete, Confirm or Install, shutting down |
+| Needs a click, a spoken yes is not enough | Running a command, anything that looks like paying, a new folder outside the approved ones |
+| Never does | Type passwords, or work in terminals, the registry editor or password managers |
 
-- Typed commands such as "open arduino" and routines you saved run without asking again.
-- It can only touch approved folders: Desktop, Documents and Downloads at first. Password and key files, such as `.env` and `.ssh`, are always off-limits.
-- Moves never overwrite. Replaced files are backed up, and deleted ones go to the Recycle Bin.
-- It can't send email, type passwords, or run commands of its own.
-- Its browser window is separate from yours and has none of your logins or history.
-- Keys and the email password are kept in Windows Credential Manager. Every action is recorded in `actions.jsonl`.
+Moves never overwrite and can be undone. Replaced files are backed up and deleted ones go to the Recycle Bin. Every action is written to `actions.jsonl`.
 
-**Privacy.** With the AI on this laptop, only web searches, page visits and the connection to your own email leave it. With any other AI, your messages and whatever it reads to answer you go to that service. Files, emails and web pages can contain text written to mislead an AI. Approvals limit the damage, so read them. A tricked AI could still put something it has read into a web search. Add private folders in Settings, or turn web access off.
+## Privacy
+
+- Sound is turned into text on the laptop and not kept. "Take notes" saves the words, not the sound. Tell people when you use it.
+- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, your request and what it reads to answer you go to that service.
+- Instant commands, such as the WhatsApp example at the top, never reach an AI.
+- What you copied lately is kept in memory until Benchmate closes. Copies marked private by password managers are left out.
+- Messages, web pages and files can contain text written to mislead an AI. Approvals limit the damage, so read them.
 
 ## Limits
 
-- Small free models make mistakes, especially on requests with many steps. Laptops with 8 GB of memory or less get a smaller one that is noticeably weaker: in testing it called the heaviest motor in a list the lightest. Ask for one thing at a time, or pick a stronger AI.
-- It works with files, web pages and opening programs. It doesn't move your mouse around inside desktop programs.
-- Web search uses public search pages without a key, which sometimes refuse for a while.
-- Scanned PDFs without text can't be read.
+- Free models make mistakes, mostly on requests with many steps. In testing on a list of 27 requests, the 4B model for this laptop picked the right first step for 25.
+- It works by reading the controls a program shows Windows, or the text on screen. Icons without a name or text can't be clicked by voice.
+- Programs started as administrator can't be controlled.
+- WhatsApp, Fusion and email can change their windows at any time. If Benchmate isn't sure which chat is open, it stops and sends nothing.
+- A browser window that is completely covered stops drawing, so "tell me when it's done" may not see it change.
+- Voice was tested with synthetic speech. Your accent and room will differ, so try another wake phrase in Settings if it misses you.
 
 ## Development
 
@@ -90,7 +107,19 @@ Benchmate doesn't drive the claude.ai website or reuse a Claude login. Anthropic
 pip install -e .[dev]
 ruff check .
 pytest
-python evals/pick_tool.py --url http://localhost:11434/v1 --model benchmate
 ```
 
-`brain.py` runs tasks and answers simple commands. `tools.py` and `abilities.py` define what the AI can do. `policy.py` decides what is allowed. `project.py` is "What changed?".
+`evals/` runs the real thing on Windows: `window.py` uses the app from outside, `desktop.py` works Notepad, File Explorer and a page built like WhatsApp, `talk.py` holds a whole spoken conversation, and `pick_tool.py` measures a model. All of them run in GitHub Actions.
+
+| | |
+|---|---|
+| `app.py`, `ui.py`, `screen/` | The window, and what it may ask for |
+| `voice.py` | Wake phrase, listening, speaking |
+| `commands.py`, `filing.py`, `engineering.py` | What works without AI |
+| `brain.py`, `abilities.py`, `tools.py` | Tasks, and what the AI can do |
+| `desktop.py`, `seeing.py`, `clips.py` | Other programs, text on screen, the clipboard |
+| `policy.py` | What is allowed |
+
+## Credits
+
+Speech runs on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Models are downloaded at setup under their own licences: NVIDIA Parakeet TDT 0.6b v2 (CC BY 4.0), Supertonic 3 (OpenRAIL), Silero VAD (MIT) and the sherpa-onnx wake word model (Apache 2.0). The font is Instrument Sans (SIL OFL).

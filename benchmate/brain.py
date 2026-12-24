@@ -85,6 +85,9 @@ DOMAIN = re.compile(
 BACKGROUND = re.compile(
     r"[ ,]*(?:(?:and|but) )?(?:please )?(?:(?:do|run) (?:it|that|this|all of (?:it|that|this)) )?"
     r"in (?:the )?(?:bg|background)[ .!]*$|^in (?:the )?(?:bg|background)[ ,]+", re.I)
+THIS_JOB = re.compile(r"\b(it|this|that|print|slic\w+|render\w*|export\w*|import\w*|upload\w*"
+                      r"|compil\w+|build|install\w*|updat\w+|copy\w*|sav\w+|simulation|conver\w+"
+                      r"|process\w*|job|task|scan|test|code|program|sketch|video|file)\b", re.I)
 WORKS = re.compile(r"(?:it works|works now|it'?s working)(?:[ ,:-]+(.+))?", re.I)
 FIND = re.compile(r"(?:find|where is|where are|locate) (?:my |the )?(.+)", re.I)
 IN_BROWSER = re.compile(rf"(\S+) (?:in|on|with) ({'|'.join(windows.BROWSERS)})", re.I)
@@ -456,6 +459,17 @@ class Brain:
         text = "\n".join(line for line, _ in seeing.read(clips.picture()))
         return text or f"{clip} I see no text in it."
 
+    def copy_seen(self) -> str:
+        """Copy the text that is visible in the window in front, even inside a picture."""
+        title = self.desktop.use_front()
+        self.step(f"reading {title[:60]}")
+        front = system.windows_open()[0][0]
+        text = "\n".join(line for line, _ in seeing.read(seeing.window(front)))
+        if not text:
+            raise ToolError(f"I see no text in {title}.")
+        clips.write(text)
+        return f"Copied {len(text.split())} words from {title[:60]}."
+
     def save_clipboard(self) -> str:
         clip = clips.read()
         if clip.kind == "empty":
@@ -587,6 +601,9 @@ class Brain:
             fits = [w for w in everything if any(
                 len(p) > 3 and p in f"{w[1]} {w[2]}".lower()
                 for p in re.findall(r"\w+", what.lower()))]
+            if not fits and what and not THIS_JOB.search(what):
+                raise ToolError(f"I see no window for {what}. Open it, or say \"tell me when "
+                                "it's done\" with it in front.")
             handle, title, program = (fits or everything)[0]
             self.desktop.find_exactly((handle, title, program))
             eyes = Desktop()  # its own, so other work can go on meanwhile

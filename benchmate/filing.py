@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 COMMAND = re.compile(
     r"(?P<verb>move|shift|transfer|copy|cut) (?P<what>.+?)(?: from (?P<source>.+?))?"
-    r" (?:in ?to|to|inside|in) (?P<target>.+)", re.I)
+    r" (?:in ?to|to|inside) (?P<target>.+)", re.I)
 THESE = re.compile(r"(?:this|these|it|them|that|those|(?:the )?selected|(?:the |my )?selection)"
                    r"(?: (?:files?|folders?|items?|ones?|things?))?", re.I)
 NEWEST = re.compile(r"(?:the |my )?(?:last|latest|newest|most recent)(?: (?P<count>\d+))?"
@@ -138,7 +138,9 @@ class Filing:
 
     def _thing(self, text: str, source: Path | None) -> Path:
         folder_meant = bool(re.search(r" (?:folder|directory)$", text, re.I))
-        name = re.sub(r" (?:file|model|document)$", "", _place_name(text), flags=re.I)
+        folder_meant = folder_meant or bool(re.match(r"(?:the |my )?folder ", text, re.I))
+        name = re.sub(r"^(?:file|folder) | (?:file|model|document)$", "", _place_name(text),
+                      flags=re.I)
         policy = self.brain.policy
         if re.search(r"[\\/]", name):
             path = policy.check_change(name)

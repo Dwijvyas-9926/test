@@ -33,6 +33,13 @@ jobs:
       - run: python evals/desktop.py
         if: always()
         timeout-minutes: 8
+      - name: Remove it again
+        if: always()
+        shell: cmd
+        run: |
+          python -c "from benchmate import windows, vault; windows.start_with_windows(True); vault.save('groq', 'test')"
+          (echo y& echo y) | python -m benchmate.remove
+          python -c "from benchmate import windows, vault, config; import os; p = os.path.join(os.environ['APPDATA'], 'Benchmate'); assert not windows.starts_with_windows() and not vault.get('groq') and not os.path.exists(p), p; print('PASS removed')"
 
   # A whole spoken conversation with the real voice files.
   voice:

@@ -114,7 +114,10 @@ class Shell:
         self.webview.start(self._started, icon=str(icon))
 
     def _started(self) -> None:
+        self.app.greeted.wait(8)  # the window comes first, then the work in the background
         self.app.start()
+        if windows.starts_with_windows():  # maybe with an older copy, from another folder
+            windows.start_with_windows(True)
         self._tray()
         try:
             windows.listen_for_hotkey(self.app.config.hotkey, self._hotkey)
