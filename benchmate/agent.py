@@ -8,6 +8,7 @@ from datetime import datetime
 
 from .stopping import Stopped
 from .tools import Approval, Result, Toolbox
+from .workshop.labels import Evidence
 
 SYSTEM = """\
 You are Benchmate, the user's companion and the brain of their Windows laptop. You work in \
@@ -32,6 +33,9 @@ in one call. They answer with what the window shows then. Go on from there with 
 start a program again that is open already, unless the user asks for a new one.
 - Never invent file names, paths, prices, readings or component values. Look them up, or say you \
 don't know. For limits and pinouts, name the document they came from.
+- Work out sums with calculate and look values up with engineering_table or \
+datasheet. Say which numbers \
+you only assume.
 - If a request leaves open who, which or what, and your tools cannot settle it, use ask_user \
 before you act. Don't guess, and don't ask about what you can look up.
 - The user is asked to approve risky actions automatically. Call the tool and don't ask in text. \
@@ -77,6 +81,7 @@ class Agent:
         self.facts = facts
         self.leaves = leaves  # told what is handed to the AI, if it is not on this laptop
         self.told: set[str] = set()
+        self.evidence = Evidence()  # the numbers that are not the AI's own
 
     def ask(self, text: str) -> str:
         """Handle one request from the user and return the reply."""
@@ -89,6 +94,7 @@ class Agent:
         known = "What you know about the user: " + "; ".join(new) + "\n" if new else ""
         whole = f"[{datetime.now():%A %Y-%m-%d %H:%M}]\n{known}{text}"
         self.leaves("your request", len(whole))
+        self.evidence.add(whole)
         return whole
 
     def run_tool(self, name: str, arguments) -> Result:
@@ -101,6 +107,8 @@ class Agent:
         except Stopped:  # the conversation still needs a result for this step
             return Result("The user stopped this step in the middle.", False, "stopped")
         self.leaves(_left(name, arguments), len(result.text))
+        if result.ok:
+            self.evidence.add(result.text)
         if result.ok:
             self.done.append((name, result.again or arguments))
             self.lasting = self.lasting and result.lasting

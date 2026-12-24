@@ -287,11 +287,13 @@ def _engineer(brain, text: str) -> Callable[[], str] | None:
     """Threads, materials, wires, drones, sums with units: answered from tables, at once."""
     about = "\n".join(fact for _, fact in brain.memory.facts())
     for version in dict.fromkeys((text, numbers(text))):
-        if said := spoken.answer(version) or advice.answer(version, about):
+        if said := spoken.answer(version):
             brain.looked_up = version
+            return lambda: said.whole
+        if said := advice.answer(version, about):
             return lambda: said
-        if brain.looked_up and (said := spoken.next_one(version, brain.looked_up)):
-            return lambda: said
+        if brain.looked_up and (more := spoken.next_one(version, brain.looked_up)):
+            return lambda: more.whole
     return None
 
 

@@ -114,7 +114,7 @@ def workbench(brain: Brain, command: str) -> str:
 
 def look_up(question: str) -> str:
     if said := spoken.answer(question):
-        return said
+        return said.whole
     raise ToolError(
         "That is not in the tables. They hold: threads M1.6 to M30 (tap drill, clearance, nut, "
         "key, torque), fits such as 20 mm H7/g6, materials ("

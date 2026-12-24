@@ -911,6 +911,9 @@ def _units_aloud(text: str) -> str:
 def speakable(text: str, limit: int = 260) -> str:
     """What to say aloud for a written answer: short, without paths, links or symbols."""
     text = re.sub(r"\n\s*Sources\n.*", "", text, flags=re.S)
+    text = re.sub(r"(?m)^Basis: .*$", "", text)  # to be read, not to be heard each time
+    text = re.sub(r"(?m)^Not checked(?: in the document)?: .*$", "I have not checked all of "
+                                                                 "these numbers.", text)
     text = re.sub(r"https?://(?:www\.)?([^/\s]+)\S*", r"\1", text)
     path = r"(?:(?<!\w)[A-Za-z]:(?=[\\/])|\\|(?<!\w)/)[^\n:*?\"<>|]*[\\/]([^\\/\n:*?\"<>|]+)"
     text = re.sub(path, r"\1", text)

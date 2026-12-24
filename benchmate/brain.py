@@ -70,6 +70,7 @@ from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
+from .workshop import labels
 from .workshop import tools as workshop_tools
 from .workshop.bench import Bench
 
@@ -315,6 +316,8 @@ class Brain:
                     except AgentError as error:
                         raise stuck or error from None
                     cut = task.stop.is_set()
+                if not cut:
+                    reply = self._labelled(task, reply, labels.for_an_expert(text, reply))
                 self.last_reply = reply
                 at, stopped, requests = self.unfinished
                 cut = cut or bool(self.left) or reply.rstrip().endswith("Stopped.")
@@ -340,6 +343,13 @@ class Brain:
                 self._here.task = None
                 task.busy = False
                 self.emit("idle", task.id, None)
+
+    def _labelled(self, task: Task, reply: str, line: str) -> str:
+        """The answer with one more line, which is also spoken if the answer was."""
+        if not line:
+            return reply
+        self.emit("text", task.id, f"\n{line}")
+        return f"{reply.rstrip()}\n{line}"
 
     def _as_before(self, text: str) -> str | None:
         """Do it the way that worked before, without asking the AI. None if there is none."""
@@ -519,7 +529,10 @@ class Brain:
             if self.toolbox.tools[name].repeatable
         ]
         self._habit(text, task.steps)
-        return reply
+        if task.stop.is_set():
+            return reply
+        return self._labelled(task, reply, labels.from_ai(
+            reply, task.agent.evidence, task.agent.done))
 
     def _client(self):
         with self._ai_lock:
@@ -569,7 +582,7 @@ class Brain:
         name = [f"Their name is {self.config.name}"] if self.config.name else []
         way = self.memory.similar_way(text)
         titles = self.config.provider == "local"  # another service is not told what windows show
-        return (name + [state.summary()] + self.memory.facts_for(text)
+        return (name + [state.summary(titles)] + self.memory.facts_for(text)
                 + self.links.facts(text, titles) + self.context.for_ai(text, titles)
                 + self._pointed_at(text)
                 + ([way] if way else []))

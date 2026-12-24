@@ -407,7 +407,43 @@ TOPICS: tuple[Callable[[str], str | None], ...] = (
     _battery, _i2c, _board, _formula)
 
 
-def answer(text: str) -> str | None:
+# How sure each kind of answer is
+BASIS = {
+    _weight: "calculated, with the usual density",
+    _fit: "standard table (ISO 286)",
+    _bearing: "standard table",
+    _material: "typical datasheet values. Your part can differ",
+    _wire: "calculated, with the usual limits for copper wire in air",
+    _resistor: "calculated",
+    _divider: "calculated",
+    _trace: "calculated (IPC-2221)",
+    _flight: "calculated, with assumed losses. Measure one flight to be sure",
+    _battery: "calculated, with typical cell voltages",
+    _i2c: "the usual addresses. Check the datasheet of your board",
+    _board: "from the maker's documents. Check the print on your board",
+    _formula: "textbook formula",
+}
+
+
+class Said(str):
+    """An answer that knows how sure it is."""
+    basis = ""
+
+    @property
+    def whole(self) -> str:
+        return f"{self}\nBasis: {self.basis}." if self.basis else str(self)
+
+
+def _basis(topic, said: str) -> Said:
+    out = Said(said)
+    out.basis = BASIS.get(topic, "")
+    if topic is _thread:
+        out.basis = ("calculated for steel screws, with assumed friction" if "N·m" in said
+                     else "standard table (ISO metric, or UN for inches)")
+    return out
+
+
+def answer(text: str) -> Said | None:
     """The answer to an engineering question, or None if this is not one that is understood."""
     if len(text) > 200:
         return None
@@ -415,11 +451,12 @@ def answer(text: str) -> str | None:
     for topic in TOPICS:
         try:
             if said := topic(low):
-                return said
+                return _basis(topic, said)
         except Unclear:
             continue
     try:  # as written, because MW is not mW
-        return _worked(text.strip(" ?."))
+        said = _worked(text.strip(" ?."))
+        return Said(said) if said else None
     except (Unclear, OverflowError, ZeroDivisionError):
         return None
 

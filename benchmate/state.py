@@ -51,12 +51,22 @@ def programs() -> list[str]:
     return list(dict.fromkeys(filter(None, out)))
 
 
+def windows_named() -> list[str]:
+    """The open windows with their titles, for the AI on this laptop only."""
+    out = []
+    for _, title, program in system.windows_open():
+        name = re.sub(r"\.exe$", "", program, flags=re.I)
+        name = NAMES.get(name.lower(), name)
+        out.append(f"\"{title[:70]}\" in {name}" if title and name else title or name)
+    return list(dict.fromkeys(filter(None, out)))
+
+
 def free_space() -> int:
     return psutil.disk_usage(Path.home().anchor).free // 10**9
 
 
-def summary() -> str:
-    """One line for the AI."""
+def summary(titles: bool = False) -> str:
+    """One line for the AI. titles: what the windows are called, which can be private."""
     parts = [f"{datetime.now():%A %d %B %Y, %H:%M}"]
     if power := battery():
         parts.append(f"battery {power[0]}%, {'charging' if power[1] else 'not charging'}")
@@ -69,7 +79,7 @@ def summary() -> str:
         pass
     if free_space() < 10:
         parts.append(f"only {free_space()} GB of disk space free")
-    if there := programs():
+    if there := windows_named() if titles else programs():
         parts.append(f"in front: {there[0]}")
         if there[1:]:
             parts.append(f"also open: {', '.join(there[1:12])}")

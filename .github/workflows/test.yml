@@ -114,6 +114,26 @@ jobs:
           "solid t`nfacet normal 0 0 1`nouter loop`nvertex 0 0 0`nvertex 20 0 0`nvertex 0 20 0`nendloop`nendfacet`nfacet normal 0 -1 0`nouter loop`nvertex 0 0 0`nvertex 0 0 20`nvertex 20 0 0`nendloop`nendfacet`nfacet normal -1 0 0`nouter loop`nvertex 0 0 0`nvertex 0 20 0`nvertex 0 0 20`nendloop`nendfacet`nfacet normal 1 1 1`nouter loop`nvertex 20 0 0`nvertex 0 0 20`nvertex 0 20 0`nendloop`nendfacet`nendsolid t" | Out-File -Encoding ascii test.stl
           python evals/desktop.py --program "C:\Program Files\Bambu Studio\bambu-studio.exe" --keys ctrl+i --file "$PWD\test.stl"
 
+  # Boxes from circuit boards, sliced by the real Bambu Studio and checked by the real KiCad.
+  bench:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: slice, program: Bambulab.Bambustudio}
+          - {part: kicad, program: KiCad.KiCad}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: winget install --id ${{ matrix.program }} --silent --disable-interactivity --accept-source-agreements --accept-package-agreements
+      - run: python evals/bench.py ${{ matrix.part }}
+
   # Real search engines and a real model. The internet has bad days, so these never block.
   web:
     runs-on: windows-latest
