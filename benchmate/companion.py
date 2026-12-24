@@ -38,6 +38,7 @@ FACTS = (  # what people say about themselves that is worth keeping
     r"i (?:prefer|always use|usually use|like to use|live in|work at|study at) [^?]{2,120}",
     r"(?:call me|my name is) [\w' -]{2,30}",
 )
+DO = "Do: "  # in front of what is to be done, not told, when its time comes
 PRIVATE = re.compile(r"password|passcode|\bpin\b|otp|cvv|card number|account number|secret|api key",
                      re.I)
 HIDDEN = re.compile(r"inprivate|incognito|private browsing|password|bank", re.I)
@@ -300,6 +301,8 @@ class Companion:
             if at <= time.time():
                 self.cancel_reminder(number)
                 late = time.time() - at > 300
+                if late and text.startswith(DO):  # not hours later, when nobody expects it
+                    text = f"I did not {text.removeprefix(DO)}, as I was not running then."
                 out.append(text + (f" (this was for {said(datetime.fromtimestamp(at))})"
                                    if late else ""))
         return out

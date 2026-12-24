@@ -51,7 +51,8 @@ UNITS |= {
 CONVERT = re.compile(
     r"(?:convert |what(?:'s| is) |how (?:much|many) is )?(-?[\d.,]+) ?(.+?) (?:in|to|into|as) (.+)",
     re.I)
-MANY = re.compile(r"how many (.+?) (?:are |is )?(?:there )?(?:in|per) (-?[\d.,]+|an?) ?(.+)", re.I)
+MANY = re.compile(r"how many (.+?) (?:(?:are |is )?(?:there )?(?:in|per)|is|are) (-?[\d.,]+|an?)"
+                  r" ?(.+)", re.I)
 QUANTITY = re.compile(
     r"(-?\d+(?:\.\d+)?) ?(k|m|u|µ|milli|micro|kilo)?-? ?(volts?|v|amps?|a|amperes?|ohms?|Ω|watts?|w"
     r"|mah|wh|minutes?|c)\b", re.I)
@@ -71,8 +72,16 @@ def neat(value: float) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
+def whole(text: str) -> str:
+    """1 1/2 inch is 1.5 inch."""
+    def number(m: re.Match) -> str:
+        return f"{float(m[1] or 0) + float(m[2]) / float(m[3]):.10g}" if float(m[3]) else m[0]
+    return re.sub(r"(?<![\d.,/])(?:(\d+)(?: and | |-))?(\d{1,2})/(\d{1,3})(?![\d/.])"
+                  r"(?= ?(?:inch|in\b|\"))", number, text)
+
+
 def convert(text: str) -> str | None:
-    text = text.strip(" ?.")
+    text = whole(text.strip(" ?."))
     if m := MANY.fullmatch(text):
         amount, source, target = 1.0 if m[2] in ("a", "an") else _number(m[2]), m[3], m[1]
     elif m := CONVERT.fullmatch(text):

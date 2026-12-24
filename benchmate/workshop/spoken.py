@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Callable
 
-from . import flight, formulas, problems, sizing, tables
+from . import flight, formulas, problems, sizing, tables, trouble
 from .quantities import Unclear, neat, quantity, work_out
 
 FILLER = set("""a an the of for to in on at is are was be do does did i we you it its me my our this
@@ -460,6 +460,10 @@ def answer(text: str) -> Said | None:
             said = Said(found[0])
             said.basis = found[1]
             return said
+    if found := trouble.answer(text):
+        said = Said(found)
+        said.basis = trouble.BASIS
+        return said
     try:  # as written, because MW is not mW
         said = _worked(text.strip(" ?."))
         return Said(said) if said else None

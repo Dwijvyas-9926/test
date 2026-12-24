@@ -58,6 +58,13 @@ h1, h2, h3, p, ul { margin: 0; padding: 0; }
 .sheet li:last-child { border-bottom: 1px solid var(--line); }
 .sheet span { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
 .sheet button, .sheet b { font-weight: 480; text-align: left; padding: 10px 0; min-height: 44px; overflow-wrap: anywhere; }
+#find-help { margin-top: 18px; }
+.asks { list-style: none; margin-top: 8px; }
+.asks li { border-top: 1px solid var(--line); padding: 9px 0 10px; }
+.asks li:last-child { border-bottom: 1px solid var(--line); }
+.asks button { display: block; font-weight: 480; text-align: left; overflow-wrap: anywhere; padding: 3px 0; }
+.asks span { color: var(--muted); font-size: 15px; }
+.asks button:hover { color: var(--accent); }
 .sheet button:hover { color: var(--accent); }
 .sheet button:focus-visible { outline-offset: -2px; }
 .log { position: relative; flex: 1 0 auto; --gutter: 80px; }
@@ -238,6 +245,7 @@ body.bar { background: var(--surface); overflow: hidden; }
     <button data-page="today">Today<span class="count" id="count"></span></button>
     <button data-page="memory">Memory</button>
     <button data-page="routines">Routines</button>
+    <button data-page="help">Help</button>
     <button data-page="settings">Settings</button>
     <div class="foot" id="status" aria-live="polite"></div>
   </nav>
@@ -430,6 +438,7 @@ const on = {
   hotkey(e) { state.hello.hotkey = e.keys; paintVoice(); },
   stop_key(e) { state.hello.stop_key = e.keys; },
   update(e) { state.hello.newer = e.version; paintStatus(); },
+  page(e) { show(e.name); },
 };
 let early = [];  // events that arrive before the page is ready
 window.receive = events => { if (early) early.push(...events); else for (const e of events) on[e.kind]?.(e); };
@@ -545,6 +554,17 @@ const pages = {
       head("What you work on"), el("p", { className: "lead", textContent: d.timeline ? "I note which window is in front, so you can ask \"where was I?\". Private browser windows are skipped, and it is deleted after 30 days." : "Off. Turn it on in Settings to ask \"where was I?\" and \"what did I do today?\"." }),
       d.timeline && el("button", { className: "link", textContent: "Delete this history", on: { click: async () => { await call("change", "forget_activity", null); toast("Deleted."); } } }),
       head("Always allowed"), list(d.allowed.map(k => [span(k.replace(/^means:(\w+):([^=]+)=(.*)$/, (_, what, said, meant) => `“${said}” means ${meant}`).replace(/^with:(.*)$/, "Open what goes with $1").replace(/^(app|site|work):/, (_, a) => ({ app: "Start ", site: "Open ", work: "Work in " })[a])), remove("allowed_remove", k)]), "Nothing. I ask the first time for each program and site.")];
+  },
+  async help() {
+    const find = el("input", { type: "search", className: "input", id: "find-help", placeholder: "Search, like: print, KiCad, drone", "aria-label": "Search the help", on: { input: () => paint() } }), box = el("div", { className: "tries" }), none = el("p", { className: "lead", role: "status" });
+    const paint = () => {
+      const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = state.hello.help.map(({ topic, others, tries }) => { const about = `${topic} ${others}`.toLowerCase(); return { topic, tries: tries.filter(t => words.every(w => `${about} ${t.join(" ")}`.toLowerCase().includes(w))) }; }).filter(x => x.tries.length);
+      none.textContent = found.length ? "" : "Nothing by that name. Ask in your own words anyway. I may still know it."; none.hidden = !!found.length;
+      box.replaceChildren(...found.map(({ topic, tries }) => el("section", {}, head(topic), el("ul", { className: "asks" }, ...tries.map(([say, does]) => el("li", {}, el("button", { textContent: say[0].toUpperCase() + say.slice(1), title: "Put this in the box", on: { click: () => { $("#text").value = say; $("#text").focus(); } } }), el("span", { textContent: does })))))));
+    };
+    paint();
+    return [el("h1", { textContent: "What you can ask" }), el("p", { className: "lead", textContent: "Say it in your own words, or click one to put it in the box below." }), find, none, box];
   },
   async routines() {
     const d = await call("lists");

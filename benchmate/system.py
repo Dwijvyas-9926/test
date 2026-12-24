@@ -196,14 +196,14 @@ def idle_seconds() -> float:
     return ((ctypes.windll.kernel32.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000
 
 
-def power(action: str) -> str:
+def power(action: str, seconds: int = 20) -> str:
     _require_windows()
     if action == "sleep":
         ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
         return "Good night."
     flag = {"shut down": "/s", "restart": "/r"}[action]
-    subprocess.run(["shutdown", flag, "/t", "20"], check=True)
-    return f"The laptop will {action} in 20 seconds. Say \"cancel shutdown\" to stop it."
+    subprocess.run(["shutdown", flag, "/t", str(seconds)], check=True)
+    return f"The laptop will {action} in {seconds} seconds. Say \"cancel shutdown\" to stop it."
 
 
 def screen_off() -> str:

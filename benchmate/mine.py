@@ -81,6 +81,12 @@ DID = re.compile(r"what (?:did|have) (?:you|we) (?:do|done|work(?:ed)? on) (?P<w
                  r"|satur|sun)day)", re.I)
 IDID = re.compile(r"what did i (?:do|work on)(?: on)? (?P<when>(?:on |last )?(?:mon|tues|wednes"
                   r"|thurs|fri|satur|sun)day)", re.I)
+LOG = r"(?:(?:project |lab )?(?:log|logbook|journal|lab book|diary))"
+LOGGED = re.compile(
+    rf"(?:what did i (?:log|write (?:in|down in) (?:my|the) {LOG})|(?:what(?:'s| is| was) in|show"
+    rf"(?: me)?|read(?: me)?) (?:my|the) {LOG})(?: (?:from|for|of|on))? (?P<when>today|yesterday"
+    r"|(?:on |last )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)", re.I)
+OPEN_LOG = re.compile(rf"open (?:my|the) {LOG}(?: file)?", re.I)
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 EMPTY = {"list": "Your list is clear.", "reminders": "No reminders are set.",
          "timers": "No timer is running.", "notes": "You have no notes yet.",
@@ -99,6 +105,10 @@ def find(brain, text: str) -> Callable[[], str] | None:
         return lambda: day(brain, "tomorrow" in text.lower())
     if match := DID.fullmatch(text) or IDID.fullmatch(text):
         return _did(brain, match["when"].lower(), bool(IDID.fullmatch(text)))
+    if match := LOGGED.fullmatch(text):
+        return lambda: _logged(brain, match["when"].lower())
+    if OPEN_LOG.fullmatch(text):
+        return lambda: _open_log(brain)
     if match := KNOW.fullmatch(text):
         return lambda: _known(brain, match["about"] or match["of"] or "")
     if SHOW.fullmatch(text):
@@ -220,8 +230,29 @@ def _known(brain, about: str) -> str:
     return "\n".join(f"- {f}" for f in facts) or EMPTY["memories"]
 
 
+def _lab(brain) -> str:
+    return brain.project("").folder.name if brain.projects else "Lab"
+
+
+def _logged(brain, when: str) -> str:
+    day, name = datetime.now(), _lab(brain)
+    if when != "today":
+        word = when.split()[-1]
+        day -= timedelta(days=1 if word == "yesterday" else (
+            day.weekday() - DAYS.index(word)) % 7 or 7)
+    return brain.journal.day(name, day) or f"Nothing is in the {name} journal for {when}."
+
+
+def _open_log(brain) -> str:
+    path = brain.journal.path(_lab(brain))
+    if not path.exists():
+        return "The journal is empty. Say \"log\" and what you did to start it."
+    brain.open_there(path)
+    return "Here is your journal."
+
+
 def _log(brain) -> str:
-    name = brain.project("").folder.name if brain.projects else "Lab"
+    name = _lab(brain)
     written = brain.journal.read(name).strip()
     if not written:
         return f"The {name} log is empty. Say \"log\" and what you did to start it."

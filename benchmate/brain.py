@@ -27,6 +27,7 @@ from . import (
     clips,
     commands,
     editing,
+    helping,
     leaving,
     local_ai,
     office,
@@ -48,7 +49,7 @@ from .browser import Browser
 from .chat import ChatAgent, ChatClient, laptop_tools
 from .chats import Message
 from .choosing import LEFT, MOST, Choice, Option, named
-from .companion import HIDDEN, Companion, said
+from .companion import DO, HIDDEN, Companion, said
 from .config import Config, data_dir
 from .context import FAILED, Context
 from .desktop import Desktop
@@ -76,49 +77,7 @@ from .workshop import formulas, labels
 from .workshop import tools as workshop_tools
 from .workshop.bench import Bench
 
-HELP = """\
-Ask for anything in your own words, by voice or typed. These also work instantly, without AI:
-
-find NAME\tfind files by name or contents
-open NAME\topen a folder, program, file or web address
-speak faster, change your voice to Nora\tchange how I sound
-open Chrome and search for X, search X on YouTube\tsearch in your browser
-volume 30, next song, dark mode, lock\tcontrol the laptop
-switch to NAME, X and Y side by side\tarrange windows
-import FILE into APP\tload a file into a program
-click NAME, type TEXT, press ctrl+s\twork in the window in front
-summarise this, explain this error\tread the window in front
-message NAME on WhatsApp saying TEXT\tsend after you confirm
-remind me in 20 minutes to X, timer 5 minutes\treminders
-add X to my list, my list, done with X\tto-dos
-note X, find notes about X\tnotes
-where was I, what did I do today\tpick up again
-copy your answer / what did I copy earlier / paste the second one\tthe clipboard, now and before
-move all PDFs from Downloads to Lab / move these to D drive / undo the move\tfiles
-replace X with Y in FILE / add a line saying X to FILE / undo that\tchange a file
-merge A and B / delete page 3 from FILE\twork on PDFs
-what goes with NAME / get back to NAME\twhat belongs together, and opening it
-test yourself\tcheck every part of me on this laptop
-focus 25\thold all notices while you work
-tell me when it's done\twatch a print, compile or download and speak up
-watch me / done, call it NAME\tshow a job once, then run it by its name
-take notes / stop taking notes\twrite down and summarise a lecture
-log TEXT, write my report\tlab journal, and a Word report made from it
-5 inches in mm, 12 V * 2 A, 5 kg * 9.81 m/s^2 in N\tsums that know their units
-tap drill for M5, 20 mm H7/g6, what wire for 20 amps\tworkshop tables, also without internet
-formula for bolt torque, flight time of a 650 g quad with 5 inch props and a 4S 1500 mAh battery\t\
-formulas and drone sums
-check bracket.stl for my A1 mini\tsize, weight, cost and problems before you print
-plot voltage over time from log.csv, lab report from test.xlsx\tgraphs, fits and Word reports
-get the datasheet of the BME280\tfinds the PDF and answers with the page number
-good morning, briefing\twhat's new, short or in full
-it works\tsave your project as working (add a note if you like)
-what changed\twhat is different since it last worked
-remember FACT\tkeep something for later
-memories / forget NUMBER\tsee or delete what I remember
-every day at 8:00 REQUEST\tdo something on a schedule
-schedule / cancel NUMBER\tsee or stop scheduled jobs
-routines / run NAME\tsee or run your saved routines"""
+HELP = helping.everything()
 
 DOMAIN = re.compile(
     r"https?://\S+|[\w-]+(\.[\w-]+)*\.(com|org|net|io|in|dev|app|edu|gov|co)(/\S*)?", re.I
@@ -196,6 +155,7 @@ class Brain:
         self.lesson: list[tuple[str, dict]] = []
         self.speech_notes: SpeechNotes | None = None
         self.voice_changed = lambda: None  # set by the app too
+        self.pause_listening = None  # and this one
         self.hear_everything = None  # set by the app while the voice is on
         self.clips = clips.History()
         self.filing = Filing(self)
@@ -1746,6 +1706,16 @@ class Brain:
             raise ToolError("The weather service does not answer right now.") from error
         return (weather.flying if fly else weather.tell)(found, day)
 
+    def time_in(self, place: str) -> str:
+        self.step(f"looking up {place}")
+        try:
+            return weather.time_in(place, lambda url: fetch(url)[0])
+        except weather.NoWeather as error:
+            raise ToolError(str(error)) from error
+        except (WebError, ValueError, KeyError, TypeError, IndexError) as error:
+            raise ToolError(f"I can't look up {place} right now. That needs the internet.") from (
+                error)
+
     def why_slow(self) -> str:
         self.step("looking at what is running")
         return state.busy()
@@ -1849,7 +1819,16 @@ class Brain:
 
     def _watch_reminders(self) -> None:
         for text in self.companion.due():
-            self.emit("reminder", 0, text)
+            if not text.startswith(DO):
+                self.emit("reminder", 0, text)
+            elif (what := text.removeprefix(DO)) in ("shut down", "restart"):
+                system.power(what, seconds=60)  # it was clicked when it was planned
+                self.emit("reminder", 0, f"The laptop will {what} in a minute. Say \"cancel "
+                                         "shutdown\" to stop it.")
+            elif what == "sleep":
+                self.emit("reminder", 0, system.power(what))
+            else:
+                self.submit(what)
         if self.focus_until and time.time() >= self.focus_until:
             self.emit("reminder", 0, self.stop_focus())
 

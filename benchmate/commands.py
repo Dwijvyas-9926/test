@@ -20,6 +20,8 @@ from . import (
     checkup,
     clips,
     editing,
+    itself,
+    later,
     leaving,
     mine,
     onscreen,
@@ -320,6 +322,12 @@ def _weather(brain, text: str) -> Callable[[], str] | None:
     return lambda: brain.weather(place, day, do == "flying")
 
 
+def _time_there(brain, text: str) -> Callable[[], str] | None:
+    """What time is it in London?"""
+    place = weather.clock_asked(text) if brain.config.web else ""
+    return (lambda: brain.time_in(place)) if place else None
+
+
 def _on_paper(brain, text: str) -> Callable[[], str] | None:
     """"Compare PLA and PETG for a drone arm and save it as a PDF"."""
     if m := KEEP.fullmatch(text):
@@ -463,8 +471,11 @@ def _single(brain, text: str) -> Callable[[], str] | None:
     if lower in SAY_AGAIN:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
+    if job := itself.find(brain, text) or later.find(brain, text, find):
+        return job
     if job := brain.bench.find(text) or _engineer(brain, text) or _on_paper(brain, text) or (
-            _weather(brain, text) or _printable(brain, text)) or (
+            _weather(brain, text) or _time_there(brain, text)
+            or _printable(brain, text)) or (
             mine.find(brain, text) or _search(brain, text)):
         return job
     for pattern, answer in STATUS:
@@ -563,14 +574,19 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         "|minimize everything|minimise all|minimize all|go to desktop", system.show_desktop)
     add("what's open|what is open|list windows|which windows are open|what windows are open",
         _windows)
-    add("cancel shutdown|cancel the shutdown|don't shut down|stop the shutdown",
-        system.cancel_shutdown)
+    add("cancel shutdown|cancel the shutdown|don't shut down|stop the shutdown|cancel the restart"
+        "|cancel restart|don't restart|cancel sleep|cancel the sleep timer|don't go to sleep"
+        "|don't sleep|stay awake", lambda: _stay_on(brain))
     add("scroll down|scroll|page down|keep scrolling", lambda: _scroll(brain, True))
     add("scroll up|page up", lambda: _scroll(brain, False))
     add("what time is it|what's the time|time|tell me the time|what is the time",
         lambda: f"It's {datetime.now():%I:%M %p}.".replace(" 0", " "))
     add("what's the date|what is the date|what day is it|what's today's date|date|what is today",
         lambda: f"It's {datetime.now():%A}, {datetime.now().day} {datetime.now():%B}.")
+    add("how long does the battery last|how long will the battery last"
+        "|how long will my battery last|how much time is left on the battery"
+        "|how long until the battery is empty"
+        "|how long does my battery last|how long will the laptop last", brain.battery)
     add("battery|how much battery is left|battery level|what's my battery|how's the battery"
         "|how much battery do i have", brain.battery)
     add("am i charging|is it charging|is my laptop charging|is the laptop charging"
@@ -722,6 +738,12 @@ def _settings(brain, m):
     return (lambda: system.open_settings(name)) if name in system.SETTINGS else None
 
 
+def _stay_on(brain) -> str:
+    planned = later.cancel(brain)
+    counting = system.cancel_shutdown() if system.IS_WINDOWS or not planned else ""
+    return "Cancelled. The laptop stays on." if planned else counting
+
+
 def _power(brain, m):
     word = m[1].lower()
     action = {"turn off": "shut down", "shutdown": "shut down", "reboot": "restart"}.get(word, word)
@@ -787,6 +809,9 @@ def _side(brain, m):
 def _both(brain, m):
     """'open X and Y side by side' for windows that are already open."""
     first, second = m[1], m[2]
+    if "left" in m.groupdict():
+        first, second = m["left"], m["right"]
+    first, second = (re.sub(r"^(?:the|my) ", "", name, flags=re.I) for name in (first, second))
     try:
         system.find_window(first), system.find_window(second)
     except system.ControlError:
@@ -1263,6 +1288,19 @@ def _close_all(brain, m):
     return run
 
 
+def _close_browser(brain, m):
+    there = [w for w in system.windows_open()
+             if w[2].lower().removesuffix(".exe") in reading.BROWSERS]
+    if not there:
+        return lambda: "No browser is open."
+
+    def run():
+        for window in there:
+            system.arrange("", "close", window)
+        return "Closed the browser with all its tabs."
+    return run
+
+
 def _browser(brain):
     """The one that is open, or the one Windows uses."""
     for window in system.windows_open():
@@ -1529,6 +1567,9 @@ def _sum(brain, m):
 def calculate(text: str) -> float:
     """Arithmetic only: numbers, + - * / ^ %, brackets and 'percent of'."""
     text = text.lower().replace(",", "").replace("×", "*").replace("÷", "/")
+    text = re.sub(r"(?:the )?(?:square root of|sqrt(?: of)?|root of|√) ?(\d+(?:\.\d+)?)",
+                  r"(\1)**0.5", text)
+    text = re.sub(r"(?:the )?cube root of (\d+(?:\.\d+)?)", r"(\1)**(1/3)", text)
     for word, sign in (("plus", "+"), ("minus", "-"), ("multiplied by", "*"), ("times", "*"),
                        ("divided by", "/"), ("over", "/"), ("to the power of", "**"),
                        ("squared", "**2"), ("cubed", "**3"), ("^", "**")):
@@ -1672,7 +1713,14 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (rf"(?:go to sleep|sleep|put {LAPTOP} to sleep)", _sleep),
     (rf"(shut down|shutdown|turn off|restart|reboot)(?: {LAPTOP})?", _power),
     (r"(?:put |snap |move )(.+?) (?:on |to )?(?:the )?(left|right)(?: side)?", _side),
-    (r"(?:put |show |open )?(.+?) (?:and|with) (.+?) side by side", _both),
+    (r"(?:put |show |open |arrange )?(.+?) (?:and|with|next to|beside) (.+?) side by side",
+     _both),
+    (r"(?:put |arrange |place |snap )(.+?) (?:on|to|at) (?:the )?left(?: side)?,? (?:and |with )"
+     r"(?:put )?(.+?) (?:on|to|at) (?:the )?right(?: side)?", _both),
+    (r"(?:put |arrange |place |snap )(?P<right>.+?) (?:on|to|at) (?:the )?right(?: side)?,? (?:and "
+     r"|with )(?:put )?(?P<left>.+?) (?:on|to|at) (?:the )?left(?: side)?", _both),
+    (r"close (?:all|all (?:of )?(?:the|my)) (?:browser |chrome |edge )?tabs(?: in (?:the |my )?"
+     r"browser)?", _close_browser),
     # Files into programs: "open bambu studio and place test.stl onto it, import it"
     (rf"(?:open|start|launch) (?:the |my )?(?P<app>[\w .+-]+?)(?: app| application| software)?,? "
      rf"(?:and |then )+(?:place|put|import|load|drop|open|add|drag)(?: in)? (?:the |my |a )?"
@@ -1869,8 +1917,12 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
      r"|of) (?:this|the|my) (?:picture|image|photo|screen|window|video|page|pdf|error|app|program)",
      lambda b, m: b.copy_seen),
     (r"([\d.]+ ?(?:%| percent) of [\d.,]+(?: ?%| percent)?)", _sum),
-    (r"(?:what(?:'s| is)|calculate|how much is|work out) ([\d(].*)", _sum),
+    (r"(?:what(?:'s| is)|calculate|how much is|work out) ((?:(?:the )?(?:square |cube )?(?:root of"
+     r"|sqrt) ?|[\d(]).*)", _sum),
     (r"([\d(][\d\s.+*/()^%x-]*)", _sum),
+    (r"((?:the )?(?:square |cube )?(?:root of|sqrt)(?: of)? ?\d[\d\s.+*/()-]*"
+     r"|\d+(?:\.\d+)? (?:to the power of|squared|cubed|plus|minus|times|multiplied by"
+     r"|divided by|over)(?: \d.*)?)", _sum),
     (COMMAND.pattern, _move),
     (r"(?:open|start|launch)(?: up)? (?:my |the |a |any |default |web |internet )*browser",
      lambda b, m: _browser(b)),

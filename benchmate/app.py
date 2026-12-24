@@ -15,8 +15,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import __version__, leaving, local_ai, models, rules, system, update, vault, windows
-from .brain import BACKGROUND, HELP, Brain, Question
+from . import __version__, helping, leaving, local_ai, models, rules, system, update, vault, windows
+from .brain import BACKGROUND, Brain, Question
 from .choosing import Choice, which
 from .commands import BESIDE, find, is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
@@ -155,7 +155,7 @@ class App:
         return {
             "version": __version__, "ready": self.config.ready, "name": self.config.name,
             "wake": self.config.wake_words[0] if self.config.wake_words else "",
-            "voice": self.voice_state(), "voice_note": self.voice_note, "help": HELP,
+            "voice": self.voice_state(), "voice_note": self.voice_note, "help": helping.rows(),
             "voice_ready": models.ready(), "hotkey": self.hotkey, "newer": self.newer,
             "stop_key": self.stop_key,
         }
@@ -578,6 +578,7 @@ class App:
         self.voice.notes = None
         self.brain.hear_everything = self._hear_everything
         self.brain.voice_changed = self._voice_changed
+        self.brain.pause_listening = self._pause_listening
 
     def test_microphone(self) -> str:
         """Ask the user to say the wake phrase first. Says what arrived, in plain words."""
@@ -609,6 +610,10 @@ class App:
         """By a spoken or typed request. The answer to it already sounds new."""
         if self.voice:
             self.voice.speaker.use(self.config.voice_name, self.config.voice_speed)
+
+    def _pause_listening(self) -> None:
+        self.voice.muted = True  # without a hush, so the answer to it can still be heard
+        self.send({"kind": "voice", "state": self.voice_state()})
 
     def _ears(self, found: str) -> None:
         """found: "silent" if no microphone gives any sound, the name of another one if the usual
@@ -797,6 +802,14 @@ class App:
         number = getattr(question, "number", 0)
         self.questions.pop(number, None)
         return {"id": number}
+
+    def _on_update(self, task_id: int, version: str) -> dict:
+        self.newer = version
+        return {"version": version}
+
+    def _on_page(self, task_id: int, name: str) -> dict:
+        self.open_window()
+        return {"name": name}
 
     def _on_reminder(self, task_id: int, text: str) -> dict:
         if self.voice and not self.voice.muted:

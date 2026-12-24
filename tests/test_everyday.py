@@ -21,7 +21,7 @@ def doing(home, patch):
     """Returns a function that says something to a brain with pretend windows."""
     from pypdf import PdfWriter
 
-    from benchmate import office, state, system, tools, windows, wordfile
+    from benchmate import later, office, state, system, tools, windows, wordfile
     from benchmate.brain import Brain
     from benchmate.config import Config
     from benchmate.reading import Found
@@ -117,6 +117,8 @@ def doing(home, patch):
     patch(brain, "research", lambda *given: did.append(
         " ".join(str(g) for g in ("research", *given) if g)) or "A report")
     patch(brain, "weather", note("weather"))
+    patch(brain, "time_in", note("time in"))
+    patch(later, "said", lambda when: "then")
     patch(state, "busy", note("busy"))
     patch(brain, "ask_ai", lambda prompt: did.append("compose") or "a text")
 

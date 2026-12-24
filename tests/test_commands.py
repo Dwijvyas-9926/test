@@ -155,7 +155,7 @@ def test_everyday_companion_commands(laptop, ai):
 
 
 def test_unclear_requests_go_to_the_ai(laptop, ai):
-    for said in ("why does my ESP32 reset when the motor starts", "what is a good IMU",
+    for said in ("why is my ESP32 code so slow with the display", "what is a good IMU",
                  "open the thing we made last week and compare it", "press on with the project"):
         ai.replies.append("Hm.")
         laptop.run(said)

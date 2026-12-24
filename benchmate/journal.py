@@ -35,6 +35,12 @@ class Journal:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         return text[-limit:]
 
+    def day(self, project: str, when: datetime) -> str:
+        """What was written on that day, one line each."""
+        text = self.read(project, 10 ** 7)
+        part = text.partition(f"## {when:%A} {when.day} {when:%B %Y}\n")[2].split("\n## ")[0]
+        return "\n".join(line.replace("**", "") for line in part.splitlines() if line.strip())
+
 
 class SpeechNotes:
     """What was said in a lecture or meeting, written down as it is heard."""

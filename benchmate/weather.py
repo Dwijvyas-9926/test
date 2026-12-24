@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 GUSTS, TOO_MUCH = 30, 40  # km/h, for a drone below a kilogram
@@ -23,6 +24,15 @@ FORECAST = ("https://api.open-meteo.com/v1/forecast?latitude={0:.2f}&longitude={
             "&current=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m"
             "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,"
             "wind_speed_10m,wind_gusts_10m&daily=sunrise,sunset&timezone=auto&forecast_days=2")
+
+
+CLOCK = ("https://api.open-meteo.com/v1/forecast?latitude={0:.2f}&longitude={1:.2f}"
+         "&current=temperature_2m&timezone=auto")
+CLOCK_ASKED = re.compile(
+    r"(?:(?:what(?:'s| is) )?(?:the )?(?:current |local )?time(?: is it)?|what time is it"
+    r"|what's the clock)(?: right)?(?: now)? in "
+    r"(?P<place>(?!the\b|my\b|\w+ minutes)[^\W\d][^\d]{1,40}?)"
+    r"(?: right now| now)?", re.I)
 
 
 class NoWeather(Exception):
@@ -53,11 +63,15 @@ class Weather:
     light: list[tuple[int, int]]  # the first and the last full hour with daylight
 
 
-def read(place: str, fetch: Callable[[str], bytes]) -> Weather:
+def _place(place: str, fetch: Callable[[str], bytes]) -> dict:
     found = json.loads(fetch(PLACES + quote(place))).get("results")
     if not found:
         raise NoWeather(f"I don't know a place called {place}.")
-    there = found[0]
+    return found[0]
+
+
+def read(place: str, fetch: Callable[[str], bytes]) -> Weather:
+    there = _place(place, fetch)
     data = json.loads(fetch(FORECAST.format(there["latitude"], there["longitude"])))
     hourly, now = data["hourly"], data["current"]
     hours = [Hour(int(t[11:13]), *(v if v is not None else 0 for v in rest)) for t, *rest in zip(
@@ -68,6 +82,27 @@ def read(place: str, fetch: Callable[[str], bytes]) -> Weather:
         data["daily"]["sunrise"], data["daily"]["sunset"], strict=True)]
     return Weather(there["name"], now, int(now["time"][11:13]),
                    [hours[:24], hours[24:48]], light)
+
+
+def time_in(place: str, fetch: Callable[[str], bytes], now: datetime | None = None) -> str:
+    there = _place(place, fetch)
+    data = json.loads(fetch(CLOCK.format(there["latitude"], there["longitude"])))
+    here = now or datetime.now(timezone.utc)
+    clock = here + timedelta(seconds=data["utc_offset_seconds"])
+    mine = (here.astimezone().utcoffset() or timedelta()).total_seconds()
+    gap = data["utc_offset_seconds"] - mine
+    hours, minutes = divmod(round(abs(gap) / 60), 60)
+    apart = "the same time as here" if not gap else (
+        f"{hours} h{f' {minutes} min' if minutes else ''} "
+        f"{'ahead of' if gap > 0 else 'behind'} you")
+    said = f"It's {clock:%I:%M %p} on {clock:%A} in {there['name']}, {apart}."
+    return said.replace("'s 0", "'s ")
+
+
+def clock_asked(text: str) -> str:
+    """The place in "what time is it in New York", or nothing."""
+    match = CLOCK_ASKED.fullmatch(text)
+    return match["place"] if match else ""
 
 
 def town(said: str) -> str:

@@ -928,7 +928,9 @@ def speakable(text: str, limit: int = 260) -> str:
         if short and len(short) + len(sentence) > limit - 40:
             break
         short += sentence + " "
-    return short[:limit].strip() + " The rest is on screen."
+    # Not ending on "3." or "Raise it a little:"
+    short = re.sub(r"(?<=[.!?])(?: \d+\.| [^.!?]*:)+$", "", short[:limit].strip())
+    return short + " The rest is on screen."
 
 
 def split_sentences(text: str) -> list[str]:

@@ -40,9 +40,14 @@ def newer() -> str:
     if rules.off("updates"):
         return ""
     try:
-        found = _version(_get(VERSION_AT).decode())
-    except (OSError, UnicodeDecodeError):
+        return newest()
+    except OSError:
         return ""
+
+
+def newest() -> str:
+    """The same, but it raises OSError if GitHub cannot be reached."""
+    found = _version(_get(VERSION_AT).decode(errors="replace"))
     mine = tuple(map(int, __version__.split(".")))
     return ".".join(map(str, found)) if found > mine else ""
 

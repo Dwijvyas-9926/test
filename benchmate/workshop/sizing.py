@@ -21,6 +21,8 @@ def _led(q: Asked) -> str | None:
     """what resistor for a red LED on 5 V, a white LED at 12 V with 20 mA"""
     if not q.has("leds?") or not q.has("resistors?", "resistance", "ohms?"):
         return None
+    if any(not .002 < size < .011 for size in q.all("length")):  # a 5 mm LED
+        return None
     colours = [c for c in LEDS if c and q.has(c)]
     volts, given = q.all("volts"), q.one("current")
     if len(colours) > 1 or len(volts) not in (1, 2) or not _sure(
@@ -202,11 +204,170 @@ def _parts(q: Asked) -> str | None:
     return f"{name}: {amps}, at {volts}. {watch}".strip()
 
 
+def _shape(q: Asked) -> str | None:
+    """volume of a cylinder 20 mm diameter and 50 mm long, area of a circle with radius 5 cm"""
+    if q.material or not q.has("volume", "area", "surface", "circumference"):
+        return None
+    if not _sure_of_lengths(q, "volume area surface circumference cylinder circle sphere ball cone "
+                               "box cuboid block cube rectangle square tube pipe diameter radius "
+                               "wide width long length high height tall deep depth thick x × * "
+                               "round"):
+        return None
+    wide = q.called("length", "diameter|across")
+    if wide is None and (half := q.called("length", "radius")) is not None:
+        wide = 2 * half
+    rest = [q.amounts[i][1] for i in range(len(q.amounts)) if i not in q.used]
+    if q.has("circle", "sphere", "ball") and wide is None and len(rest) == 1:
+        wide, rest = rest[0], []
+
+    def flat(value: float) -> str:
+        return f"{neat(value * 1e4)} cm²" if value < .1 else f"{neat(value)} m²"
+
+    def full(value: float) -> str:
+        litres = f", {neat(value * 1e3)} litres" if value > 1e-4 else ""
+        return f"{neat(value * 1e6)} cm³{litres}"
+    if q.has("circle") and wide and not rest:
+        return (f"Area {flat(math.pi * wide ** 2 / 4)}, circumference "
+                f"{neat(math.pi * wide * 1000)} mm.")
+    if q.has("sphere", "ball") and wide and not rest:
+        return f"Volume {full(math.pi * wide ** 3 / 6)}, surface {flat(math.pi * wide ** 2)}."
+    if q.has("cylinder", "cone") and wide and len(rest) == 1:
+        volume = math.pi * wide ** 2 / 4 * rest[0]
+        if q.has("cone"):
+            return f"{full(volume / 3)}."
+        return (f"Volume {full(volume)}, surface "
+                f"{flat(math.pi * wide * rest[0] + math.pi * wide ** 2 / 2)} with both ends.")
+    if q.has("cube") and len(rest) == 1 and wide is None:
+        return f"Volume {full(rest[0] ** 3)}, surface {flat(6 * rest[0] ** 2)}."
+    if q.has("box", "cuboid", "block") and len(rest) == 3 and wide is None:
+        a, b, c = rest
+        return f"Volume {full(a * b * c)}, surface {flat(2 * (a * b + b * c + a * c))}."
+    if q.has("rectangle") and q.has("area") and len(rest) == 2 and wide is None:
+        return f"{flat(rest[0] * rest[1])}."
+    return None
+
+
+def _sure_of_lengths(q: Asked, words: str) -> bool:
+    """Every word is known, and there is nothing but lengths."""
+    if not q.amounts or any(kind != "length" for kind, *_ in q.amounts):
+        return False
+    return _sure(Asked(q.text, []), words)
+
+
+def _spool(q: Asked) -> str | None:
+    """how many metres of filament are in a 1 kg spool, how long is 35 g of petg filament"""
+    if not q.has("filament", "spool") or not q.has("met(?:er|re)s?", "m", "long", "length"):
+        return None
+    mass, thick = q.one("mass"), q.one("length")
+    if q.has("spool") and mass is None and not q.amounts:
+        mass = 1.0
+    if not mass or not _sure(q, "filament filaments spool spools metre metres meter meters m long "
+                                "length there left on roll 3d printer printing"):
+        return None
+    material = q.material or tables.material("pla")
+    across = thick or .00175
+    if across > .004:
+        return None
+    long = mass / (material.density * 1000 * math.pi / 4 * across ** 2)
+    return (f"About {neat(long, 3)} m of {material.name}, {neat(across * 1000)} mm thick. "
+            f"{'' if q.material else 'PETG is 3% shorter, ABS 19% longer.'}").strip()
+
+
+def _lipo(q: Asked) -> str | None:
+    """how long to charge a 1500 mAh 4S at 1C, storage voltage of a lipo"""
+    if q.has("charge", "charging") and q.has("long", "time") and len(q.all("charge")) == 1:
+        size, _ = q.all("charge")[0], q.all("cells")
+        speed, amps = q.all("degrees") or q.all("rating"), q.all("current")
+        if len(speed) + len(amps) > 1 or not _sure(
+                q, "charge charging lipo battery pack cell cells time hours minutes full fully "
+                   "empty "
+                   "drone quad"):
+            return None
+        amps = amps[0] if amps else size * (speed[0] if speed else 1)
+        if not 0 < amps <= 10 * size:
+            return None
+        hours = size / amps
+        said = f"{neat(hours * 60, 2)} minutes" if hours < 1.95 else f"{neat(hours, 2)} hours"
+        more = "" if amps <= size * 1.05 else (
+            f" That is {neat(amps / size, 2)}C. Only do that if the label of the pack allows it, "
+            "as 1C is the safe choice.")
+        return (f"About {said} at {si(amps, 'A', 3)}, from empty. The last part takes longer, so "
+                f"count 15% more. Never leave it alone while it charges.{more}")
+    if q.amounts or not q.has("lipo", "li-po", "li-ion") or not q.has("voltages?", "volts?"):
+        return None
+    words = "lipo li-po li-ion voltage voltages volt volts cell cells battery batteries single "
+    for asked, value, why in (
+            ("storage|store|storing", 3.8, "Bring it there when you don't fly for two days or "
+                                           "more."),
+            ("minimum|min|lowest|empty|cutoff|cut-off", 3.3, "That is under load, so land at 3.5 "
+                                                             "V. "
+             "Below 3 V it is damaged for good."),
+            ("maximum|max|full|fully|highest|charged", 4.2, "Above that it can catch fire."),
+            ("nominal", 3.7, "")):
+        if q.has(asked) and _sure(q, words + asked.replace("|", " ")):
+            packs = ", ".join(f"{n}S {neat(n * value)} V" for n in (2, 3, 4, 6))
+            return f"{neat(value)} V per cell: {packs}. {why}".strip()
+    return None
+
+
+# inches of the propeller: motors, KV on 4S, KV on 6S
+PROPS = {3: ("1404 to 1507", "3600 to 4200", "2500 to 2900"),
+         5: ("2207 to 2306", "2300 to 2700", "1700 to 1950"),
+         7: ("2507 to 2809", "1600 to 1900", "1200 to 1500"),
+         10: ("3110 to 3115", "1000 to 1300", "700 to 900")}
+
+
+def _motor(q: Asked) -> str | None:
+    """what kv for a 5 inch quad on 6S, which propeller for a 2207 motor"""
+    words = ("kv motor motors prop props propeller propellers quad quadcopter drone fpv size best "
+             "good right suitable build freestyle long range racing brushless inch frame goes fits "
+             "fit")
+    if stator := re.search(r"(?<![\w.])([1-3]\d)(0\d|1[0-5])(?:\.5)?(?![\w.])", q.text):
+        if not q.has("props?", "propellers?") or q.amounts:
+            return None
+        wide, rest = int(stator[1]), Asked(q.text.replace(stator[0], " "))
+        inch = next((i for most, i in ((13, "2 to 2.5"), (16, "3"), (21, "3.5 to 4"), (24, "5"),
+                                       (28, "6 to 7"), (32, "9 to 10")) if wide <= most), "")
+        if not inch or not _sure(rest, words):
+            return None
+        return (f"{inch} inch. {stator[0]} means that the stator is {wide} mm wide and "
+                f"{int(stator[2])} mm high. The KV decides how steep it can be: feel the motors "
+                "after two minutes of hovering.")
+    size, cells = q.one("length"), q.one("cells")
+    if not size or not q.has("kv", "motors?") or not _sure(q, words):
+        return None
+    found = PROPS.get(round(size / .0254))
+    if not found or cells not in (None, 4, 6):
+        return None
+    kv = f"{found[1]} KV on 4S or {found[2]} KV on 6S" if not cells else (
+        f"{found[1 if cells == 4 else 2]} KV on {cells:.0f}S")
+    return f"Motors of size {found[0]}, with {kv}. The lower end for long flights and heavy loads."
+
+
+def _signal(q: Asked) -> str | None:
+    """pwm frequency for a servo"""
+    if q.amounts or not q.has("pwm", "signal", "pulse") or not _sure(
+            q, "pwm frequency signal pulse width servo servos esc escs range normal standard "
+               "hobby rc control controls use"):
+        return None
+    if q.has("servos?"):
+        return ("50 Hz, so a pulse every 20 ms. 1 ms is one end, 1.5 ms the middle and 2 ms the "
+                "other end. Many servos turn further with 0.5 to 2.5 ms.")
+    if q.has("escs?"):
+        return ("1000 µs is stop and 2000 µs is full throttle, 50 to 400 times a second. For "
+                "drones DShot300 or DShot600 is better: digital, and nothing to calibrate.")
+    return None
+
+
 SIZING: list[tuple[Callable[[Asked], str | None], str]] = [
     (_led, "calculated, with the usual voltage of that colour"),
     (_thrust, "a rule of thumb: thrust of twice the weight"),
     (_stress, "calculated"), (_inertia, "calculated"),
     (_parts, "typical datasheet values. Check the one you have"),
+    (_shape, "calculated"), (_spool, "calculated from the density"),
+    (_lipo, "calculated from the usual cell voltages"),
+    (_motor, "typical builds. The thrust table of the maker decides"),
+    (_signal, "the usual standard for hobby servos and ESCs"),
 ]
 
 
