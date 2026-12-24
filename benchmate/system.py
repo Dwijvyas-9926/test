@@ -347,13 +347,13 @@ def fitting(name: str) -> list[tuple[int, str, str]]:
     return best
 
 
-def bring_forward(handle: int) -> None:
+def bring_forward(handle: int, settle: float = 0.15) -> None:
     user32 = ctypes.windll.user32
     if user32.IsIconic(handle):
         user32.ShowWindow(handle, 9)
     _press(0xE8)  # Windows only lets the program with the last key press switch windows
     user32.SetForegroundWindow(handle)
-    time.sleep(0.15)
+    time.sleep(settle)
 
 
 def arrange(name: str, how: str, window: tuple[int, str, str] | None = None) -> str:

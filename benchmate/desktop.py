@@ -668,7 +668,7 @@ class Desktop:
         def keep():
             while not over.wait(0.01):
                 if system.in_front() == target:
-                    system.bring_forward(front)
+                    system.bring_forward(front, 0.01)  # and at once again if it did not work
         guard = threading.Thread(target=keep, daemon=True, name="front")
         guard.start()
         try:
