@@ -6,7 +6,6 @@ python evals/desktop.py [--program PATH --keys ctrl+i --file FILE]
 
 import argparse
 import ctypes
-import inspect
 import os
 import subprocess
 import sys
@@ -145,14 +144,6 @@ def watch_the_front():
             fronts.append(time.perf_counter())
 
 
-forward = system.bring_forward
-
-
-def told(handle):
-    print("INFO came forward for", [f.name for f in inspect.stack()[1:7]], flush=True)
-    forward(handle)
-
-
 for start in ("another chat is open", "the window is minimised"):
     if start.startswith("another"):
         desktop.open_chat(chat, "Mum")
@@ -163,7 +154,6 @@ for start in ("another chat is open", "the window is minimised"):
     fronts.clear()
     over.clear()
     threading.Thread(target=watch_the_front, daemon=True).start()
-    system.bring_forward = told
     with desktop.quietly():
         found = check(f"read the last message while {start}",
                       lambda: desktop.read_chat(chat, "Ravi"))
@@ -175,7 +165,6 @@ for start in ("another chat is open", "the window is minimised"):
             check("the page took it", lambda: need(
                 desktop.peek(writing[0]), "The page has: Use 2300 KV"))
     over.set()
-    system.bring_forward = forward
     flash = sum(b - a for a, b in zip(fronts, fronts[1:], strict=False) if b - a < 0.05)
     check(f"the user's window stayed in front ({flash * 1000:.0f} ms away from it)",
           lambda: need(str(flash < 0.4), "True"))

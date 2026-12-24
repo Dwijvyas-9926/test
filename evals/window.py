@@ -66,7 +66,9 @@ def check(name, fine):
 
 def shown(title):
     handle = user32.FindWindowW(None, title)
-    return handle if handle and user32.IsWindowVisible(handle) else 0
+    box = (ctypes.c_long * 4)()
+    user32.GetWindowRect(ctypes.c_void_p(handle), box)
+    return handle if handle and user32.IsWindowVisible(handle) and box[2] > 0 else 0
 
 
 began = time.time()

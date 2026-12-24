@@ -32,10 +32,24 @@ def check(name, fine):
     print("PASS" if fine else "FAIL", name, flush=True)
 
 
-def size(handle):
+def place(handle):
     box = (ctypes.c_long * 4)()
     user32.GetWindowRect(ctypes.c_void_p(handle), box)
-    return box[2] - box[0], box[3] - box[1]
+    return tuple(box)
+
+
+def size(handle):
+    left, top, right, bottom = place(handle)
+    return right - left, bottom - top
+
+
+def drawn(handle):
+    """How much of the window has something in it besides the background."""
+    from PIL import ImageGrab
+    shot = ImageGrab.grab(place(handle)).convert("RGB")
+    shot = shot.crop((4, 4, shot.width - 4, shot.height - 4))
+    colours = shot.getcolors(1 << 24)
+    return 1 - max(colours)[0] / (shot.width * shot.height)
 
 
 def steps(shell):
@@ -50,10 +64,14 @@ def steps(shell):
         for turn in (1, 2):
             began = time.time()
             shell.send({"kind": "wake"})
-            while not user32.IsWindowVisible(bar) and time.time() - began < 5:
+            while place(bar)[0] < 0 and time.time() - began < 5:
                 time.sleep(0.002)
             check(f"turn {turn}: the pill is there after {(time.time() - began) * 1000:.0f} ms",
                   time.time() - began < 0.3)
+            while drawn(bar) < 0.03 and time.time() - began < 5:
+                pass
+            check(f"it is drawn after {(time.time() - began) * 1000:.0f} ms",
+                  time.time() - began < 0.6)
             for number in range(20):
                 shell.send({"kind": "level", "value": 0.3 + number % 4 / 6})
                 time.sleep(0.03)
@@ -64,11 +82,12 @@ def steps(shell):
             shell.send({"kind": "partial", "text": "what is fifteen percent of eight hundred"})
             shell.send({"kind": "reply", "task": 1, "text": "120\nThat is fifteen percent."})
             time.sleep(1)
+            check(f"the answer is drawn: {drawn(bar):.3f}", drawn(bar) > 0.005)
             picture(f"answer {turn}")
             check(f"it grows for the answer: {size(bar)}", size(bar)[1] > 150 * shell.scale)
             shell.idle_since = 0
             time.sleep(2)
-            check("it goes away", not user32.IsWindowVisible(bar))
+            check("it goes away", place(bar)[0] < 0)
     except Exception as error:
         check(f"no error, but {type(error).__name__}: {error}", False)
     print("done", flush=True)

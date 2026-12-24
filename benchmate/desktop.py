@@ -125,14 +125,6 @@ def _of_place(name: str) -> property:
                     lambda self, value: setattr(self._place(), name, value))
 
 
-def _parents(control) -> list[int]:
-    out = []
-    while control and len(out) < 12:
-        out.append(control.NativeWindowHandle)
-        control = control.GetParentControl()
-    return out
-
-
 class Desktop:
     """Everything runs on one thread, because Windows ties this interface to the thread using it."""
 
@@ -331,10 +323,7 @@ class Desktop:
         def job(ui):
             root = self._front(ui)
             ui.SendKeys(key_string(keys), waitTime=0.3)
-            dialog = root.WindowControl(searchDepth=2, ClassName="#32770")
-            if not dialog.Exists(8, 0.3):
-                raise ControlError(f"{window[1]} did not show an Open window for {keys}.")
-            name = self._file_name_box(ui, dialog)
+            dialog, name = self._open_dialog(ui, root)
             name.GetValuePattern().SetValue(str(file))
             name.SendKeys("{Enter}", waitTime=0.5)
             for _ in range(20):
@@ -345,21 +334,20 @@ class Desktop:
         return self._call(job)
 
     @staticmethod
-    def _file_name_box(ui, dialog):
-        """Open dialogs come in several builds, and all of them start in the file name box."""
-        until = time.time() + 6
+    def _open_dialog(ui, root):
+        """The Open dialog and its file name box. Other dialogs, such as a welcome wizard, are of
+        the same kind, so the box is what tells them apart."""
+        until = time.time() + 10
         while time.time() < until:
-            for box in (dialog.EditControl(AutomationId="1148"),
-                        dialog.ComboBoxControl(AutomationId="1148").EditControl(),
-                        dialog.EditControl(RegexName="(?i)file name")):
-                if box.Exists(0.3, 0.1):
-                    return box
-            here = ui.GetFocusedControl()
-            if here and here.ControlTypeName == "EditControl" and (
-                    here.GetTopLevelControl().NativeWindowHandle == dialog.NativeWindowHandle
-                    or dialog.NativeWindowHandle in _parents(here)):
-                return here
-        raise ControlError("I could not find the file name box.")
+            for control, _ in ui.WalkControl(root, maxDepth=3):
+                if control.ClassName != "#32770":
+                    continue
+                for box in (control.EditControl(AutomationId="1148"),
+                            control.ComboBoxControl(AutomationId="1148").EditControl()):
+                    if box.Exists(0.2, 0.1):
+                        return control, box
+            time.sleep(0.2)
+        raise ControlError("I did not see its Open window.")
 
     # Messages, in WhatsApp or any chat program built the same way
 
@@ -654,10 +642,14 @@ class Desktop:
     def _invoke(self, ui, control) -> bool:
         """Use a control directly, which also works in a window that is behind others."""
         ids = ui.PatternId
-        for pattern, action in (
+        ways = [
             (ids.InvokePattern, "Invoke"), (ids.TogglePattern, "Toggle"),
             (ids.SelectionItemPattern, "Select"), (ids.ExpandCollapsePattern, "Expand"),
-        ):
+        ]
+        if self._window[2].lower() == "explorer.exe" and control.ControlTypeName in (
+                "ListItemControl", "DataItemControl"):
+            ways.insert(0, ways.pop(2))  # there Invoke opens the file, while a click selects it
+        for pattern, action in ways:
             found = control.GetPattern(pattern)
             if found:
                 with self._unseen():

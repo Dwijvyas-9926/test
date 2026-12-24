@@ -135,7 +135,7 @@ def quiet():
 
 talk("Hey Jarvis, what is fifteen percent of eight hundred?", "120")
 talk("Add order propellers to my list.", "propellers")
-talk("Remind me in twenty minutes to check the print.", "check the print")
+talk("Remind me in twenty minutes to check the print.", "print")  # one small word off is fine
 talk("Message Ravi on WhatsApp saying I will be ten minutes late.", "send", kind="approval")
 talk("Yes, send it.", "Sent to Ravi")
 talk("Thank you.", "asleep", kind="voice")

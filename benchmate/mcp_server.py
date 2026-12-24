@@ -8,6 +8,7 @@ yourself, and it starts this program. Benchmate never sees that sign-in.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -104,6 +105,16 @@ def connect() -> str:
     for folder in folders:
         install(folder / "claude_desktop_config.json")
     return "Connected. Quit the Claude app completely, open it again, and ask it for something."
+
+
+def follow() -> None:
+    """If the Claude app still points at an older copy of Benchmate, point it at this one."""
+    for folder in claude_folders():
+        path = folder / "claude_desktop_config.json"
+        with contextlib.suppress(OSError, ValueError, AttributeError, KeyError):
+            known = json.loads(path.read_text(encoding="utf-8-sig"))["mcpServers"]["benchmate"]
+            if Path(known["command"]).parent != Path(sys.executable).parent:
+                install(path)
 
 
 def install(path: Path) -> None:

@@ -22,6 +22,7 @@ from .config import Config, data_dir
 
 SCREEN = Path(__file__).with_name("screen")
 BAR = (470, 176)  # with something to read
+AWAY = -20000  # The bar waits outside the screen. A hidden window is never drawn by WebView2.
 PILL = (420, 64)  # only listening
 SHOWS_BAR = {"approval", "reminder", "notice"}
 GROWS_BAR = {"reply", "error", "text"}  # if it is on screen already
@@ -118,7 +119,7 @@ class Shell:
         self.main.window.events.closing += self._closing
         self.bar = Screen(
             webview, "Benchmate bar", "bar", self.app.call, width=BAR[0], height=BAR[1],
-            min_size=(200, 60), hidden=True, frameless=True, on_top=True, focus=False,
+            min_size=(200, 60), x=AWAY, y=0, frameless=True, on_top=True, focus=False,
             resizable=False,
         )
 
@@ -134,6 +135,8 @@ class Shell:
         self.app.start()
         if windows.starts_with_windows():  # maybe with an older copy, from another folder
             windows.start_with_windows(True)
+        from . import mcp_server
+        mcp_server.follow()
         self._tray()
         try:
             windows.listen_for_hotkey(self.app.config.hotkey, self._hotkey)
@@ -193,7 +196,7 @@ class Shell:
                                     y + int((1 - part) * (height + 16)), width, height, 0x4050)
                 time.sleep(0.014)
             if not up:
-                user32.ShowWindowAsync(handle, 0)
+                user32.SetWindowPos(handle, wintypes.HWND(-1), AWAY, 0, width, height, 0x4010)
 
     def _place(self) -> tuple[int, int, int, int]:
         from ctypes import wintypes

@@ -98,3 +98,15 @@ def test_crash_mid_tool_leaves_chat_usable(api, home, monkeypatch):
     with pytest.raises(OSError):
         api.agent.ask("go")
     assert api.agent.messages == []
+
+
+def test_a_new_copy_takes_over_from_an_old_one(tmp_path, monkeypatch):
+    from benchmate import mcp_server
+    path = tmp_path / "claude_desktop_config.json"
+    monkeypatch.setattr(mcp_server, "claude_folders", lambda: [tmp_path])
+    path.write_text('{"mcpServers": {"other": {"command": "x"}}}')
+    mcp_server.follow()
+    assert "benchmate" not in path.read_text()  # never connected, so left alone
+    path.write_text('{"mcpServers": {"other": {}, "benchmate": {"command": "/old/python"}}}')
+    mcp_server.follow()
+    assert "/old/python" not in path.read_text() and "other" in path.read_text()
