@@ -328,6 +328,9 @@ class Desktop:
             name.SendKeys("{Enter}", waitTime=0.5)
             for _ in range(20):
                 if not dialog.Exists(0.2, 0.1):
+                    time.sleep(1.5)
+                    if window[0] not in {w[0] for w in system.windows_open()}:
+                        raise ControlError(f"{window[1]} closed itself while loading {file.name}.")
                     return f"Loaded {file.name} into {window[1]}."
                 time.sleep(0.2)
             raise ControlError(f"{window[1]} did not accept {file.name}.")

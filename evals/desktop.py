@@ -70,7 +70,7 @@ if options.program:
     check("import the file", lambda: desktop.open_file(found, Path(options.file), options.keys))
     time.sleep(8)
     picture("file imported")
-    said = str(desktop.use(window(name, 5)))
+    said = str(check("it is still running", lambda: desktop.use(window(name, 5))))
     print(said)
     check("the file is in the program", lambda: need(
         said + " ".join(t for t, _ in seeing.screen((0, 0, 1024, 768))), Path(options.file).stem))

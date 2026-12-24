@@ -4,7 +4,7 @@ A companion that works your Windows laptop for you. Say "Hey Jarvis" and ask. It
 
 Free, and it can run entirely on your own laptop.
 
-![Benchmate after a request](docs/window.png)
+![Benchmate next to a sample laptop, after four requests](docs/window.png)
 
 ## Things to say
 
