@@ -7,17 +7,17 @@ import ipaddress
 import re
 import socket
 import ssl
-import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote_plus, urljoin, urlsplit
 
 import lxml.html
 import trafilatura
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
+from lxml import etree
 
 from .documents import Unreadable, pdf_pages
 
@@ -66,6 +66,24 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_CheckedRedirects)
 
 
+def _many_engines(query: str, limit: int) -> list[dict]:
+    results = DDGS(timeout=15).text(query, max_results=limit)
+    return [
+        {"title": r["title"], "url": r.get("href") or "", "text": r["body"]} for r in results
+    ]
+
+
+def _bing_feed(query: str, limit: int) -> list[dict]:
+    body, _, _ = fetch(f"https://www.bing.com/search?format=rss&q={quote_plus(query)}")
+    items = etree.fromstring(body, etree.XMLParser(resolve_entities=False)).iter("item")
+    return [
+        {
+            "title": item.findtext("title") or "", "url": item.findtext("link") or "",
+            "text": item.findtext("description") or "",
+        } for item in items
+    ][:limit]
+
+
 def fetch(url: str, limit: int = MAX_PAGE, timeout: float = 20) -> tuple[bytes, str, str]:
     """Returns the body, its content type and the final address."""
     request = urllib.request.Request(clean(url), headers={"User-Agent": AGENT})
@@ -99,22 +117,17 @@ class Web:
         self.known.update(u.rstrip(".,;:!?") for u in URL.findall(text))
 
     def search(self, query: str, limit: int = 6) -> list[dict]:
-        for attempt in range(2):
+        found = []
+        for engine in (_many_engines, _bing_feed, _many_engines):
             try:
-                results = DDGS(timeout=15).text(query, max_results=limit)
+                found = [r for r in engine(query, limit) if r["url"].startswith("http")]
+            except (DDGSException, WebError, etree.LxmlError):
+                continue
+            if found:
                 break
-            except DDGSException as error:
-                if attempt or "No results" in str(error):
-                    if "No results" in str(error):
-                        return []
-                    raise WebError(
-                        "Web search is not answering right now. Try again in a few minutes."
-                    ) from error
-                time.sleep(2)
-        found = [
-            {"title": r["title"], "url": r["href"], "text": r["body"]}
-            for r in results if r.get("href", "").startswith("http")
-        ]
+        else:
+            # Refusing and finding nothing look the same from here, so don't claim either.
+            raise WebError("Web search gave no results. Try other words, or again in a minute.")
         self.known.update(r["url"] for r in found)
         return found
 

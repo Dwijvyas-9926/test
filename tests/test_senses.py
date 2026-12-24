@@ -253,3 +253,20 @@ def test_model_fits_the_laptop():
     from benchmate.local_ai import pick_model
 
     assert pick_model(7.8)[0].endswith("2b") and pick_model(15.7)[0].endswith("4b")
+
+
+def test_search_falls_back_when_engines_refuse(monkeypatch):
+    def refuse(self, query, max_results):
+        raise web.DDGSException("No results found.")
+    monkeypatch.setattr(web.DDGS, "text", refuse)
+    feed = (
+        b"<?xml version='1.0'?><rss><channel><item><title>T</title><link>https://a.com/1</link>"
+        b"<description>D</description></item></channel></rss>"
+    )
+    monkeypatch.setattr(web, "fetch", lambda url: (feed, "text/xml", url))
+    reader = Web()
+    assert reader.search("a b") == [{"title": "T", "url": "https://a.com/1", "text": "D"}]
+    assert reader.allow("https://a.com/1")
+    monkeypatch.setattr(web, "fetch", lambda url: (b"<html>blocked", "text/html", url))
+    with pytest.raises(WebError, match="no results"):
+        reader.search("a b")

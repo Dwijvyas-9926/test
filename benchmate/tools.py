@@ -6,6 +6,7 @@ approval, nothing happens until the user accepts exactly what the approval shows
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -242,12 +243,19 @@ class Toolbox:
             else:
                 text, ok, outcome = plan.run(), True, "done"
         except ToolError as error:
-            outcome, text = "refused or failed", str(error)
+            outcome, text = "refused or failed", str(error) + self._hint(arguments)
         except Exception as error:  # one broken tool must not lose the conversation
             text = f"{type(error).__name__}: {error}"
         details = arguments if isinstance(arguments, dict) else {"input": str(arguments)}
         self.log.write(name, outcome, details | ({} if ok else {"error": text}))
         return Result(text, ok, outcome)
+
+    def _hint(self, arguments) -> str:
+        """The AI may have the right name in the wrong place. Say where that file really is."""
+        path = arguments.get("path") if isinstance(arguments, dict) else None
+        name = re.split(r"[\\/]", path)[-1] if isinstance(path, str) else ""
+        found = [p for p in self.index.named(name) if p != path] if name else []
+        return f"\nFiles with that name: {', '.join(found[:5])}" if found else ""
 
     def plan(self, name: str, arguments: dict) -> Plan:
         if name not in self.tools:

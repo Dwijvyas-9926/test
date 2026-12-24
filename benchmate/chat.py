@@ -186,6 +186,7 @@ class ChatAgent(Agent):
                 return text.strip() or "Done."
 
             self.messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+            report = ""
             for call in calls:
                 name, raw = call["function"]["name"], call["function"]["arguments"]
                 key = f"{name} {raw}"
@@ -199,11 +200,17 @@ class ChatAgent(Agent):
                         arguments = raw  # rejected with a clear message by the tool check
                     result = self.run_tool(name, arguments)
                     content = result.text if result.ok else f"NOT DONE: {result.text}"
+                    if name == "research" and result.ok:
+                        report = result.text
                 self.messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": self._fit(content)}
                 )
             if self.stop.is_set():
                 return "Stopped."
+            if report and self.client.config.is_local:
+                # Shown as written. A small model retelling it drops sources and mixes up facts.
+                self.messages.append({"role": "assistant", "content": "I showed the report."})
+                return report
             if max(repeated.values()) > 4:
                 break
         raise AgentError(

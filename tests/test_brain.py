@@ -157,3 +157,22 @@ def test_every_action_is_logged(make_brain, tmp_path, home):
     brain.run("find anything")
     log = (tmp_path / "data" / "actions.jsonl").read_text().splitlines()
     assert json.loads(log[0])["action"] == "search_files"
+
+
+def test_wrong_path_gets_the_right_one_back(make_brain, ai, home):
+    (home / "AVION").mkdir()
+    (home / "AVION" / "todo.md").write_text("x")
+    brain = make_brain()
+    brain.index.refresh()
+    wrong = str(home.parent / "AVION" / "todo.md")
+    ai.replies += [[("read_file", {"path": wrong})], "OK"]
+    brain.run("read my todo")
+    told = ai.seen[-1]["messages"][-1]["content"]
+    assert "NOT DONE" in told and str(home / "AVION" / "todo.md") in told
+
+
+def test_research_report_is_shown_as_written(make_brain, ai, monkeypatch):
+    monkeypatch.setattr("benchmate.abilities.research", lambda *given: "Report [1]\nSources")
+    brain = make_brain()
+    ai.replies.append([("research", {"topic": "IMU"})])
+    assert brain.run("research IMU") == ("reply", "Report [1]\nSources")

@@ -138,6 +138,15 @@ class Index:
             if self._allowed(p)
         ]
 
+    def named(self, name: str) -> list[str]:
+        """Indexed files with exactly this name."""
+        db = self._connect()
+        try:
+            rows = db.execute("SELECT path FROM files").fetchall()
+        finally:
+            db.close()
+        return [p for (p,) in rows if Path(p).name.lower() == name.lower() and self._allowed(p)]
+
     def folders(self, name: str) -> list[str]:
         """Indexed folders with exactly this name."""
         found = set()
