@@ -38,6 +38,7 @@ class Board:
     openings: list[Opening] = field(default_factory=list)
     source: str = ""  # where this comes from
     assumed: list[str] = field(default_factory=list)  # what nobody has measured
+    model: str = ""  # the STEP file of the board with its real parts, if there is one
 
     def as_data(self) -> dict:
         return asdict(self)

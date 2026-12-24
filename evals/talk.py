@@ -97,7 +97,7 @@ models.ready = lambda: False  # start the voice here, not in the background
 def plan_message(person, text):
     who = app.brain.choose(f"Which {person}?", [("Ravi Kumar", ""), ("Ravi Shah", "")])
     return Plan(lambda: f"Sent to {who}.", Approval(
-        "Send this on WhatsApp?", f"To: {who}\n{text}", always_ask=True,
+        "Send this on WhatsApp?", f"To: {who}\n{text}", careful=True,
         spoken=f"Send it to {who}?"))
 
 
@@ -106,7 +106,11 @@ models.folder = lambda: voice_files
 began = time.time()
 app.start()
 app._start_voice()
-if not app.voice:
+if app.voice:
+    aloud = app.voice.say
+    app.voice.say = lambda text, **more: (events.append({"kind": "said", "text": text}),
+                                          aloud(text, **more))[1]
+else:
     sys.exit(f"The voice did not start: {app.voice_note}")
 print(f"voice ready in {time.time() - began:.1f}s")
 person = Speaker(voice_files / "voice", "Nora", 1.0)
@@ -172,13 +176,22 @@ def pitch(sound, app_rate):
 
 
 def conversation():
-    global serious
+    global serious, failed
     talk("Hey Jarvis, what is fifteen percent of eight hundred?", "120")
     talk("Add order propellers to my list.", "propellers")
     talk("Remind me in twenty minutes to check the print.", "print")  # one small word off is fine
     talk("Message Ravi on WhatsApp saying I will be ten minutes late.", "Which Ravi", kind="choice")
     talk("The second one.", "To: Ravi Shah", kind="approval")
-    talk("Yes, send it.", "Sent to Ravi Shah")
+    # Sending needs a click. A spoken yes is not enough, whoever says it.
+    asked = next(e for e in reversed(events) if e["kind"] == "approval")
+    talk("Yes, send it.", "needs a click", kind="said")
+    sent = any("Sent to" in str(e) for e in events)
+    failed += sent
+    print("FAIL" if sent else "PASS", "          nothing was sent by voice alone")
+    app.answer(asked["id"], True)
+    fine = until(lambda: any("Sent to Ravi Shah" in str(e) for e in events), 10)
+    failed += not fine
+    print("PASS" if fine else "FAIL", "          sent after the click")
     talk("Thank you.", "asleep", kind="voice")
     quiet()
     mark = len(events)

@@ -228,7 +228,9 @@ class App:
 
     def _apart(self, said: str) -> bool:
         """Work at the bench: it needs neither the screen nor the AI."""
-        return bool(recognise(said) and self.brain.bench.find(said))
+        wish = recognise(said)
+        return bool(wish and wish.do not in ("print", "open", "show", "stock")
+                    and self.brain.bench.find(said))
 
     def _beside(self, said: str) -> bool:
         """What can be done at once without getting in the way of the work: the volume, the time,

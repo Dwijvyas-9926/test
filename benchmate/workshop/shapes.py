@@ -150,12 +150,24 @@ def volume(shape) -> float:
     return abs(found.Mass())
 
 
-def solids(shape) -> int:
-    walk, count = TopExp_Explorer(shape, TopAbs_ShapeEnum.TopAbs_SOLID), 0
+def each(shape) -> list:
+    """The solids in it, one by one."""
+    walk, found = TopExp_Explorer(shape, TopAbs_ShapeEnum.TopAbs_SOLID), []
     while walk.More():
-        count += 1
+        found.append(walk.Current())
         walk.Next()
-    return count
+    return found
+
+
+def solids(shape) -> int:
+    return len(each(shape))
+
+
+def about(shape) -> tuple[float, float, float, float, float, float]:
+    """Like size, but quick. Round things may come out a little too large."""
+    around = Bnd_Box()
+    BRepBndLib.Add_s(shape, around, False)
+    return around.Get()
 
 
 def sound(shape) -> bool:

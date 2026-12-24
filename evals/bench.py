@@ -3,7 +3,9 @@
     python evals/bench.py [slice] [kicad]
 """
 
+import contextlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -18,6 +20,7 @@ os.environ["BENCHMATE_HOME"] = str(place / "data")
 
 import make_board  # noqa: E402
 
+from benchmate import system  # noqa: E402
 from benchmate.brain import Brain  # noqa: E402
 from benchmate.config import Config  # noqa: E402
 from benchmate.workshop import cad, enclosure, kicad, slicer  # noqa: E402
@@ -46,7 +49,7 @@ def ask(brain, text: str, *wanted: str) -> str:
 def slicing(brain, project: Path) -> None:
     """A box out of a board, sliced by the real slicer, and changed."""
     ask(brain, "design an enclosure for my sensor board and slice it", "65 x 45 x",
-        "all 6 checks", "Sliced by Bambu Studio", "g of Bambu PLA Basic @BBL A1")
+        "all 6 checks", "Sliced by Bambu Studio", "g of Bambu PLA Basic", "Textured PEI Plate")
     ask(brain, "make it 5 mm taller", "Before it was", "Sliced by Bambu Studio")
     ask(brain, "slice it in PETG with 30% infill", "PETG", "30% infill")
     ask(brain, "what is out of date", "up to date")
@@ -58,6 +61,18 @@ def slicing(brain, project: Path) -> None:
         code = pack.read("Metadata/plate_1.gcode").decode("utf-8", "replace")
     say("G1 " in code and len(code) > 100_000, "the print file holds real instructions", began,
         f"{len(code) // 1000} kB of G-code")
+    heat = [line for line in code.splitlines() if re.match(
+        r"; (?:curr_bed_type|textured_plate_temp\w*) =|M1[49]0 ", line)][:8]
+    say(any("Textured PEI Plate" in h for h in heat), "the bed is heated for the plate", began,
+        " | ".join(heat))
+    ask(brain, "print it", "is open in Bambu Studio", "press Print there")
+    began = time.monotonic()
+    for _ in range(60):
+        if any("bambu" in w[2].lower() for w in system.windows_open()):
+            break
+        time.sleep(1)
+    say(any("bambu" in w[2].lower() for w in system.windows_open()), "Bambu Studio is on the "
+        "screen", began, str([w[1:] for w in system.windows_open()]))
     for printer, material in (("Bambu Lab P1S", ""), ("Bambu Lab A1 mini", "PETG"),
                               ("Bambu Lab X1C", "ABS")):
         began = time.monotonic()
@@ -83,19 +98,28 @@ def boards(brain, project: Path) -> None:
     say(len(names) > 6 and min(sizes) > 0 and any(n.endswith(".drl") for n in names),
         "the zip holds copper, mask, outline and drill files", began, ", ".join(names))
     share = kicad.program().parents[1] / "share" / "kicad"
-    read = built = listed = 0
+    read = built = listed = real = 0
     files = sorted(share.rglob("*.kicad_pcb"))
     began = time.monotonic()
+    slow = 0.0
     for file in files:
         try:
             board = kicad.board(file)
             read += 1
+            start = time.monotonic()
+            with contextlib.suppress(kicad.KicadError, cad.CadError):
+                (place / "models").mkdir(exist_ok=True)
+                kicad.measure(board, file, place / "models" / f"{file.stem}.step")
+            spent = time.monotonic() - start
+            slow = max(slow, spent)
+            real += bool(board.model)
         except kicad.KicadError as error:
             print(f"      {file.name}: {error}")
             continue
         case = enclosure.Case(board)
         if problems := case.problems():
-            print(f"      {file.name}: {board.length:g} x {board.width:g}, {' '.join(problems)[:200]}")
+            print(f"      {file.name}: {board.length:g} x {board.width:g}, "
+                  f"{' '.join(problems)[:200]}")
             continue
         folder = place / "samples" / file.stem
         folder.mkdir(parents=True, exist_ok=True)
@@ -106,10 +130,13 @@ def boards(brain, project: Path) -> None:
             built += not bad
             openings = ", ".join(f"{o.name} {o.side}" for o in board.openings[:6])
             print(f"      {file.name}: {board.length:g} x {board.width:g} mm, {len(board.holes)} "
-                  f"holes, {openings or 'no connectors'}. {bad or 'fits'}"[:400], flush=True)
+                  f"holes, {openings or 'no connectors'}. {bad or 'fits'}. Measured: "
+                  f"{bool(board.model)}, {spent:.1f} s, {board.above:g} mm high. "
+                  f"{'; '.join(board.assumed)}"[:700], flush=True)
         except cad.CadError as error:
             print(f"      {file.name}: {error}", flush=True)
     say(read >= len(files) - 2, f"{read} of {len(files)} sample boards of KiCad are read", began)
+    print(f"      {real} of {read} were measured from 3D models, at most {slow:.1f} s", flush=True)
     say(built >= read * 0.8, f"a box that passes every check for {built} of them", began)
     began, sheets = time.monotonic(), sorted(share.rglob("*.kicad_sch"))
     for file in sheets:

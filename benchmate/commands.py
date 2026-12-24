@@ -348,6 +348,8 @@ def _datasheet(brain, m):
 
 def _single(brain, text: str) -> Callable[[], str] | None:
     lower = text.lower()
+    if lower == "print it" and (job := brain.bench.find(text)):  # the box, made a moment ago
+        return job
     if lower in SHORTCUTS:
         return lambda: _shortcut(brain, SHORTCUTS[lower])
     table = _fixed(brain)

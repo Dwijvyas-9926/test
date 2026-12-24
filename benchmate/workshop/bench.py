@@ -37,6 +37,7 @@ THE_BOX = re.compile(rf"(?:it|this|that|(?:the |my )?(?:last )?(?:{asked.BOX}|de
 ELECTRONIC = re.compile(r"\b(?:board|pcb|circuit|sensor|controller|module|arduino|esp ?\d+|pico"
                         r"|raspberry|stm32|breakout|shield|receiver|transmitter)\b", re.I)
 RECENT = 1800  # seconds in which "make it taller" can only mean the box
+JUST_NOW = 300  # "print it" may soon mean the page on the screen again
 
 
 def _words(text: str) -> set[str]:
@@ -109,7 +110,9 @@ class Bench:
             if THE_BOX.fullmatch(wish.name.lower()):
                 return bool(self.current())
             return bool(self._model(wish.name))
-        if wish.do in ("undo", "show"):
+        if wish.do == "print" and re.search(r"\b(?:it|this|that)\b|^start", text, re.I):
+            return bool(self.current()) and time.time() - self.now[0] < JUST_NOW
+        if wish.do in ("undo", "show", "print", "open", "needs"):
             return bool(self.current())
         if wish.do in ("check", "fabricate"):
             return bool(self._file(wish.name, ".kicad_pcb") or self._file(wish.name, ".kicad_sch"))
@@ -216,6 +219,10 @@ class Bench:
             self._put_away(design)
             enclosure.save(case, design)
             self.now = (time.time(), design)
+            self._measure(case.board, folder)
+            if problems := case.problems():
+                raise ToolError(" ".join(problems))
+            enclosure.save(case, design)
             self.brain.step(f"building the enclosure of {case.board.name}")
             made = cad.make("enclosure", design, folder)
             files = [Path(f) for f in made["files"].values()]
@@ -235,14 +242,24 @@ class Bench:
             out.append(f"Saved {files[0]}")
             return "\n".join(filter(None, out))
 
+    def _measure(self, board: Board, folder: Path) -> None:
+        """With KiCad on the laptop, the heights come from its 3D models and are no guesses."""
+        pcb = Path(board.source)
+        if board.model or pcb.suffix != ".kicad_pcb" or not pcb.exists():
+            return
+        with contextlib.suppress(kicad.KicadError, cad.CadError):
+            kicad.program()
+            self.brain.step(f"measuring the parts of {board.name} in KiCad")
+            kicad.measure(board, pcb, folder / f"{board.name} with parts.step")
+
     def _told(self, case: Case, made: dict, again: bool) -> list[str]:
         size = " x ".join(neat(v, 4) for v in made["size"])
         checks, bad = made["checks"], [c for c in made["checks"] if not c["ok"]]
         lead = f"{'Now' if again else f'The enclosure for {case.board.name} is'} {size} mm outside"
         lead += "" if again else f", with {neat(case.wall)} mm walls"
         if bad:
-            return [f"{lead}. NOT right yet: " + "; ".join(
-                f"{c['what'].lower()} failed ({c['measured']})" for c in bad) + "."]
+            failed = "; ".join(f"\"{c['what']}\" ({c['measured']})" for c in bad)
+            return [f"{lead}. NOT right yet, {len(bad)} of {len(checks)} checks failed: {failed}."]
         fit = next((c["measured"] for c in checks if "fit under" in c["what"]), "")
         out = [f"{lead}. It fits: all {len(checks)} checks on the finished model passed"
                f"{f', with {fit} above the parts' if fit else ''}."]
@@ -452,6 +469,38 @@ class Bench:
         self._show(Path(picture))
         return f"The enclosure of {made.name} is in {made.folder}"
 
+    def open(self, wish: Wish) -> str:
+        """The design in Fusion, or its print file in the slicer."""
+        made = {t.what: t for t in self.linked.all() if t.folder == str(self.current().parent)}
+        files = [Path(f) for t in made.values() for f in t.files if Path(f).exists()]
+        slices = re.search(r"bambu|orca|slicer|cura|prusa|creality", wish.place, re.I)
+        order = (".3mf", " to print.stl") if slices else (".step",)
+        if wish.name.lower() == "lid" and slices:
+            order = (" lid.stl",)
+        file = next((f for end in order for f in files if f.name.endswith(end)), None)
+        if not file:
+            raise ToolError("That file is gone. Say \"update the enclosure\".")
+        app = "Bambu Studio" if wish.place.lower() in ("the slicer", "slicer") else wish.place
+        return self.brain.open_with(file, app)
+
+    def needs(self, wish: Wish) -> str:
+        return self.slice(Wish("slice", "it"))
+
+    def print(self, wish: Wish) -> str:
+        """Shows the sliced file in the slicer. Starting the printer stays with the user."""
+        design, said = self.current(), []
+        late = [t for t, _ in self.linked.outdated() if t.folder == str(design.parent)]
+        file = next((Path(t.files[0]) for t in self.linked.all() if t.key == (
+            "print file", str(design.parent)) and t.files), None)
+        if late or not file or not file.exists():
+            said.append(self.update(Wish("update")) if late else self.slice(Wish("slice", "it")))
+            name = enclosure.load(design).board.name
+            file = design.parent / f"{name}.gcode.3mf"
+        by = slicer.installed().name
+        self.brain.open_with(file, by)
+        return "\n".join([*said, f"{file.name} is open in {by}. Look at the plate, check that the "
+                          "bed is clear, and press Print there. I never start a printer myself."])
+
     # Slicing
 
     def slice(self, wish: Wish) -> str:
@@ -505,8 +554,10 @@ class Bench:
                           how.get("infill") or 0)
 
     def _sliced(self, done: slicer.Sliced) -> str:
-        said = (f"Sliced by {done.by}: {done.time} and {neat(done.grams, 3)} g of {done.filament}, "
-                f"{done.quality}, {neat(done.infill)}% infill, for the {done.printer}. Nothing is "
+        plain = {n: re.sub(r" ?@.*", "", n) for n in (done.filament, done.quality)}
+        said = (f"Sliced by {done.by}: {done.time} and {neat(done.grams, 3)} g of "
+                f"{plain[done.filament]}, {plain[done.quality]}, {neat(done.infill)}% infill, for "
+                f"the {done.printer}{f' and the {done.plate}' if done.plate else ''}. Nothing is "
                 f"printing: open the file in {done.by} and press Print there.")
         return said + "".join(f" {done.by} warns: {w}" for w in done.warnings)
 

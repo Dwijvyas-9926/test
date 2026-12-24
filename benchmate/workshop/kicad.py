@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import stopping
 from ..windows import NO_WINDOW
+from . import cad
 from .boards import CONNECTORS, Board, Opening, opening
 
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+)')
@@ -218,19 +219,19 @@ def board(path: Path) -> Board:
     """The board of a .kicad_pcb file as a box has to know it."""
     parts, (x0, y0, x1, y1), thick = placed(read(path))
     length, width = round(x1 - x0, 3), round(y1 - y0, 3)
-    notes, holes, openings = [], [], []
+    notes, holes, openings, unknown = [], [], [], []
     for p in parts:
         if re.search(r"mounting_?hole", p.kind, re.I) or re.fullmatch(r"H\d+", p.ref):
             holes += [h for h in p.holes[:1] if h[2] >= 1.8]
             continue
         name = next((n for n, pattern in PLUGS if re.search(pattern, p.kind, re.I)), "")
-        if not name:
-            continue
         bx0, by0, bx1, by1 = p.box
         # How far it is from each side. Negative: it looks out over the edge.
         away = {"left": bx0, "right": length - bx1, "front": by0, "back": width - by1}
         side = min(away, key=away.get)
         if away[side] > 2.5 or name not in OUTSIDE:
+            if not name and away[side] < 1 and re.match(r"(?:J|P|CN|CON|X|USB|SW|S|BT)\d", p.ref):
+                unknown.append(f"{p.ref} ({side})")
             continue
         along = (bx0 + bx1) / 2 if side in ("front", "back") else (by0 + by1) / 2
         o: Opening = opening(name, side, round(along, 2))
@@ -243,6 +244,11 @@ def board(path: Path) -> Board:
     if openings:
         notes.append("the size of each opening comes from the kind of connector, so compare it "
                      "with yours")
+    if unknown:
+        notes.append(f"there is no opening for {', '.join(unknown[:5])}"
+                     f"{f' and {len(unknown) - 5} more' if len(unknown) > 5 else ''} at the edge, "
+                     "because I don't know what it is. Say for example: add a 10 mm hole on the "
+                     f"{unknown[0].split('(')[1][:-1]}")
     front = [p for p in parts if not p.back]
     highest = max(front, key=_tall, default=None)
     above = _tall(highest) if highest else 2.0
@@ -257,7 +263,65 @@ def fingerprint(made: Board) -> str:
     """Changes only if something changed that a box around the board has to follow."""
     data = made.as_data()
     data.pop("assumed")
+    data.pop("model")
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def measure(made: Board, pcb: Path, out: Path) -> None:
+    """Replaces the guessed heights and openings by those of KiCad's 3D models. out: the STEP file
+    to write, with the board and all its parts."""
+    out.unlink(missing_ok=True)
+    _run("pcb", "export", "step", "--force", "--subst-models", "--output", str(out), str(pcb),
+         seconds=120)
+    if not out.is_file():
+        raise KicadError("KiCad wrote no 3D model of the board.")
+    told = cad.make("measure", out, out.parent)
+    if abs(told["board"][0] - made.length) > 1 or abs(told["board"][1] - made.width) > 1:
+        raise KicadError("The 3D model of the board has another size than its outline.")
+    parts, _, thick = placed(read(pcb))
+    left, real = list(told["parts"]), {}
+    for p in parts:
+        x0, y0, x1, y1 = (v + d for v, d in zip(p.box, (-0.5, -0.5, 0.5, 0.5)))
+        mine = [s for s in left if x0 <= (s[0] + s[3]) / 2 <= x1 and y0 <= (s[1] + s[4]) / 2 <= y1
+                and ((s[2] + s[5]) / 2 < -thick / 2) == p.back]
+        if mine:
+            real[p.ref] = [min(s[n] for s in mine) for n in range(3)] + [
+                max(s[n] for s in mine) for n in range(3, 6)]
+    if not real:
+        raise KicadError("KiCad has no 3D model of any part on this board.")
+    loose = [p for p in parts if p.ref not in real and not re.search(
+        r"mounting_?hole|fiducial|test_?point|net_?tie|logo|symbol", p.kind, re.I)]
+    front = [p for p in loose if not p.back]
+    made.above = round(max([box[5] for box in told["parts"]] + [_tall(p) for p in front]), 2)
+    made.below = round(max([1.0] + [-thick - box[2] for box in told["parts"]] + [
+        _tall(p) for p in loose if p.back]), 2)
+    made.model = str(out)
+    made.assumed = [a for a in made.assumed if not a.startswith("the tallest part")]
+    if loose:
+        names = ", ".join(p.ref or p.value for p in loose[:6])
+        made.assumed.append(f"KiCad has no 3D model of {names}"
+                            f"{f' and {len(loose) - 6} more' if len(loose) > 6 else ''}, so "
+                            f"the height there is a guess")
+    guessed = False
+    for o in made.openings:
+        guessed |= not _fitted(o, real.get(o.name.rsplit(" ", 1)[-1]), thick)
+    if made.openings and not guessed:
+        made.assumed = [a for a in made.assumed if not a.startswith("the size of each opening")]
+
+
+def _fitted(o: Opening, box: list[float] | None, thick: float) -> bool:
+    """Give an opening the size of the real connector. False if that is not known for sure."""
+    if not box or o.round:
+        return False
+    x0, y0, z0, x1, y1, z1 = box
+    a, b = (y0, y1) if o.side in ("left", "right") else (x0, x1)
+    low = max(z0, 0.0) if z0 < -thick else z0  # pins that go through the board don't count
+    wide, high = b - a, z1 - low
+    if not (0.5 * o.width < wide < 1.7 * o.width and 0.4 * o.height < high < 1.7 * o.height):
+        return False
+    o.along, o.width = round((a + b) / 2 + o.moved[0], 2), round(wide, 2)
+    o.height, o.bottom = round(high, 2), round(low + o.moved[1], 2)
+    return True
 
 
 # The schematic

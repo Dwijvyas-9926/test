@@ -249,6 +249,21 @@ def _plug(shapes, case: Case, o: Opening):
     }[o.side]()
 
 
+def _collisions(shapes, case: Case, made: dict) -> list[str]:
+    """Which of the real parts are inside a wall, the lid or a pillar, and where."""
+    x0, y0, x1, y1 = case.inside
+    under, found = case.floor + case.standing, []
+    for part in made["real"]:
+        a, b, low, c, d, high = shapes.about(part)
+        if a > x0 + 2 and b > y0 + 2 and c < x1 - 2 and d < y1 - 2 and low > under - 0.01 and (
+                high < case.rim - LIP):
+            continue  # nowhere near anything
+        hit = shapes.overlap(made["base"], part) + shapes.overlap(made["lid"], part)
+        if hit > 0.05:
+            found.append(f"{hit:.1f} mm³ in the way at {(a + c) / 2:.0f}, {(b + d) / 2:.0f} mm")
+    return found
+
+
 def check(shapes, case: Case, made: dict) -> list[dict]:
     """Measured on the finished shapes, not on what was asked for."""
     base, lid, board, parts = (made[n] for n in ("base", "lid", "board", "parts"))
@@ -269,6 +284,10 @@ def check(shapes, case: Case, made: dict) -> list[dict]:
     space = shapes.distance(lid, parts)
     say("The parts on it fit under the lid", hit < 0.01 and space > 0.2,
         f"{space:.1f} mm of room" if hit < 0.01 else f"{hit:.1f} mm³ in the way")
+    if made.get("real"):
+        bad = _collisions(shapes, case, made)
+        say("The real parts touch nothing, going by KiCad's 3D models", not bad,
+            f"{len(made['real'])} parts" if not bad else "; ".join(bad[:4]))
     hit = shapes.overlap(base, lid)
     say("The lid closes", hit < 0.01, f"{hit:.2f} mm³ in the way, {case.fit:g} mm of play")
     if made["plugs"]:

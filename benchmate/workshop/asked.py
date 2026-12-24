@@ -177,7 +177,7 @@ def features(text: str) -> Wish | None:
                              rf"height)(?: (?:parts|components))?|(?:parts|components) (?:up to "
                              rf"|of "
                              rf"|are )?{MM}")
-    vents, text = _take(text, r"(?:air |cooling )?(?:vents?|ventilation(?: slots| holes)?)")
+    vents, text = _take(text, r"(?:air |cooling )?(?:ventilation(?: slots| holes)?|vents?)\b")
     infill, text = _take(text, rf"{NUMBER} ?(?:%|percent) infill")
     if infill:  # that only matters for printing
         wish.slice, wish.infill = True, _number(infill)
@@ -267,6 +267,9 @@ CHANGES: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, p
     ("thicker", rf"make (?:the )?{WALLS} (?:(?P<by>{MM}) |{BIT})(?P<way>thicker|thinner)"),
     ("corners", rf"(?:make )?(?:the )?corners? (?:radius )?(?:to )?(?:(?P<by>{MM}) |{BIT})?"
                 r"(?P<way>rounder|sharper|round(?:ed)?|square|sharp)?"),
+    ("corners", rf"(?:make |set )?(?:the )?corners? (?:to |be |have )?(?:a radius of )?(?P<by>{MM})"
+                r"(?: radius| round)?"),
+    ("corners", r"(?:round (?:the )?corners more)(?P<way>)"),
     ("corners", r"(?:use |with |give it |make )?(?P<way>rounder|sharper|round(?:ed)?|square"
                 r"|sharp) corners"),
     ("corners", rf"(?:set |change |make )?(?:the )?(?:corner )?radius(?: of the corners)? (?:to "
@@ -275,6 +278,10 @@ CHANGES: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, p
     ("move", rf"move (?:the )?(?P<what>{CONNECTOR}){HOLE}(?: on the (?P<side>{SIDE}))? (?:by )?"
              rf"(?:(?P<by>{MM}) |{BIT})(?:to(?:wards)? the )?(?P<way>up|down|higher|lower|left"
              rf"|right|front|back)(?: by (?P<by2>{MM}))?"),
+    ("move", rf"(?:move|put|shift) (?:the )?(?P<what>{CONNECTOR}){HOLE}(?: on the "
+             rf"(?P<side>{SIDE}))? "
+             rf"(?:(?P<by>{MM}) |{BIT})further (?:to(?:wards)? the )?(?P<way>up|down|left|right"
+             r"|front|back)"),
     ("wider", rf"make (?:the )?(?P<what>{CONNECTOR}){HOLE}(?: on the (?P<side>{SIDE}))? "
               rf"(?:(?P<by>{MM}) |{BIT})(?P<way>wider|bigger|larger|higher|taller|smaller"
               r"|narrower)"),
@@ -411,6 +418,10 @@ ASKED: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, pat
     ("check", r"(?:run |do )(?:a |the )?(?:drc|erc|design rules?(?: check)?|electrical rules?"
               r"(?: check)?|rule checks?)(?: and (?:the )?(?:drc|erc))?(?: (?:on|for|of) "
               r"(?:(?:the|my) )?(?P<name>.+?))?"),
+    ("check", r"is (?:the |my )(?P<name>(?:[\w.-]+ ){0,3}(?:board|pcb)) (?:ready|ok|okay|good|done"
+              r"|finished)(?: (?:for|to) (?:production|order(?:ing)?|(?:be )?made|manufactur(?:e"
+              r"|ing)"
+              r"|be ordered|the factory))?"),
     ("check", r"(?:check|verify|test|review) (?:the |my )(?P<name>(?:[\w.-]+ ){0,3}(?:board|pcb"
               r"|schematic|circuit|kicad project))(?: (?:for (?:errors|mistakes|problems)|in kicad"
               r"|with kicad))?"),
@@ -426,6 +437,14 @@ ASKED: list[tuple[str, re.Pattern]] = [(name, re.compile(pattern)) for name, pat
     ("undo", rf"(?:undo|take back|revert) (?:the |that |my )?(?:last )?change(?: (?:to|of|in) "
              rf"{IT})?"
              rf"|(?:go )?back to the (?:last|previous|old) (?:design|version|size|{BOX})"),
+    ("print", rf"(?:3d )?print (?:it|this|that|(?:the |my )(?:{BOX}|lid|box and (?:the )?lid"
+              r"|print file))(?: now| out)?(?: (?:on|with) (?:my |the )?(?:3d )?printer)?"
+              r"|start (?:the )?(?:3d )?print(?:ing)?(?: it| (?:of )?the .+)?"),
+    ("open", rf"(?:open|show|load|import)(?: me)? (?:the |my )?(?:last )?(?P<name>{BOX}|design"
+             rf"|print file"
+             r"|step file|lid) (?:in|into|with) (?P<place>.+)"),
+    ("needs", r"(?:how much|how many grams of) (?:filament|material|plastic) (?:does|will|would) "
+              rf"(?P<name>{IT}) (?:need|take|use)"),
     ("show", rf"(?:show|open)(?: me)? (?:the |my )?(?:last )?(?P<name>{BOX}|design)(?: again)?"),
     ("stock", r"(?:show|open|list|what's in|what is in)(?: me)? my (?:parts|inventory|stock"
               r"|components|parts drawers?)(?: list)?|what parts do i have"),

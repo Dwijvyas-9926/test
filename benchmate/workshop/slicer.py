@@ -24,6 +24,10 @@ NICK = {"x1c": "x1 carbon", "x1 carbon": "x1 carbon", "ender-3": "ender-3", "end
 class SliceError(ValueError):
     """Why there is no print file, in plain words."""
 
+# The build plates by the name the slicer gives them, and where a filament keeps its heat for them
+PLATES = {"Textured PEI Plate": "textured_plate_temp", "High Temp Plate": "hot_plate_temp",
+          "Engineering Plate": "eng_plate_temp", "Cool Plate": "cool_plate_temp"}
+
 
 @dataclass
 class Slicer:
@@ -56,6 +60,7 @@ class Sliced:
     filament: str
     by: str
     infill: float = 0
+    plate: str = ""
     warnings: list[str] = field(default_factory=list)
 
     @property
@@ -146,6 +151,18 @@ def _filament(material: str, printer: str, slicer: Slicer, presets: dict[str, Pa
     raise SliceError(f"{slicer.name} has no {material.upper()} preset for the {printer}.")
 
 
+def _plate(device: dict, stuff: dict) -> str:
+    """The build plate decides the bed temperature. Without a word about it, the slicer takes the
+    smooth cold one, which is wrong for most printers and refuses PETG."""
+    def heat(name: str) -> float:
+        given = stuff.get(PLATES[name], 0)
+        return float((given[0] if isinstance(given, list) else given) or 0)
+    usual = str(device.get("default_bed_type") or "Textured PEI Plate")
+    if usual not in PLATES or heat(usual):
+        return usual
+    return next((name for name in PLATES if heat(name)), usual)
+
+
 def cut(models: list[Path], out: Path, printer: str = "", material: str = "", infill: float = 0,
         supports: bool | None = None, slicer: Slicer | None = None) -> Sliced:
     """Slice the models onto one plate. out: the .gcode.3mf to write."""
@@ -162,6 +179,8 @@ def cut(models: list[Path], out: Path, printer: str = "", material: str = "", in
     filament = _filament(material, name, slicer, filaments,
                          default[0] if isinstance(default, list) else default)
     process, stuff = whole(quality, processes), whole(filament, filaments)
+    plate = _plate(device, stuff)
+    process["curr_bed_type"] = plate
     if infill:
         process["sparse_infill_density"] = f"{infill:g}%"
     if supports is not None:
@@ -184,7 +203,9 @@ def cut(models: list[Path], out: Path, printer: str = "", material: str = "", in
                 600, cwd=room, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise SliceError("Slicing took more than ten minutes, so I stopped it.") from None
-        return _result(room, out, done.returncode, name, quality, filament, slicer)
+        made = _result(room, out, done.returncode, name, quality, filament, slicer)
+        made.plate = plate
+        return made
 
 
 def _result(room: Path, out: Path, code: int, printer: str, quality: str, filament: str,
@@ -211,4 +232,4 @@ def _result(room: Path, out: Path, code: int, printer: str, quality: str, filame
     if len(plates) > 1:
         warnings.append(f"It needs {len(plates)} plates.")
     return Sliced(out, seconds, grams, printer, quality, filament, slicer.name,
-                  float(told.get("sparse_infill_density") or 0), warnings)
+                  float(told.get("sparse_infill_density") or 0), warnings=warnings)

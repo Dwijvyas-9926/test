@@ -99,6 +99,10 @@ def bench(make_brain, project, slices):
     ("export the gerbers", "fabricate"), ("what is out of date", "outdated"),
     ("update the project", "update"), ("I have 20 10k resistors", "have"),
     ("how many esp32 do I have", "many"), ("how many emails do I have", "many?"),
+    ("make the corners 5 mm", "change"), ("put the led 5 mm further right", "change"),
+    ("print the enclosure", "print"), ("open the enclosure in Fusion 360", "open"),
+    ("is my sensor board ready for production", "check"),
+    ("create an enclosure for the raspberry pi 4 with ventilation and 20% infill", "design"),
 ])
 def test_what_is_asked_for(said, do):
     assert asked.recognise(said).do == do
@@ -108,7 +112,7 @@ def test_what_is_asked_for(said, do):
     "make me a sandwich", "make it louder", "make it bold", "design a logo for my shop",
     "check my dashboard", "make a shopping list", "add milk to my shopping list", "add a table",
     "open the case study document", "what do I need", "move the report to College",
-    "make a case for the Arduino Uno that glows in the dark when it rains",
+    "make a case for the Arduino Uno that glows in the dark when it rains", "print the report",
 ])
 def test_what_is_left_to_others(said):
     assert asked.recognise(said) is None
@@ -301,6 +305,58 @@ def test_files_the_user_changed_are_kept(bench, project):
     bench.run("make it 2 mm wider")
     kept = list((project / "Enclosure" / "older").glob("sensor_board lid (yours)*"))
     assert [p.read_bytes() for p in kept] == [b"my own lid"] and lid.read_bytes() != b"my own lid"
+
+
+def test_print_only_opens_the_slicer(bench, project, monkeypatch):
+    opened = []
+    monkeypatch.setattr(bench, "open_with", lambda file, app: opened.append(
+        (file.name, app)) or f"Opening {file.name} in {app}.")
+    assert bench.bench.find("print it") is None  # there is no box: the page on the screen is meant
+    bench.run("design an enclosure for my sensor board")
+    _, said = bench.run("print it")  # not sliced yet
+    assert "Sliced by Bambu Studio" in said and "press Print there" in said
+    assert "I never start a printer myself" in said
+    assert opened == [("sensor_board.gcode.3mf", "Bambu Studio")]
+    bench.run("open the enclosure in Fusion 360")
+    bench.run("open the lid in bambu studio")
+    assert opened[1:] == [("sensor_board enclosure.step", "Fusion 360"),
+                          ("sensor_board lid.stl", "bambu studio")]
+    bench.bench.now = (time.time() - 1000, bench.bench.now[1])
+    assert bench.bench.find("print it") is None and bench.bench.find("print the enclosure")
+
+
+def kicad_models(usb=(-0.6, 15.5, 0.0, 6.7, 24.5, 3.3), header=9.4):
+    """What KiCad writes for the sample board: the board, and a solid for most of the parts."""
+    def run(*arguments, seconds=180):
+        x, y, top = 100, -120, 1.6  # KiCad counts from the corner of the page
+        parts = [shapes.box(0, 0, -1.6, 60, 40, 0), shapes.box(*usb),
+                 shapes.box(14, 25, 0, 22, 31, 1.8), shapes.box(38.7, 18.7, 0, 41.3, 21.3, 0.93),
+                 shapes.box(50.8, 15, 0, 53.2, 25.2, header), shapes.box(51.7, 16, -4, 52.3, 24, 0)]
+        shapes.step(shapes.together([shapes.moved(p, x, y, top) for p in parts]),
+                    Path(arguments[arguments.index("--output") + 1]), "board")
+    return run
+
+
+def test_heights_are_measured_when_kicad_is_there(bench, project, monkeypatch):
+    monkeypatch.setattr(kicad, "program", lambda: Path("kicad-cli"))
+    monkeypatch.setattr(kicad, "_run", kicad_models())
+    _, said = bench.run("design an enclosure for my sensor board")
+    assert "all 7 checks on the finished model passed" in said
+    assert "KiCad has no 3D model of R1, R2, R3, C1, C2, so the height there is a guess" in said
+    assert "compare it with yours" not in said  # the opening has the size of the real connector
+    board = enclosure.load(project / "Enclosure" / "enclosure.json").board
+    (usb,) = board.openings
+    assert (board.above, board.below) == (9.4, 2.4)
+    assert (usb.along, usb.width, usb.height, usb.bottom) == (20, 9, 3.3, 0)
+    assert (project / "Enclosure" / "sensor_board with parts.step").exists()
+
+
+def test_a_part_that_hits_the_box_is_found(bench, project, monkeypatch):
+    monkeypatch.setattr(kicad, "program", lambda: Path("kicad-cli"))
+    monkeypatch.setattr(kicad, "_run", kicad_models(usb=(-0.6, 9.5, 0.0, 6.7, 30.5, 3.3)))
+    _, said = bench.run("design an enclosure for my sensor board")  # far wider than a USB-C is
+    assert "NOT right yet, 1 of 7 checks failed: \"The real parts touch nothing" in said
+    assert "in the way at 3, 20 mm" in said
 
 
 # Slicing
