@@ -595,9 +595,13 @@ const wakeInput = s => el("input", { type: "text", value: s.wake_words.join(", "
 const folderField = (s, name, label, hint) => { const area = lines(s, name);
   return el("div", {}, field(label, area, hint), el("button", { type: "button", className: "link", textContent: "Add a folder", on: { click: async () => { const f = await call("pick_folder"); if (f) { s[name].push(f); area.value = s[name].join("\n"); } } } })); };
 function voiceParts(s) {
-  const speed = el("input", { type: "range", min: .8, max: 1.5, step: .05, value: s.voice_speed, on: { input: ev => s.voice_speed = +ev.target.value } });
-  return [el("div", { className: "two" }, field("Voice", pick(s, "voice_name", s.voices)), field("Speed", speed)),
-    el("button", { type: "button", className: "link", textContent: "Hear it", on: { click: () => call("try_voice", s.voice_name, s.voice_speed) } })];
+  const hear = () => call("try_voice", s.voice_name, s.voice_speed);
+  const times = v => `${(+v).toFixed(2).replace(/0$/, "")} times normal`, shown = el("small", { textContent: times(s.voice_speed) });
+  const speed = el("input", { type: "range", min: .7, max: 1.6, step: .05, value: s.voice_speed, on: { input: ev => { s.voice_speed = +ev.target.value; shown.textContent = times(s.voice_speed); }, change: hear } });
+  const voice = pick(s, "voice_name", s.voices); voice.addEventListener("change", hear);
+  const speedField = field("Speed", speed); speedField.append(shown);
+  return [el("div", { className: "two" }, field("Voice", voice), speedField),
+    el("button", { type: "button", className: "link", textContent: "Hear it", on: { click: hear } })];
 }
 function downloadBox() {
   return el("div", { id: "download" });

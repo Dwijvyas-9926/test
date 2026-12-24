@@ -19,6 +19,7 @@ class FakeVoice:
         self.said, self.finished, self.state, self.muted = [], [], "asleep", False
         self.working = False
         self.options = options
+        self.speaker = SimpleNamespace(use=lambda *how: setattr(self, "how", how))
 
     def start(self):
         pass
@@ -34,6 +35,9 @@ class FakeVoice:
 
     def hush(self):
         self.said.append("<quiet>")
+
+    def sample(self, name, speed):
+        self.said.append((name, speed))
 
     def rest(self):
         self.state = "asleep"
@@ -300,3 +304,37 @@ def test_a_greeting_needs_no_ai(app, ai):
     app.call("ask", ["Hi"])
     app.finished()
     assert "What can I do" in app.kinds("reply")[-1]["text"] and not ai.seen
+
+
+@pytest.mark.parametrize("said, voice, speed", [
+    ("Change your voice to Nora.", "Nora", 1.1), ("use Leo's voice", "Leo", 1.1),
+    ("use a female voice", "Clara", 1.1), ("change your voice", "Leo", 1.1),
+    ("switch to a male voice", "Leo", 1.1), ("use another voice", "Leo", 1.1),
+    ("speak faster", "Adam", 1.25), ("talk a bit slower please", "Adam", 0.95),
+    ("speak much faster", "Adam", 1.4), ("you're speaking too fast", "Adam", 0.95),
+    ("set your speaking speed to 1.5", "Adam", 1.5), ("set the voice speed to 90%", "Adam", 0.9),
+    ("set the voice speed to 9", "Adam", 0.7), ("set voice speed to 3", "Adam", 1.6),
+])
+def test_voice_and_speed_change_by_asking(app, ai, said, voice, speed):
+    app.call("ask", [said])
+    app.finished()
+    assert app.voice.how == (voice, speed) and not ai.seen
+    from benchmate.config import Config
+    kept = Config.load()
+    assert (kept.voice_name, kept.voice_speed) == (voice, speed)
+
+
+def test_unknown_voice_and_the_list(app):
+    for said in ("change your voice to Morgan", "which voices do you have"):
+        app.call("ask", [said])
+        app.finished()
+        assert "Clara, Nora, Maya" in app.kinds("reply")[-1]["text"]
+    assert not hasattr(app.voice, "how")
+
+
+def test_voice_from_settings_is_used_and_trying_one_changes_nothing(app):
+    app.call("try_voice", ["Ivy", 1.4])
+    assert app.voice.said[-1] == ("Ivy", 1.4) and app.config.voice_name == "Adam"
+    assert app.call("save_settings", [{"voice_name": "Theo", "voice_speed": 0.8}]) == ""
+    app._start_voice()
+    assert (app.voice.options["voice"], app.voice.options["speed"]) == ("Theo", 0.8)

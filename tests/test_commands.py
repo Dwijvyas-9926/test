@@ -233,3 +233,45 @@ def test_a_program_that_waits_for_an_answer_is_left_alone(laptop, home, monkeypa
     monkeypatch.setattr("benchmate.windows.start_with_file", lambda *given: started.append(given))
     assert "waiting for an answer" in laptop.run("import test.stl into Bambu Studio")[1]
     assert started == []
+
+
+GOOGLE = "https://www.google.com/search?q="
+
+
+@pytest.mark.parametrize("said, url, browser", [
+    ("search BMI270 on Chrome", GOOGLE + "BMI270", "chrome"),
+    ("Open Chrome and search for best drone motors.", GOOGLE + "best+drone+motors", "chrome"),
+    ("open google chrome and search nuts and bolts", GOOGLE + "nuts+and+bolts", "chrome"),
+    ("Hey, search for ESP32 in Google Chrome please", GOOGLE + "ESP32", "chrome"),
+    ("search on chrome for esp32", GOOGLE + "esp32", "chrome"),
+    ("google esp32 in chrome", GOOGLE + "esp32", "chrome"),
+    ("look up esp32 in my browser", GOOGLE + "esp32", "default"),
+    ("google esp32 pinout", GOOGLE + "esp32+pinout", "default"),
+    ("do a google search for esp32", GOOGLE + "esp32", "default"),
+    ("Make Google search drone.", GOOGLE + "drone", "default"),
+    ("make a google search for drone", GOOGLE + "drone", "default"),
+    ("google search drone", GOOGLE + "drone", "default"),
+    ("search google for esp32", GOOGLE + "esp32", "default"),
+    ("search on google for esp32", GOOGLE + "esp32", "default"),
+    ("open google and search esp32", GOOGLE + "esp32", "default"),
+    ("search esp32 on google in edge", GOOGLE + "esp32", "edge"),
+    ("open edge and play lofi on youtube",
+     "https://www.youtube.com/results?search_query=lofi", "edge"),
+    ("open youtube and search for drone racing",
+     "https://www.youtube.com/results?search_query=drone+racing", "default"),
+])
+def test_searching_in_a_browser(laptop, ai, monkeypatch, said, url, browser):
+    opened = []
+    monkeypatch.setattr(windows, "open_url", lambda *given: opened.append(given))
+    kind, text = laptop.run(said)
+    assert opened == [(url, browser)] and ai.seen == []
+    assert kind == "reply" and text.startswith("Here is ")
+
+
+@pytest.mark.parametrize("said", [
+    "search for the cheapest BMI270", "find my wifi password in chrome", "open chrome",
+    "google", "open google chrome", "open google maps", "start google chrome", "open google",
+    "google chrome", "google drive", "open google search", "search my notes for thrust",
+])
+def test_these_are_not_browser_searches(said):
+    assert commands.search_for(commands.tidy(said)) is None

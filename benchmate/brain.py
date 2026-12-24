@@ -46,6 +46,7 @@ from .store import Store
 from .system import ControlError, Gone, Several
 from .teach import Teacher, describe
 from .tools import Approval, Toolbox, ToolError, Unclear
+from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
 
@@ -54,6 +55,8 @@ Ask for anything in your own words, by voice or typed. These also work instantly
 
 find NAME\tfind files by name or contents
 open NAME\topen a folder, program, file or web address
+speak faster, change your voice to Nora\tchange how I sound
+open Chrome and search for X, search X on YouTube\tsearch in your browser
 volume 30, next song, dark mode, lock\tcontrol the laptop
 switch to NAME, X and Y side by side\tarrange windows
 import FILE into APP\tload a file into a program
@@ -127,6 +130,7 @@ class Brain:
         self.teacher = Teacher()
         self.lesson: list[tuple[str, dict]] = []
         self.speech_notes: SpeechNotes | None = None
+        self.voice_changed = lambda: None  # set by the app too
         self.hear_everything = None  # set by the app while the voice is on
         self.clips = clips.History()
         self.filing = Filing(self)
@@ -462,7 +466,7 @@ class Brain:
                 return self.schedule.add(*planned)
             except schedule.ScheduleError as error:
                 return str(error)
-        if match := FIND.fullmatch(words):
+        if not commands.search_for(words) and (match := FIND.fullmatch(words)):
             if len(match[1].split()) <= 4:
                 result = self._tool("search_files", {"query": match[1]})
                 if not result.startswith("No matches"):
@@ -512,8 +516,8 @@ class Brain:
             return lambda: self._tool("open_path", {"path": str(self.pick_path(found))})
         return (lambda: self.tool("start_app", {"name": plain})) if several else None
 
-    def open_url(self, url: str) -> str:
-        return self.tool("open_url", {"url": url})
+    def open_url(self, url: str, browser: str = "default") -> str:
+        return self.tool("open_url", {"url": url, "browser": browser})
 
     def wait_for_window(self, name: str, seconds: float = 25) -> tuple[int, str, str]:
         """A program that was just started takes a moment to show its window."""
@@ -788,6 +792,20 @@ class Brain:
         path = folder / f"{title} report {datetime.now():%Y-%m-%d %H%M}.docx"
         wordfile.write(path, f"{title} report", text)
         return f"The report is ready: {path}"
+
+    def change_voice(self, name: str = "", speed: float = 0) -> str:
+        """Sounds different from the next sentence on, and stays that way."""
+        if name:
+            self.config.voice_name = name
+        if speed:
+            self.config.voice_speed = round(min(FASTEST, max(SLOWEST, speed)), 2)
+        self.config.save()
+        self.voice_changed()
+        if name:
+            return f"Hi, I'm {name}. I'll sound like this from now on."
+        now = self.config.voice_speed
+        end = {FASTEST: " That is as fast as I go.", SLOWEST: " That is as slow as I go."}
+        return f"This is how fast I speak now.{end.get(now, '')}"
 
     def take_notes(self, name: str = "") -> str:
         if not self.hear_everything:

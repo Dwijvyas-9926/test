@@ -29,6 +29,7 @@ VOICES = {
     "Clara": 0, "Nora": 1, "Maya": 2, "Elena": 3, "Ivy": 4,
     "Adam": 5, "Leo": 6, "Noah": 7, "Owen": 8, "Theo": 9,
 }
+SLOWEST, FASTEST = 0.7, 1.6
 
 
 def _only(folder: Path, start: str) -> str:
@@ -168,9 +169,16 @@ class Speaker:
         ))
         self.settings = sherpa_onnx.GenerationConfig
 
-    def sound(self, text: str) -> tuple[np.ndarray, int]:
+    def use(self, voice: str, speed: float) -> None:
+        """Takes effect with the next sentence."""
+        self.voice, self.speed = VOICES.get(voice, 5), float(speed)
+
+    def sound(self, text: str, sample: tuple[str, float] | None = None) -> tuple[np.ndarray, int]:
+        """sample: a voice and speed for this text only."""
         settings = self.settings()
         settings.sid, settings.speed, settings.num_steps = self.voice, self.speed, 5
+        if sample:
+            settings.sid, settings.speed = VOICES.get(sample[0], 5), float(sample[1])
         settings.extra = {"lang": "en"}
         made = self.tts.generate(text, settings)
         return np.asarray(made.samples, np.float32), made.sample_rate
@@ -326,19 +334,25 @@ class Voice:
     def hush(self) -> None:
         self._round += 1
 
+    def sample(self, name: str, speed: float) -> None:
+        """Let the user hear a voice without changing to it."""
+        self.hush()
+        self._to_say.put((f"Hi, I'm {name}. This is how I sound.", False, self._round,
+                          (name, speed)))
+
     def say(self, text: str, follow_up: bool = False) -> None:
         """Speak, then listen for an answer without the wake word if follow_up is set."""
         sentences = split_sentences(speakable(text))
         for i, sentence in enumerate(sentences):
             last = i == len(sentences) - 1
-            self._to_say.put((sentence, follow_up and last, self._round))
+            self._to_say.put((sentence, follow_up and last, self._round, None))
         if not sentences and follow_up:
             self.listen(FOLLOW_UP)
 
     def finish(self, listen: bool) -> None:
         """The answer is complete. Rest, or listen for more, once all of it has been said."""
         self.working = False
-        self._to_say.put(("", listen, self._round))
+        self._to_say.put(("", listen, self._round, None))
 
     def rest(self) -> None:
         self.working = False
@@ -504,7 +518,7 @@ class Voice:
             job = self._to_say.get()
             if job is None:
                 return
-            sentence, follow_up, number = job
+            sentence, follow_up, number, sample = job
 
             def stale(number=number) -> bool:
                 return number != self._round or self._closing.is_set()
@@ -512,7 +526,7 @@ class Voice:
             self._talking = True
             try:
                 if sentence and not stale():
-                    sound, rate = self.speaker.sound(sentence)
+                    sound, rate = self.speaker.sound(sentence, sample)
                     if not stale():
                         self._set("speaking")
                         self.loudspeaker.play(

@@ -158,8 +158,44 @@ print("PASS" if ignored else "FAIL", "          ignored talk that was not for it
 talk("Hey Jarvis.", "listening", kind="voice")
 talk("What is on my list?", "propellers")
 quiet()
+
+# Another voice and speed: measured in the sound itself, and changed by asking for it
+speaker = app.voice.speaker
+sizes = {v: len(speaker.sound("This is how fast I speak to you now.", ("Nora", v))[0])
+         for v in (0.7, 1.1, 1.6)}
+adam, nora = (speaker.sound("This is how I sound.", (n, 1.1))[0] for n in ("Adam", "Nora"))
+
+
+def pitch(sound):
+    """How high a voice is: the usual repeat rate over many short pieces, in Hz."""
+    size, found = app_rate // 20, []
+    for start in range(0, len(sound) - size, size // 2):
+        piece = sound[start:start + size] * np.hanning(size)
+        again = np.fft.irfft(np.abs(np.fft.rfft(piece, 2 * size)) ** 2)[:size]
+        low, high = app_rate // 350, app_rate // 65
+        best = low + int(np.argmax(again[low:high]))
+        if again[best] > 0.4 * again[0] > 0.01:  # a vowel, not a hiss or a pause
+            found.append(app_rate / best)
+    return float(np.median(found))
+
+
+app_rate = speaker.sound("Yes.")[1]
+different = sizes[0.7] > 1.25 * sizes[1.1] and sizes[1.1] > 1.2 * sizes[1.6]
+print("PASS" if different else "FAIL", "          speed:",
+      {v: f"{n / app_rate:.2f}s" for v, n in sizes.items()})
+higher = pitch(nora) > 1.2 * pitch(adam)
+print("PASS" if higher else "FAIL",
+      f"          Adam {pitch(adam):.0f} Hz, Nora {pitch(nora):.0f} Hz")
+talk("Hey Jarvis, change your voice to Nora.", "Nora")
+talk("Speak faster.", "how fast")
+quiet()
+kept = Config.load()
+changed = ((speaker.voice, kept.voice_name) == (1, "Nora")
+           and speaker.speed == kept.voice_speed > 1.2)
+print("PASS" if changed else "FAIL", "          the new voice and speed are in use and saved")
+serious = serious or not (different and higher and changed)
 app.close()
 # One line may be misheard: these are synthetic voices, and people repeat themselves too. Answering
 # talk that was not for it may not happen.
-print(f"{10 - failed - serious} of 10 right")
+print(f"{12 - failed} of 12 heard and answered" + (", but see FAIL" if serious else ""))
 sys.exit(1 if failed > 1 or serious else 0)

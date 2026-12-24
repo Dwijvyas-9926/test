@@ -411,6 +411,7 @@ class App:
             )
             self.voice.quick = self._needs_no_more
             self.brain.hear_everything = self._hear_everything
+            self.brain.voice_changed = self._voice_changed
             self.voice.start()
             self.voice_note = ""
         except Exception as error:  # no microphone, or Windows does not allow using it
@@ -419,6 +420,11 @@ class App:
                 "I can't use the microphone. Check that one is connected, and that Windows allows "
                 f"it under Settings > Privacy > Microphone. ({type(error).__name__})"
             )
+
+    def _voice_changed(self) -> None:
+        """By a spoken or typed request. The answer to it already sounds new."""
+        if self.voice:
+            self.voice.speaker.use(self.config.voice_name, self.config.voice_speed)
 
     def _ears(self, found: str) -> None:
         """found: "silent" if no microphone gives any sound, the name of another one if the usual
@@ -450,10 +456,7 @@ class App:
 
     def try_voice(self, name: str, speed: float) -> None:
         if self.voice:
-            self.voice.speaker.voice = VOICES.get(name, 5)
-            self.voice.speaker.speed = float(speed)
-            self.voice.hush()
-            self.voice.say(f"Hi, I'm {name}. This is how I sound.")
+            self.voice.sample(name, float(speed))
 
     def _woken(self) -> bool:
         """The wake word was heard. Refused while the laptop is locked."""

@@ -13,12 +13,13 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
-from . import checkup, clips, system
+from . import checkup, clips, system, windows
 from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
 from .filing import COMMAND
 from .tools import ToolError, Unclear
+from .voice import VOICES
 
 SEARCH_SITES = {
     "youtube": "https://www.youtube.com/results?search_query=",
@@ -35,6 +36,20 @@ SEARCH_SITES = {
     "thingiverse": "https://www.thingiverse.com/search?q=",
 }
 SITE = "|".join(sorted(SEARCH_SITES, key=len, reverse=True))
+NAMED = {"youtube": "YouTube", "github": "GitHub", "makerworld": "MakerWorld"}
+IN_BROWSER = (r"(?:the |my |a )?(?P<browser>(?:google )?chrome|(?:microsoft )?edge|firefox|brave"
+              r"|browser)(?: browser)?")
+SEARCHES = (
+    r"(?:google (?:search )?|(?:do|run|make|start|perform|open) (?:an? |the )?google search "
+    r"|(?:make|let|have) google (?:search|look up|find) )(?:for |on |about |up )?"
+    r"(?P<words>(?!(?:chrome|maps|drive|docs|sheets|slides|photos|calendar|meet|earth|translate"
+    r"|search|play|keep|classroom)$).+)",
+    rf"(?:search|look up|find|play|show me) (?:for |up )?(?P<words>.+?) (?:on|in) (?:the )?"
+    rf"(?P<site>{SITE})",
+    rf"(?:search|open|go to)(?: on| in)? (?P<site>{SITE}) (?:for|and (?:search|look)(?: for| up)?"
+    r"|and find|and play) (?P<words>.+)",
+    r"(?:search for|search up|search|look up) (?P<words>.+)",
+)
 SHORTCUTS = {  # what people say -> the keys, sent to the program in front
     "new tab": "ctrl+t", "close tab": "ctrl+w", "close this tab": "ctrl+w",
     "close the tab": "ctrl+w", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab",
@@ -99,6 +114,8 @@ def _single(brain, text: str) -> Callable[[], str] | None:
         return lambda: _shortcut(brain, SHORTCUTS[lower])
     if fixed := _fixed(brain).get(lower):
         return fixed
+    if job := _search(brain, text):
+        return job
     # As said first, so a message keeps its words, then with "thirty" as 30.
     for version in dict.fromkeys((text, numbers(text))):
         for pattern, action in PATTERNS:
@@ -317,13 +334,78 @@ def _both(brain, m):
     return run
 
 
-def _search_site(brain, m):
-    site, words = m["site"].lower(), m["words"]
-    return lambda: brain.open_url(SEARCH_SITES[site] + quote_plus(words))
+def search_for(text: str) -> tuple[str, str, str] | None:
+    """What to search for, on which site and in which browser, if the text asks for that.
+
+    "search for X" alone is not one: that is a question, which gets an answer and not a page."""
+    browser = ""
+    if m := re.fullmatch(rf"(?:open|start|launch|go to|use)(?: up)? {IN_BROWSER}"
+                         r"(?:,| and| then| to)+ ((?:search|google|look|find|play).+)", text, re.I):
+        browser = m["browser"]
+        text = re.sub(r"^(?:find|look for) ", "search for ", m[2], flags=re.I)
+    elif m := re.fullmatch(rf"(.+?) (?:on|in|using|with|through) {IN_BROWSER}", text, re.I):
+        browser, text = m["browser"], m[1]
+    elif m := re.fullmatch(rf"search (?:on |in |with |using )?{IN_BROWSER} for (.+)", text, re.I):
+        browser, text = m["browser"], f"search for {m[2]}"
+    for pattern in SEARCHES:
+        if m := re.fullmatch(pattern, text, re.I):
+            found = m.groupdict()
+            if found.get("site") or browser or pattern == SEARCHES[0]:
+                browser = re.sub(r"google |microsoft ", "", browser.lower())
+                return (found["words"], (found.get("site") or "google").lower(),
+                        browser if browser in windows.BROWSERS else "default")
+    return None
 
 
-def _google(brain, m):
-    return lambda: brain.open_url(SEARCH_SITES["google"] + quote_plus(m[1]))
+def _search(brain, text: str) -> Callable[[], str] | None:
+    if not (found := search_for(text)):
+        return None
+    words, site, browser = found
+
+    def run():
+        brain.open_url(SEARCH_SITES[site] + quote_plus(words), browser)
+        where = "Google Maps" if "maps" in site else NAMED.get(site, site.capitalize())
+        return f"Here is \"{words}\" on {where}."
+    return run
+
+
+def _voice(brain, m):
+    """'change your voice to Nora', 'use a male voice', or only 'change your voice'."""
+    names, now = list(VOICES), brain.config.voice_name
+    wanted = (m.groupdict().get("voice") or "").lower().removesuffix("'s")
+    if re.fullmatch(r"(?:an?|the)? ?(?:other|another|different|new|next)?", wanted):
+        choice = names
+    elif kind := re.fullmatch(r"(?:an? |the )?(?:other |different )?(?:(female|woman|girl|lady)"
+                              r"|(?:male|man|boy|guy))", wanted):
+        choice = names[:5] if kind[1] else names[5:]
+    else:
+        choice = [n for n in names if n.lower() == wanted]
+        if not choice:
+            return lambda: f"I don't have that voice. I have {', '.join(names)}."
+        return lambda: brain.change_voice(choice[0])
+    after = names.index(now) + 1 if now in names else 0
+    turn = names[after:] + names[:after]
+    return lambda: brain.change_voice(next(n for n in turn if n in choice))
+
+
+def _voices(brain, m):
+    return lambda: (f"I have {', '.join(VOICES)}. This is {brain.config.voice_name}. "
+                    "Say \"change your voice to Nora\".")
+
+
+def _voice_speed(brain, m):
+    given, now = m.groupdict(), brain.config.voice_speed
+    how = (given.get("how") or "").lower()
+    if given.get("too"):
+        step = -0.15 if given["too"].lower() in ("fast", "quick", "quickly") else 0.15
+    else:
+        step = {"faster": 0.15, "quicker": 0.15, "slower": -0.15}.get(how, 0)
+    if given.get("much"):
+        step *= 2
+    fixed = {"normal": 1.1, "normally": 1.1, "default": 1.1, "fast": 1.35, "slow": 0.9}.get(how)
+    if not step and not fixed:
+        fixed = float(how.rstrip("x% ")) / (100 if float(how.rstrip("x% ")) > 5 else 1)
+    return lambda: brain.change_voice(speed=fixed or now + step)
 
 
 def _load_file(brain, m):
@@ -562,6 +644,20 @@ LAST_FROM = (r"(?:the |my )?(?:last|latest|newest|most recent) (?:whats ?app )?(
              r"|reply)(?: (?:that )?(?:i )?(?:received|recieved|got))? (?:from|by|of)"
              r" (?P<person>.+?)(?: (?:on|from|in) whats ?app)?")
 PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
+    (r"(?:change|switch|set)(?: to)? (?:your |the )?voice(?: to (?P<voice>[\w' ]{2,30}?))?"
+     r"(?: voice)?", _voice),
+    (r"(?:use|speak (?:in|with)|talk (?:in|with)|switch to|change to|try)"
+     r" (?P<voice>[\w' ]{2,30}?) voice", _voice),
+    (r"(?:what|which) voices (?:do you have|are there|can you use)|(?:list|show) (?:your |the )?"
+     r"voices", _voices),
+    (r"(?:speak|talk|read)(?: (?:(?P<much>much|a lot|way)|a bit|a little|a little bit))? "
+     r"(?P<how>faster|quicker|slower|normally)", _voice_speed),
+    (r"(?:speak|talk) (?:at |in )?(?:a |the |your )?(?P<how>normal|default) (?:speed|pace)",
+     _voice_speed),
+    (r"(?:you(?:'re| are)(?: (?:speaking|talking))?|you (?:speak|talk)) (?:way |a bit |a little )?"
+     r"too (?P<too>fast|quick|quickly|slow|slowly)", _voice_speed),
+    (r"(?:set |change |make )?(?:your |the )?(?:voice|speaking|speech|talking) speed (?:to |at )?"
+     r"(?P<how>faster|slower|normal|default|fast|slow|\d(?:\.\d+)?x?|\d{2,3} ?%?)", _voice_speed),
     (r"(?:set |turn |put |change )?(?:the )?volume (?:to |at )?(\d+)(?: ?%| percent)?", _volume),
     (r"(?:turn )?(?:the )?(?:volume )?(up|down|increase|raise|decrease|lower)(?: the)?(?: volume)?"
      r" by (\d+)(?: ?%| percent)?", _volume_by),
@@ -582,11 +678,6 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (rf"(?:import|load|open|put|place|drop|drag|add) (?:the |my )?(?P<file>{FILE_WORD})"
      r"(?: file| model)? (?:in|into|onto|on|with|using|to|inside) (?:the |my )?"
      r"(?P<app>[\w .+-]+?)(?: app| application| software)?", _load_file),
-    (rf"(?:search|look up|find|play|show me) (?:for )?(?P<words>.+?) (?:on|in) (?:the )?"
-     rf"(?P<site>{SITE})", _search_site),
-    (rf"(?:search|open) (?P<site>{SITE}) (?:for|and search(?: for)?|and look for|and play) "
-     r"(?P<words>.+)", _search_site),
-    (r"google (?:for )?(.+)", _google),
     (r"(switch to|go to|bring up|show me|focus on|close|quit|exit|minimi[sz]e|maximi[sz]e) "
      r"([\w .+-]{2,60})", _arrange),
     (r"press (?:the )?((?:ctrl|control|alt|shift|enter|return|tab|esc|escape|space|delete|home|end"

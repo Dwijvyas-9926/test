@@ -9,6 +9,7 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 - From another program, say "Hey Jarvis" and stop. The small pill slides up, and goes away by itself.
 - "what is 15 percent of 800". It answers aloud, and you can answer back without the wake phrase.
 - While it speaks, say "Hey Jarvis" to interrupt it.
+- "speak faster", "change your voice to Nora", "use a male voice". Or choose both in Settings > Voice, where you hear each choice at once.
 - Talk to someone near the laptop for a minute. It should stay quiet.
 
 **3. Laptop**
@@ -24,7 +25,9 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 - Copy three different things. "what did I copy earlier", then click into Notepad and say "paste the second one".
 - Copy a screenshot with text in it: "what did I copy"
 
-**6. Programs**
+**6. Programs and the web**
+- "open Chrome and search for drone motors", "search BMI270 on Google", "play lo-fi on YouTube"
+- "what is the difference between a BMI270 and an MPU-6050?" It looks it up and answers with its sources.
 - "open Bambu Studio and import test.stl". Finish Bambu Studio's own first-time setup before this.
 - "click slice plate", then "tell me when it's done"
 - With a design open in Fusion: "export the step file of the Avion design in Fusion". The first time, Fusion asks you to allow the add-in.
