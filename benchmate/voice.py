@@ -528,10 +528,10 @@ class Voice:
         while not self._closing.wait(2):
             if time.monotonic() - self._tick > STUCK and hasattr(self.microphone, "fresh"):
                 self.problem = "The microphone did not answer."
+                self._set("asleep")  # before the new thread starts: it may be called right away
                 self.microphone = self.microphone.fresh()
                 self._new_ear()
                 self._reopen()
-                self._set("asleep")
 
     def _new_mouth(self) -> None:
         self._mouth += 1
