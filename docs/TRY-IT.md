@@ -25,7 +25,7 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 - Copy a screenshot with text in it: "what did I copy"
 
 **6. Programs**
-- "open Bambu Studio and import test.stl"
+- "open Bambu Studio and import test.stl". Finish Bambu Studio's own first-time setup before this.
 - "click slice plate", then "tell me when it's done"
 - With a design open in Fusion: "export the step file of the Avion design in Fusion". The first time, Fusion asks you to allow the add-in.
 
@@ -35,7 +35,7 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 - Email, after adding it in Settings: "anything new in my mail", "email myself saying test"
 
 **8. All in one**
-- "export the step file of the Avion design, take a screenshot, and send both to NAME on WhatsApp"
+- "export the step file of the Avion design in Fusion, take a screenshot, and send both to NAME on WhatsApp"
 
 **9. Projects**
 - "log that the new prop gave 620 grams of thrust", "write my report"

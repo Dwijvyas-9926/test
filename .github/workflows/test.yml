@@ -122,6 +122,17 @@ jobs:
           Start-Sleep 30
           & $exe --version
       - run: python -m benchmate.local_ai --yes
+      - name: A model made by an older version is changed without a download
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+          $base = (& $exe list | Select-String "qwen").ToString().Split(" ")[0]
+          "FROM $base`nPARAMETER num_ctx 16384" | Out-File -Encoding ascii old.txt
+          & $exe rm benchmate; & $exe create benchmate -f old.txt
+          python -m benchmate.local_ai
+          $now = & $exe show benchmate --parameters | Out-String
+          $now
+          if ($now -notmatch "num_batch\s+128" -or $now -notmatch "num_ctx\s+16384") { throw "not changed" }
       - name: Run setup.bat like a user, twice, and see the app start
         shell: pwsh
         timeout-minutes: 12

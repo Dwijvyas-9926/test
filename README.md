@@ -65,7 +65,7 @@ Then go through [Try everything](docs/TRY-IT.md) once.
 | | Cost | Good to know |
 |---|---|---|
 | Groq | Free key, with limits | Fast, and the best start for most laptops. What the AI reads is sent to them. |
-| On this laptop | Free | Private and offline. Expect about 5 to 15 seconds a step without a graphics card, and up to a minute after starting. |
+| On this laptop | Free | Private and offline. Without a graphics card, expect about 5 to 15 seconds a step, and one to three minutes of reading after the laptop starts. |
 | OpenRouter | Free models, with limits | Quality varies. |
 | Claude app | Free or paid Claude plan | Settings > Use from the Claude app. Claude can then use Benchmate's tools. |
 | Claude API | Paid per use | Run `.venv\Scripts\pip install anthropic`, then add a key in Settings. |

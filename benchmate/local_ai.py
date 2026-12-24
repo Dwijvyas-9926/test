@@ -7,6 +7,7 @@ copy called "benchmate" with a longer one. The copy shares the download and take
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,9 @@ from pathlib import Path
 import psutil
 
 CONTEXT = 16384
+# These models can only pick up again at a saved point, and Ollama saves one a batch before the end.
+# With its usual batch, a thousand words of instructions were read again for every request.
+BATCH = 128
 SMALL, NORMAL = ("qwen3.5:2b", "1.9 GB"), ("qwen3.5:4b", "3.4 GB")
 
 
@@ -52,11 +56,20 @@ def start(ollama: str) -> None:
     raise SystemExit("Ollama did not start. Open it from the Start menu and run setup.bat again.")
 
 
-def make_model(ollama: str, base: str) -> None:
-    subprocess.run([ollama, "pull", base], check=True)
+def is_current(ollama: str) -> bool:
+    shown = subprocess.run([ollama, "show", "benchmate", "--parameters"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace").stdout
+    return re.search(rf"num_batch\s+{BATCH}\b", shown) is not None
+
+
+def make_model(ollama: str, base: str, download: bool = True) -> None:
+    if download:
+        subprocess.run([ollama, "pull", base], check=True)
     with tempfile.TemporaryDirectory() as folder:
         recipe = Path(folder) / "Modelfile"
-        recipe.write_text(f"FROM {base}\nPARAMETER num_ctx {CONTEXT}\n", encoding="utf-8")
+        recipe.write_text(
+            f"FROM {base}\nPARAMETER num_ctx {CONTEXT}\nPARAMETER num_batch {BATCH}\n",
+            encoding="utf-8")
         subprocess.run([ollama, "create", "benchmate", "-f", str(recipe)], check=True)
 
 
@@ -66,6 +79,8 @@ def main() -> None:
         start(ollama)
         listed = subprocess.run([ollama, "list"], capture_output=True, text=True).stdout
         if "benchmate:" in listed:
+            if not is_current(ollama):  # made by an older version: change it, download nothing
+                make_model(ollama, "benchmate", download=False)
             print("The AI on this laptop is ready.")
             return
     memory = psutil.virtual_memory().total / 2**30
