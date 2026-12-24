@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "benchmate"
+version = "0.1.0"
+description = "A desktop assistant for people who build hardware. It acts on your laptop, and asks first."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["anthropic>=2.25,<3", "Send2Trash>=1.8"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+benchmate-cli = "benchmate.cli:main"
+
+[project.gui-scripts]
+benchmate = "benchmate.ui:main"
+
+[tool.setuptools]
+packages = ["benchmate"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

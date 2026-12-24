@@ -1,0 +1,110 @@
+"""The Windows-specific pieces: opening files, starting apps, and the global hotkey."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+IS_WINDOWS = sys.platform == "win32"
+
+BROWSERS = {
+    "chrome": "chrome.exe", "edge": "msedge.exe", "firefox": "firefox.exe",
+    "brave": "brave.exe", "opera": "opera.exe",
+}
+MODIFIERS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
+KEYS = {"space": 0x20, "enter": 0x0D, "tab": 0x09}
+
+
+def _require_windows() -> None:
+    if not IS_WINDOWS:
+        raise OSError("This action only works on Windows.")
+
+
+def open_with_default(path: Path) -> None:
+    _require_windows()
+    os.startfile(path)
+
+
+def list_apps() -> list[dict]:
+    """Everything in the Start menu, as {"Name", "AppID"}."""
+    _require_windows()
+    script = (
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+        "ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name,AppID)"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return json.loads(done.stdout.decode("utf-8-sig") or "[]")
+
+
+def start_app(app_id: str) -> None:
+    _require_windows()
+    subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
+
+
+def open_url(url: str, browser: str = "default") -> None:
+    _require_windows()
+    if browser == "default":
+        os.startfile(url)
+    else:
+        subprocess.Popen([_browser_path(browser), url])
+
+
+def _browser_path(browser: str) -> str:
+    import winreg
+
+    key = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{BROWSERS[browser]}"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            return winreg.QueryValue(hive, key).strip('"')
+        except OSError:
+            continue
+    raise OSError(f"{browser} is not installed.")
+
+
+def parse_hotkey(text: str) -> tuple[int, int]:
+    """'ctrl+alt+space' -> (modifier flags, virtual key code)."""
+    *modifiers, key = [part.strip().lower() for part in text.split("+")]
+    if not modifiers or any(m not in MODIFIERS for m in modifiers):
+        raise ValueError(f"Hotkey {text!r} needs ctrl, alt, shift or win, then a key.")
+    if key in KEYS:
+        code = KEYS[key]
+    elif len(key) == 1 and key.isascii() and key.isalnum():
+        code = ord(key.upper())
+    else:
+        raise ValueError(f"Unknown key in hotkey: {key!r}.")
+    return sum({MODIFIERS[m] for m in modifiers}), code
+
+
+def listen_for_hotkey(text: str, on_press) -> None:
+    """Register the hotkey and call on_press from a background thread each time it is used.
+
+    Raises OSError if another program (or another Benchmate) already owns the hotkey.
+    """
+    _require_windows()
+    modifiers, key = parse_hotkey(text)
+    ready = threading.Event()
+    registered = []
+
+    def loop():
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        registered.append(bool(user32.RegisterHotKey(None, 1, modifiers | 0x4000, key)))
+        ready.set()
+        message = wintypes.MSG()
+        while registered[0] and user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == 0x0312:  # WM_HOTKEY
+                on_press()
+
+    threading.Thread(target=loop, daemon=True, name="hotkey").start()
+    ready.wait(5)
+    if registered != [True]:
+        raise OSError(f"{text} is already used by another program.")
