@@ -140,7 +140,7 @@ def best_match(name: str, choices: list[dict]) -> dict:
             score = 3.0
         elif re.search(rf"\b{re.escape(name.strip().lower())}\b", shown):
             score += 1
-        elif wanted in have:
+        elif len(wanted) > 2 and wanted in have:  # "x" is not Excel
             score += 0.8
         elif score < 0.75:
             continue

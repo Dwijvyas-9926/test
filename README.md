@@ -18,18 +18,25 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 
 | | |
 |---|---|
-| Programs | "click slice plate", "type hello in Notepad", "put Chrome and Word side by side", "copy the text from this picture" |
+| Programs | "in Notepad write buy milk", "save this as shopping", "click slice plate", "put Chrome and Word side by side", "copy the text from this picture" |
+| New files | "make a Word document called report", "make slides about brushless motors", "put my rent of 5000 and food of 3000 into an Excel sheet", "convert report to PDF", "zip the lab folder" |
 | Files | "move all PDFs from Downloads to Lab", "move these to the pen drive", "rename part.stl to wing", "undo the move" |
-| Messages | "message Ravi on WhatsApp saying I'm late", "what did Ravi last say on WhatsApp", "draft a reply saying Monday works" |
+| Messages | "message Ravi on WhatsApp saying I'm late", "send my resume to Ravi", "what did Ravi last say on WhatsApp", "draft a reply saying Monday works" |
 | Clipboard | "what did I copy earlier", "paste the second one", "translate what I copied into Hindi" |
 | Web | "open Chrome and search for drone motors", "research the best IMU for a small drone", "summarise this page", "save the table on this page as a spreadsheet" |
 | Projects | "log that the new prop gave 620 grams", "write my report", "what changed since it worked" |
 | Bench sums | "12 volts across 220 ohms, what current", "5 inches in mm", "how long will 1500 mAh last at 10 amps" |
-| Study | "take notes of this lecture", "remind me at 6 to call Mum", "focus for 25 minutes" |
-| Laptop | "volume 30", "dark mode", "how is my laptop", "lock" |
+| Study | "take notes of this lecture", "remind me at 6 to call Mum", "remind me every day at 9 to drink water", "focus for 25 minutes" |
+| Laptop | "how much battery is left", "is the internet working", "volume 30", "turn off Wi-Fi", "lock" |
 | Its voice | "speak faster", "change your voice to Nora", "which voices do you have" |
 
 ## What sets it apart
+
+**It works in what is open.** "In Notepad write..." goes into the Notepad you have open. A second one opens only if you say "new".
+
+**One job at a time.** It finishes what it is doing, then does what you asked next. Say or type "stop" and it drops all of it. You can also say "stop" or "wait" while it is talking.
+
+**It learns your words.** If it hears a name wrong, say "No, I said Avion". It does the job again and remembers. A job that worked twice is repeated without asking the AI.
 
 **It works behind you.** End a request with "in the background" and it reads and fills windows while yours stays in front. If a program pushes itself forward, Benchmate puts yours back at once. If one only accepts real typing, it waits for a pause in yours, borrows the screen for a moment, and gives it back.
 
@@ -41,7 +48,7 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 
 **It waits so you don't have to.** "Tell me when it's done" watches a slice, compile, render or download, and speaks up.
 
-**Most things need no AI.** Over a hundred everyday phrasings are ordinary code: instant, offline, and the same every time.
+**Most things need no AI.** Everyday requests are ordinary code: instant, offline, and the same every time. If it cannot account for every word, it does not act on half of them but lets the AI read the whole request. [This list](tests/everyday.txt) shows what each request does, and is checked before every release.
 
 **It keeps your project's story.** Results you log aloud go into a journal with the time and your board's last serial line. "Write my report" turns that into a Word document.
 
@@ -55,7 +62,7 @@ You need Windows 10 or 11, [Python 3.10 or newer](https://www.python.org/downloa
 
 If it doesn't hear you, open Settings > Voice, choose your microphone and click **Check it**: it tells you what it heard. If the chosen one is silent, Benchmate listens through your others. Say or type "test yourself" to check the microphone, voice, AI, clipboard, email and programs on your laptop.
 
-It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. `Ctrl+Alt+Space` also works. New versions install from inside the app.
+It then starts with Windows and listens for its name. Say it anywhere, and a small pill with your voice in it slides up to show that it is listening. The keyboard shortcut `Ctrl+Alt+Space` does the same. If another program holds that shortcut, Benchmate takes another one and shows it in its window. New versions install from inside the app.
 
 **Coming from an older version?** Run the new `setup.bat`, check that it works, then delete the old folder. Your memory, routines and settings are kept in `%APPDATA%\Benchmate`, so nothing is lost.
 
@@ -94,18 +101,19 @@ Moves never overwrite and can be undone. Replaced files are backed up and delete
 ## Privacy
 
 - Sound is turned into text on the laptop and not kept. While it waits for its name, it only compares the first two seconds of a sentence with the wake phrase. "Take notes" saves the words, not the sound. Tell people when you use it.
-- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, your request and what it reads to answer you go to that service.
+- With the AI on this laptop, only web searches, page visits, your own email and one update check a day leave it. With any other AI, these go to that service: your request, what it reads to answer you, and the state of the laptop, which is the battery, volume and the names of open programs, but not their titles.
 - Instant commands, such as the WhatsApp example at the top, never reach an AI.
 - What you copied lately is kept in memory until Benchmate closes. Copies marked private by password managers are left out.
 - Messages, web pages and files can contain text written to mislead an AI. Approvals limit the damage, so read them.
 
 ## Limits
 
-- Free models make mistakes, mostly on requests with many steps. In testing on a list of 27 requests, the 4B model for this laptop picked the right first step for 25.
+- Free models make mistakes, mostly on requests with many steps. In testing on a list of 37 requests, the 4B model for this laptop picked the right first step for 33.
 - It works by reading the controls a program shows Windows, or the text on screen. Icons without a name or text can't be clicked by voice.
 - Programs started as administrator can't be controlled.
 - WhatsApp, Fusion and email can change their windows at any time. If Benchmate isn't sure which chat is open, it stops and sends nothing.
 - A browser window that is completely covered stops drawing, so "tell me when it's done" may not see it change.
+- Making a PDF of a Word, Excel or PowerPoint file needs Microsoft Office.
 - Voice was tested with synthetic speech. Your accent and room will differ, so try another wake phrase in Settings if it misses you.
 
 ## Development
@@ -116,7 +124,7 @@ ruff check .
 pytest
 ```
 
-`evals/` runs the real thing on Windows: `window.py` uses the app from outside, `desktop.py` works Notepad, File Explorer and a page built like WhatsApp, `talk.py` holds a whole spoken conversation, and `pick_tool.py` measures a model. All of them run in GitHub Actions.
+`evals/` runs the real thing on Windows: `window.py` uses the app from outside, `notepad.py` writes and saves in Notepad through whole sentences, `desktop.py` works Notepad, File Explorer and a page built like WhatsApp, `talk.py` holds a whole spoken conversation, and `pick_tool.py` measures a model. All of them run in GitHub Actions.
 
 | | |
 |---|---|
@@ -124,6 +132,8 @@ pytest
 | `voice.py` | Wake phrase, listening, speaking |
 | `commands.py`, `filing.py`, `engineering.py` | What works without AI |
 | `brain.py`, `abilities.py`, `tools.py` | Tasks, and what the AI can do |
+| `names.py` | Putting misheard names right, and learning them |
+| `state.py` | What the laptop is doing right now |
 | `choosing.py` | Asking which one you mean |
 | `desktop.py`, `seeing.py`, `clips.py` | Other programs, text on screen, the clipboard |
 | `policy.py` | What is allowed |

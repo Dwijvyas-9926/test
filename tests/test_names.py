@@ -215,7 +215,7 @@ def test_office_files_the_ai_makes(make_brain, monkeypatch, home):
     ]}, yes)
     assert done.ok, done.text
     sheet = zipfile.ZipFile(done.text[6:]).read("xl/worksheets/sheet1.xml").decode()
-    assert "<v>5000</v>" in sheet and "<f>SUM(B1:B2)</f>" in sheet and ">09876543210</t>" in sheet
+    assert "<v>5000</v>" in sheet and "<f>SUM(B1:B3)</f>" in sheet and ">09876543210</t>" in sheet
     assert sheets.number("1,50,000") == 150000 and sheets.number("2.5") == 2.5
     done = brain.toolbox.execute("make_presentation", {"title": "Drones", "slides": [
         {"title": "Motors", "points": ["KV", "Thrust"]}]}, yes)
@@ -311,3 +311,73 @@ def test_it_warns_before_the_battery_is_empty(make_brain, monkeypatch):
 ])
 def test_words_nobody_would_say_to_it(make_brain, heard, meant):
     assert make_brain().names.fix(heard) == meant
+
+
+def test_no_word_is_lost_next_to_a_name(make_brain, monkeypatch):
+    """Names are put right in what was said. The words around them stay, whatever they are."""
+    from benchmate.names import KNOWN
+    names = make_brain().names
+    monkeypatch.setattr(names, "own", lambda: [
+        *KNOWN, "Autodesk Fusion", "Bambu Studio", "Notepad", "Wind Tunnel", "Robot Arm"])
+    names.met("Ravi Kumar")
+    lost = []
+    for name in ("Notepad", "Word", "Google Chrome", "Bambu Studio", "Wind Tunnel"):
+        for word in ("add", "and", "to", "it", "now", "in", "on", "then", "write", "please", "for",
+                     "with", "that", "paste", "close", "put", "a", "the", "is", "again", "motors",
+                     "tomorrow", "hello", "ten"):
+            for said in (f"open {name} {word} the last one", f"in the open {name} {word} my line",
+                         f"{word} it in {name} {word} here"):
+                got = names.fix(said)
+                if [w for w in said.lower().split() if w not in got.lower().split()
+                        and w not in name.lower().split()]:
+                    lost.append(f"{said} -> {got}")
+    assert not lost, lost[:12]
+
+
+@pytest.mark.parametrize("said, does", [
+    ("send a joke to Ravi", "AI"), ("send a message to Ravi", "asks"),
+    ("send good morning to Ravi", ("Ravi", "Good morning", []))])
+def test_what_is_sent_without_naming_whatsapp(sent, ai, monkeypatch, said, does):
+    ai.replies.append("Hm.")
+    monkeypatch.setattr(sent, "ask_for", lambda question: "see you")
+    reply = sent.run(said)
+    if does == "AI":
+        assert reply[1] == "Hm." and not sent.sent
+    else:
+        assert sent.sent == [("Ravi", "See you", []) if does == "asks" else does]
+
+
+def test_it_reminds_every_day(make_brain, monkeypatch):
+    brain, told = make_brain(), []
+    assert "09:00" in brain.run("remind me every day at 9 to drink water")[1]
+    assert not brain.companion.reminders()
+    monkeypatch.setattr(brain, "emit", lambda kind, task, value: told.append((kind, value)))
+    monkeypatch.setattr(brain.schedule, "due", lambda now: ["remind me to drink water"])
+    brain._run_due()
+    assert told == [("reminder", "Drink water")]
+
+
+def test_do_it_again_and_what_it_is(make_brain, ai, monkeypatch):
+    from benchmate import system
+    brain, put = make_brain(), []
+    monkeypatch.setattr(system, "windows_open", lambda: [(1, "Untitled - Notepad", "Notepad.exe")])
+    monkeypatch.setattr(brain, "write_in", lambda app, text: put.append(text) or "Wrote it.")
+    brain.run("what is 15 percent of 800")
+    brain.run("write it in notepad")
+    brain.run("do it again")
+    assert put == ["120", "120"]  # the answer, and not "Wrote it."
+
+
+@pytest.mark.parametrize("rows, total, right", [
+    (["Rent: 5000", "Food: 3,000", "=SUM(A2:A3)"], False,
+     [["Rent", 5000], ["Food", 3000], ["Total", "=SUM(B1:B2)"]]),
+    ([["Item", "Cost"], ["Rent", "5000"]], True,
+     [["Item", "Cost"], ["Rent", 5000], ["Total", "=SUM(B1:B2)"]]),
+    ([["A", "2", "3"], ["Sum", "=SUM(B1:C1)"]], False, [["A", 2, 3], ["Sum", "=SUM(B1:C1)"]]),
+    ([["Item", "Qty", "Cost"], ["M3", "4", "10"], ["", "", "=SUM(C2:C2)"]], False,
+     [["Item", "Qty", "Cost"], ["M3", 4, 10], ["Total", "", "=SUM(C1:C2)"]]),
+    ([], True, []), (["Time 10:30, room 4"], False, [["Time 10:30", "room 4"]]),
+])
+def test_rows_from_the_ai_add_up(rows, total, right):
+    from benchmate import sheets
+    assert sheets.table(rows, total) == right

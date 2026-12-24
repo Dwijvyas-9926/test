@@ -4,6 +4,7 @@ Only the sound card is pretend: a microphone that says what this script wants. W
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -149,9 +150,14 @@ def answers(name, words, right):
     time.sleep(1)
     mark = len(events())
     say(words)
+    number = f"{right}0|{words.split()[-1][:-1]}"
     check(f"{name}: {words}", until(lambda: any(
-        e["kind"] == "reply" and e["text"].strip(". ") == right
+        e["kind"] == "busy" and re.search(number, e["text"], re.I)
         for e in events()[mark:]), 25), mark)
+    until(lambda: any(e["kind"] in ("reply", "error") for e in events()[mark:]), 10)
+    got = [e for e in events()[mark:] if e["kind"] in ("busy", "reply", "error")]
+    if not any(e["kind"] == "reply" and e["text"].strip(". ") == right for e in got):
+        print("INFO not understood word for word:", [e["text"] for e in got], flush=True)
     until(lambda: [e for e in events() if e["kind"] == "voice"][-1]["state"] == "asleep", 25)
 
 

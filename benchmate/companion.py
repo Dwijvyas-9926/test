@@ -262,6 +262,12 @@ class Companion:
     def cancel_reminder(self, number: int) -> None:
         self.store.run("DELETE FROM reminders WHERE id=?", number)
 
+    def cancel_timers(self) -> str:
+        found = [r for r in self.reminders() if re.fullmatch(r"Your .+ timer is done\.", r[2])]
+        for number, _, _ in found:
+            self.cancel_reminder(number)
+        return "The timer is off." if found else "No timer is running."
+
     def due(self) -> list[str]:
         out = []
         for number, at, text in self.reminders():

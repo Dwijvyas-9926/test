@@ -204,6 +204,12 @@ class Names:
             return ""
         best = max(names, key=lambda n: alike(heard, n))
         close = alike(heard, best)
+        words, right = heard.lower().split(), {_squash(w) for w in best.split()}
+        if close < 1 and any(_squash(w) not in right and (w in COMMON or w in VERBS)
+                             for w in (words[0], words[-1])):
+            return ""  # "Notepad add" is Notepad, and then something to add
+        if any(_squash(" ".join(words[:n])) in map(_squash, names) for n in range(1, len(words))):
+            return ""
         return best if close == 1 or close >= 0.78 and sound(heard) == sound(best) else ""
 
     def _people(self, text: str) -> str:

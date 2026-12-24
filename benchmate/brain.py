@@ -101,6 +101,8 @@ routines / run NAME\tsee or run your saved routines"""
 DOMAIN = re.compile(
     r"https?://\S+|[\w-]+(\.[\w-]+)*\.(com|org|net|io|in|dev|app|edu|gov|co)(/\S*)?", re.I
 )
+ASKS = re.compile(r"(?:what|who|when|where|how|which|why|calculate|convert|read|summari[sz]e"
+                  r"|translate|explain|define|tell me)\b", re.I)
 # Documents without macros, and designs
 DOCUMENTS = {".docx", ".xlsx", ".pptx", ".odt", ".rtf", ".stl", ".step", ".stp", ".3mf", ".f3d",
              ".zip", ".ino", ".c", ".h", ".cpp"}
@@ -150,6 +152,7 @@ class Brain:
         self.clips = clips.History()
         self.filing = Filing(self)
         self.last_reply = self.last_request = ""
+        self.last_answer = ""  # what "it" is in "write it in Notepad". "Done." is not an answer.
         self._warned = 100  # the battery level last warned about
         self._made: tuple[float, Path | None] = (0.0, None)  # the file made last
         self.names = Names(self.store, self._own_names)
@@ -224,10 +227,12 @@ class Brain:
                     self.memory.forget_way(self.last_request)
                     if answer:
                         self.step(answer)
-                self.last_request = text
+                if commands.tidy(text).lower() not in commands.AGAIN:
+                    self.last_request = text
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))
                 reply = self.quick(BACKGROUND.sub("", text).strip() or text)
+                answers = reply is None or ASKS.match(text)
                 if reply is None:
                     reply = self._as_before(text)
                 if reply is None:
@@ -236,6 +241,8 @@ class Brain:
                         self.step(f"I'll remember that {learned}")
                     reply = self._think(task, text)
                 self.last_reply = reply
+                if answers:
+                    self.last_answer = reply
                 self.memory.add_history(text, reply)
                 self.emit("reply", task.id, reply)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
@@ -620,6 +627,15 @@ class Brain:
         """Open what the user named. Programs and scripts still ask, as they could be anything."""
         safe = Path(path).is_dir() or Path(path).suffix.lower() in DOCUMENTS
         return self._tool("open_path", {"path": str(path)}, trusted=safe)
+
+    def show_made(self, path: Path) -> str:
+        """Open a file that was just made. Returns what to add to the answer if that cannot be."""
+        self.just_made(path)
+        if not windows.can_open(path):
+            return f" No program on this laptop opens {path.suffix} files yet."
+        with contextlib.suppress(ToolError, OSError):
+            self.tool("open_path", {"path": str(path)})
+        return ""
 
     def opener(self, name: str) -> Callable[[], str] | None:
         """How to open something the user named. None if it is unclear, so the AI gets it."""
@@ -1285,7 +1301,10 @@ class Brain:
 
     def _run_due(self) -> None:
         for request in self.schedule.due(datetime.now()):
-            self.submit(request)
+            if match := re.fullmatch(r"remind me to (.+)", request, re.I):
+                self.emit("reminder", 0, match[1][:1].upper() + match[1][1:])
+            else:
+                self.submit(request)
 
     def _watch_reminders(self) -> None:
         for text in self.companion.due():

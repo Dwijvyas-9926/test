@@ -383,15 +383,15 @@ def build(brain: Brain) -> list[Tool]:
         return office.free(folder / f"{name}{ending}")
 
     def made(path):
-        brain.just_made(path)
-        with contextlib.suppress(ToolError, OSError):
-            brain.toolbox.plan("open_path", {"path": str(path)}).run()
-        return f"Saved {path}"
+        return f"Saved {path}" + brain.show_made(path).replace(" No", "\nNo", 1)
 
-    def do_sheet(name, rows):
+    def do_sheet(name, rows, total=False):
         from . import sheets
+        rows = sheets.table(rows, total)
+        if not rows:
+            raise ToolError("There is nothing to put in it. Ask the user what it should hold.")
         path = place_for(name, ".xlsx")
-        sheets.write(path, [[sheets.number(cell) for cell in row] for row in rows])
+        sheets.write(path, rows)
         return made(path)
 
     def do_slides(title, slides):
@@ -708,9 +708,11 @@ def build(brain: Brain) -> list[Tool]:
             {"title": TEXT, "text": TEXT}, ["title", "text"], plan_document, "brain",
         ),
         simple(
-            "write_spreadsheet", "Create an Excel file and open it. Each row is a list of cells. "
-            "A cell may be a formula such as =SUM(B2:B5).",
-            {"name": TEXT, "rows": {"type": "array", "items": {"type": "array", "items": TEXT}}},
+            "write_spreadsheet", "Create an Excel file and open it. Each row is a list with one "
+            "value per cell, the headings first: [[\"Item\", \"Cost\"], [\"Rent\", \"5000\"]]. "
+            "total=true adds the sums below, so leave them out of the rows.",
+            {"name": TEXT, "rows": {"type": "array", "items": {"type": "array", "items": TEXT}},
+             "total": {"type": "boolean"}},
             ["name", "rows"], do_sheet, "brain",
         ),
         simple(

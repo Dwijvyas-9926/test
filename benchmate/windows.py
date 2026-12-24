@@ -31,6 +31,16 @@ def open_with_default(path: Path) -> None:
     os.startfile(path)
 
 
+def can_open(path: Path) -> bool:
+    """Whether a program is set up for this kind of file. Without one, Windows would put up a
+    question that is of no use to someone who only wanted a file made."""
+    if not IS_WINDOWS or path.is_dir():
+        return True
+    size, unknown_is_no, executable = ctypes.c_ulong(0), 0x400, 2
+    return ctypes.windll.shlwapi.AssocQueryStringW(
+        unknown_is_no, executable, path.suffix, None, None, ctypes.byref(size)) in (0, 1)
+
+
 def list_apps() -> list[dict]:
     """Everything in the Start menu, as {"Name", "AppID"}."""
     _require_windows()

@@ -89,6 +89,7 @@ say("Create an Excel sheet named expenses")
 say("Create a Word document called project report")
 check("it makes office files", all((folder / n).exists() for n in (
     "expenses.xlsx", "project report.docx")))
+check("and leaves no question of Windows on the screen", "notepad" in state.summary().lower())
 say("zip the project report")
 check("it zips", (folder / "project report.zip").exists())
 clear()

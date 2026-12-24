@@ -18,8 +18,8 @@ if TYPE_CHECKING:
     from .brain import Brain
 
 COMMAND = re.compile(
-    r"(?P<verb>move|shift|transfer|copy|cut) (?P<what>.+?)(?: from (?P<source>.+?))?"
-    r" (?:in ?to|to|inside) (?P<target>.+)", re.I)
+    r"(?P<verb>move|shift|transfer|copy|cut|put) (?P<what>.+?)(?: from (?P<source>.+?))?"
+    r" (?:in ?to|to|inside|in(?= .*folder$)) (?P<target>.+)", re.I)
 THESE = re.compile(r"(?:this|these|it|them|that|those|(?:the )?selected|(?:the |my )?selection)"
                    r"(?: (?:files?|folders?|items?|ones?|things?))?", re.I)
 NEWEST = re.compile(r"(?:the |my )?(?:last|latest|newest|most recent)(?: (?P<count>\d+))?"
@@ -180,6 +180,12 @@ class Filing:
             index = self.brain.index
             files = [] if folder_meant else [r["path"] for r in index.search(name, 40)]
             found = [p for p in map(Path, [*index.folders(name), *files]) if fits(p) and p.exists()]
+        if not found and (kind := re.fullmatch(r"(?:the |my )?(\w+) (?:file|model|document)", text,
+                                               re.I)) and (wanted := endings(kind[1])):
+            # "the STL file": the only one there is, or the user is asked which one
+            for folder in [source] if source else policy.roots:
+                with contextlib.suppress(ToolError, OSError):
+                    found += [p for p in self._inside(folder, wanted, True) if p not in found]
         if not found and not source and not folder_meant:
             found = self._walk(name, files=True)  # new, or moved since the index was made
         if not found and source:
@@ -298,10 +304,7 @@ class Filing:
         else:
             path.write_text(text, encoding="utf-8")
         self.brain.index.refresh()
-        self.brain.just_made(path)
-        with contextlib.suppress(ToolError):
-            self.brain.tool("open_path", {"path": str(path)})
-        return f"Made {path.name} in {folder.name}."
+        return f"Made {path.name} in {folder.name}." + self.brain.show_made(path)
 
     def recycle(self, what: str, where: str) -> str:
         things = self.things(what, self.place(where) if where else None)
