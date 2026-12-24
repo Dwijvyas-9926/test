@@ -182,6 +182,13 @@ def fitting(label: str, items: list, field: bool = False) -> tuple[list[int], fl
     wanted, kinds = wanted_name(label), _kinds(label)
     if field:
         kinds = {"field", "seen", "password"}
+        if "search" in wanted and "address" not in wanted:
+            # A page's own search box is meant before the bar of the browser around it
+            inside = [n for n, i in enumerate(items, 1) if i.kind == "field" and not i.minor
+                      and re.search(r"^(?!.*\baddress\b).*\b(?:search|find|look)",
+                                    plain(i.label))]
+            if len(inside) == 1:
+                return inside, 3.0
     best, score = _best(wanted, items, kinds)
     if field and score < 0.75 and re.fullmatch(ANY_FIELD, wanted):
         fields = [n for n, i in enumerate(items, 1) if i.kind == "field" and not i.minor]

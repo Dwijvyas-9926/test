@@ -70,7 +70,7 @@ from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
 from .voice import FASTEST, SLOWEST
 from .web import Web
 from .windows import IS_WINDOWS
-from .workshop import labels
+from .workshop import formulas, labels
 from .workshop import tools as workshop_tools
 from .workshop.bench import Bench
 
@@ -159,6 +159,7 @@ class Task:
     why: str = ""  # what to say if it is stopped for another reason than Stop
     steps: list[tuple[str, dict]] = field(default_factory=list)  # can be saved as a routine
     said: list[str] = field(default_factory=list)  # everything the user typed or spoke in it
+    answers: dict[str, str] = field(default_factory=dict)  # to what the AI asked this time
 
 
 def without_looking(steps: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
@@ -277,6 +278,7 @@ class Brain:
     def _work(self, task: Task, text: str) -> None:
         with task.lock, stopping.by(task.stop):
             self._here.task = task
+            task.answers = {}
             try:
                 if corrected := self.names.correction(text, self.last_request):
                     text, answer = corrected
@@ -585,7 +587,8 @@ class Brain:
         return (name + [state.summary(titles)] + self.memory.facts_for(text)
                 + self.links.facts(text, titles) + self.context.for_ai(text, titles)
                 + self._pointed_at(text)
-                + ([way] if way else []))
+                + ([way] if way else [])
+                + ([formula] if (formula := formulas.meant(text)) else []))
 
     def warm_up(self) -> None:
         """Get the local AI ready before the first request, and again after other work."""
@@ -670,6 +673,35 @@ class Brain:
         if choice.always:
             self.memory.mean(key, options[choice.picked].label)
         return choice.picked
+
+    def asked_by_ai(self, question: str, options: list = ()) -> str:
+        """A question of the AI. What was answered before, or can be looked up, is not asked."""
+        task, plain = self._current(), re.sub(r"\W+", " ", question.lower()).strip()
+        before = getattr(task, "answers", None)
+        if before is not None and plain in before:
+            return (f"You asked that already. The answer was: {before[plain]}. Don't ask again, go "
+                    "on with your other tools.")
+        if task and re.match(r"which|what|where", plain) and (file := self._only_one(
+                task.request, plain)):
+            return f"No need to ask: there is only one that fits, {file}. Go on with it."
+        answer = (self.choose(question, [str(o) for o in options]) if len(options) > 1
+                  else self.ask_for(question))
+        if before is not None:
+            before[plain] = answer
+        return answer
+
+    def _only_one(self, request: str, question: str) -> Path | None:
+        """The file that "Which bracket?" is about, if just one on the laptop is called that."""
+        if re.search(r"\b(?:message|e?mail|call|text|whatsapp|send|write to)\b", request, re.I):
+            return None  # it may be about a person
+        said = set(re.findall(r"[a-z0-9]{4,}", request.lower()))
+        for word in re.findall(r"[a-z0-9]{4,}", question):
+            if word in said - {"file", "folder", "document", "report", "which", "what", "please"}:
+                found = [f["path"] for f in self.index.search(word, 9)]
+                found = [p for p in found if word in Path(p).stem.lower()]
+                if len(found) == 1:
+                    return Path(found[0])
+        return None
 
     def ask_for(self, title: str) -> str:
         """An open question, answered in the user's own words."""

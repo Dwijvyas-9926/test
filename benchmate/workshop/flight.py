@@ -106,7 +106,7 @@ def from_words(text: str) -> str | None:
                  number(r"(\d+) ?c\b"),
                  "Flight" if re.search(r"flight time|how long|air ?time|fly", low) else
                  "Hovering" if "power" in low or "current" in low else
-                 "Thrust" if "ratio" in low or "thrust to weight" in low else "")
+                 "Thrust" if re.search(r"ratio|thrust to weight|throttle", low) else "")
 
 
 def grams_of(text: str) -> float:

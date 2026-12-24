@@ -71,6 +71,23 @@ jobs:
       - run: python -m benchmate.models
       - run: python evals/talk.py ${{ matrix.part }}
 
+  # The acceptance exam: every task three times, by three voices in rising noise.
+  exam:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Roaming\Benchmate\models
+          key: voice-${{ hashFiles('benchmate/models.json') }}
+      - run: python -m benchmate.models
+      - run: python evals/exam.py
+
   # Closing and opening the real window again, with the real voice.
   reopen:
     runs-on: windows-latest

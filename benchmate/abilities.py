@@ -725,8 +725,7 @@ def build(brain: Brain) -> list[Tool]:
             "ask_user", "Ask the user one short question and get the answer. Give options if there "
             "are a few to choose from.",
             {"question": TEXT, "options": {"type": "array", "items": TEXT}}, ["question"],
-            lambda question, options=(): brain.choose(question, [str(o) for o in options])
-            if len(options) > 1 else brain.ask_for(question), "brain",
+            brain.asked_by_ai, "brain",
         ),
         simple(
             "read_chat", "Read the latest WhatsApp messages with a contact, in the background.",

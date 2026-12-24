@@ -348,6 +348,57 @@ def _measured(report: bool = False):
     return action
 
 
+THING = r"(?:the |my |this )?(?P<file>[\w .()'-]{1,60}?)(?: (?:model|part|file|stl))?"
+ON_IT = (r"(?: (?:on|for|with|fit(?: on| in)?) (?:my |an? |the |our )?(?:bambu ?(?:lab)? )?"
+         r"(?P<printer>" + "|".join(sorted(map(re.escape, solids.PRINTERS), key=len, reverse=True))
+         + r")(?: printer)?)?(?: (?:in|with|out of|from) (?P<material>[\w -]{2,20}))?")
+FOR_PRINT = [re.compile(p + ON_IT, re.I) for p in (  # each part of the question, whole
+    rf"(?:is|are) {THING} (?:good|ready|ok|okay|fine|suitable|safe|possible) (?:to|for)"
+    r" (?:be )?(?:3d[- ]?)?print(?:ed|ing)?",
+    rf"(?:can|could|should|will|would) (?:i|you|we) (?:3d[- ]?)?print {THING}",
+    rf"(?:can|could|will|would|does) {THING} (?:be (?:3d[- ]?)?printed|print(?: well| fine)?"
+    r"|(?=fit ))",
+    rf"(?:how much|what) (?:would|will|does|do|is) {THING} (?:weigh|weight)",
+    rf"how heavy (?:is|will|would) {THING}(?: be)?",
+    rf"how much (?:filament|material|plastic) (?:does|will|would) {THING} (?:need|take|use)",
+    rf"(?:does|will|would) {THING} need (?:any )?supports?",
+    rf"check (?:whether |if )?{THING} (?:before|for) (?:3d[- ]?)?print(?:ing)?")]
+
+
+def _printable(brain, text: str) -> Callable[[], str] | None:
+    """Is the bracket good to print on an A1 mini, and what would it weigh in PETG?"""
+    if not re.search(r"\b(?:3d[- ]?)?print|weigh|heavy|filament|material|plastic|support", text,
+                     re.I):
+        return None
+    given, printing = {}, False
+    for part in re.split(r",? and (?=what|how|will|can|is|does|would)|, (?=what|how|will|can|is"
+                         r"|does|would)|\? ", text):
+        m = next((m for p in FOR_PRINT if (m := p.fullmatch(part.strip(" ,?")))), None)
+        if not m:
+            return None
+        material = m["material"] and spoken.MATERIAL.fullmatch(spoken.normal(m["material"]))
+        if m["material"] and not material:
+            return None
+        printing = printing or "print" in part.lower()
+        if material:
+            given["material"] = material[0]
+        if m["printer"]:
+            given["printer"] = m["printer"]
+        if m["file"].lower() not in ("it", "this", "that"):
+            if "file" in given:
+                return None
+            given["file"] = m["file"]
+    file = _file_for(brain, given.pop("file", "it"), tuple(solids.KINDS))
+    if not file:
+        return None
+    given["path"] = str(file)
+
+    def run():
+        said = brain.tool("check_3d_file", given)
+        return f"{solids.verdict(said)}\n{said}" if printing else said
+    return run
+
+
 def _check_print(brain, m):
     """check bracket.stl, will bracket.stl fit my A1 mini, how much filament does it need"""
     file = _file_for(brain, m["file"], tuple(solids.KINDS))
@@ -401,7 +452,7 @@ def _single(brain, text: str) -> Callable[[], str] | None:
         before = brain.last_reply
         return lambda: before or "I haven't said anything yet."
     if job := brain.bench.find(text) or _engineer(brain, text) or _on_paper(brain, text) or (
-            mine.find(brain, text) or _search(brain, text)):
+            _printable(brain, text) or mine.find(brain, text) or _search(brain, text)):
         return job
     for pattern, answer in STATUS:
         if pattern.fullmatch(text):

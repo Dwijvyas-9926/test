@@ -241,6 +241,19 @@ def report(path: Path, material: str = "pla", machine: str = "", infill: float =
     return "\n".join(out)
 
 
+def verdict(said: str) -> str:
+    """The answer to "can I print it", from what the check found."""
+    if "It is too large" in said:
+        return "Not in one piece: it is too large for the printer."
+    if "surface has holes" in said:
+        return "Not yet: the model has holes in its surface."
+    if "only when it is laid" in said or "only diagonally" in said:
+        return "Yes, but not the way it lies now."
+    if "need support" in said.split("Better lay it")[0]:
+        return ("Yes, but turn it first." if "Better lay it" in said else "Yes, with supports.")
+    return "Yes, it can be printed."
+
+
 def _fits(solid: Solid, name: str, bed: tuple[int, int, int]) -> str:
     name = name.upper() if len(name) < 4 else name.title()
     size = sorted(solid.size[:2])

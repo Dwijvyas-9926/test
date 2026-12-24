@@ -440,3 +440,33 @@ def test_an_answer_on_paper(make_brain, home):
     page = Document(file)
     assert [c.text for c in page.tables[0].rows[1].cells][:3] == ["ASA", "1.07", "2.1"]
     assert "my judgement" in page.paragraphs[-1].text
+
+
+@pytest.mark.parametrize(("said", "words"), [
+    ("Is the bracket good to print on an A1 mini, and what would it weigh in PETG?",
+     ("Yes", "Weight in PETG", "fits the A1 Mini")),
+    ("can I print the bracket on my Bambu Lab A1 mini", ("Yes", "fits the A1 Mini")),
+    ("what would the bracket weigh in PETG", ("Weight in PETG",)),
+    ("does the bracket need supports?", ("without support",)),
+    ("how much filament does the bracket need", ("m of filament",)),
+    ("can I print the long rail on an A1 mini?", ("Not in one piece", "too large")),
+])
+def test_questions_about_a_print(make_brain, home, said, words):
+    solids.write(solids.box(80, 40, 5), home / "bracket.stl")
+    solids.write(solids.box(300, 20, 5), home / "long rail.stl")
+    brain = make_brain()
+    brain.index.refresh()
+    kind, told = brain.run(said)
+    assert kind == "reply" and all(w in told for w in words), told
+
+
+@pytest.mark.parametrize("said", [
+    "is the bracket good to print on paper", "what would the parcel weigh in total",
+    "can I print the report", "is the bracket good to print and how do I tell my boss",
+    "what would the bracket weigh in unobtainium"])
+def test_other_questions_about_a_print_are_for_the_ai(make_brain, home, said):
+    from benchmate import commands
+    solids.write(solids.box(80, 40, 5), home / "bracket.stl")
+    brain = make_brain()
+    brain.index.refresh()
+    assert commands._printable(brain, said) is None

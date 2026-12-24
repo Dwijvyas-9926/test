@@ -217,6 +217,21 @@ def named(name: str) -> Formula:
         f.name for _, f in scores[:5]) + "?")
 
 
+def meant(text: str) -> str:
+    """For an AI: the checked formula that a question with numbers in it seems to need, or ''."""
+    if len(re.findall(r"\d+(?:\.\d+)?", text)) < 2:
+        return ""
+    said = _words(text)
+    scores = sorted(((3 * len(said & _words(f.name)) + 2 * len(said & _words(f.also)), -n)
+                     for n, f in enumerate(FORMULAS)), reverse=True)
+    if scores[0][0] < 4:
+        return ""
+    best = [FORMULAS[-n] for score, n in scores[:2] if score >= max(4, scores[0][0] - 2)]
+    return ("For this there may be a checked formula. Do not write your own: call formula with "
+            "its name and these values, with units. " + " Or: ".join(
+                f'name "{f.name}": {about(f)}'.replace("\n", "; ") for f in best))
+
+
 def _words(text: str) -> set[str]:
     return {w.removesuffix("s") for w in re.findall(r"[a-z0-9]+", text.lower())} - {
         "of", "a", "an", "the", "for", "with", "in", "at", "formula", "calculate", "under"}

@@ -3,11 +3,12 @@ given when every word of the question is understood, so nothing here guesses."""
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 from collections.abc import Callable
 
-from . import flight, formulas, tables
+from . import flight, formulas, problems, tables
 from .quantities import Unclear, neat, quantity, work_out
 
 FILLER = set("""a an the of for to in on at is are was be do does did i we you it its me my our this
@@ -365,13 +366,13 @@ def _board(text: str) -> str | None:
 
 def _flight(text: str) -> str | None:
     if not re.search(r"\b(?:drone|quad\w*|hexa\w*|tricopter|octo\w*)\b", text) or not re.search(
-            r"\b(?:flight time|hover\w*|fly|flies|thrust|air ?time|how long)\b", text):
+            r"\b(?:flight time|hover\w*|throttle|fly|flies|thrust|air ?time|how long)\b", text):
         return None
     rest = left(text, rf"(?<![\w.]){NUMBER} ?-?(?:kg|g|inch|in|mah|ah|a|v|s|c|\")?(?![\w.])")
     if rest - set(flight.ROTORS) - words(
             "flight time hover hovering fly flies air airtime thrust long weighs weighing weight "
             "prop props propeller propellers motor motors battery lipo cell each per total ratio "
-            "power current g kg inch mah s c"):
+            "power current throttle percent g kg inch mah s c"):
         return None
     return flight.from_words(text)
 
@@ -454,6 +455,11 @@ def answer(text: str) -> Said | None:
                 return _basis(topic, said)
         except Unclear:
             continue
+    with contextlib.suppress(Unclear, OverflowError, ZeroDivisionError):
+        if found := problems.answer(low):
+            said = Said(found[0])
+            said.basis = found[1]
+            return said
     try:  # as written, because MW is not mW
         said = _worked(text.strip(" ?."))
         return Said(said) if said else None

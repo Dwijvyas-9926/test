@@ -247,3 +247,25 @@ def test_clicking_a_name_that_fits_two_things(two, monkeypatch):
     other = Control("Ravi Shah hello 9:11", "Ravi Shah", "hello", "9:11")
     assert desktop.lasting_name(other, other.Name) == "Ravi Shah"
     assert desktop.lasting_name(Control("Save"), "Save") == "Save"
+
+
+def test_an_ai_does_not_ask_what_can_be_looked_up(make_brain, home, ai):
+    (home / "bracket.stl").write_text("solid")
+    brain = make_brain()
+    brain.index.refresh()
+    ai.replies.append([("ask_user", {"question": "Which bracket are you referring to?"})])
+    ai.replies.append("Done.")
+    kind, said = brain.run("tell me something nice about how the bracket looks from above")
+    assert kind == "reply" and "bracket.stl" in str(ai.seen[-1])
+    assert not any(k == "choice" for k, _ in brain.events)
+
+
+def test_an_ai_does_not_ask_twice(make_brain, home, ai, monkeypatch):
+    brain = make_brain()
+    asked = []
+    monkeypatch.setattr(brain, "ask_for", lambda title: asked.append(title) or "The blue one")
+    for question in ("Which colour?", "which colour"):
+        ai.replies.append([("ask_user", {"question": question})])
+    ai.replies.append("Blue it is.")
+    _, said = brain.run("help me to choose a colour for my wall and stay with it")
+    assert asked == ["Which colour?"] and "The answer was: The blue one" in str(ai.seen[-1])

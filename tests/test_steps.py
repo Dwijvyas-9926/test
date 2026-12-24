@@ -60,6 +60,10 @@ def test_names_find_what_is_meant():
     assert fitting("text editor", there, True)[0] == [6]
     assert fitting("password", there, True)[1] < 0.75
     assert fitting("text", items(("field", "Untitled")), True) == ([1], 1.0)
+    page = items(("field", "Address and search bar"), ("field", "Search parts"))
+    assert fitting("search bar", page, True)[0] == [2]
+    assert fitting("address bar", page, True)[0] == [1]
+    assert fitting("search bar", page[:1], True)[0] == [1]
     assert fitting("e-mail", items(("field", "Search")), True)[1] < 0.75  # not just any field
 
 
