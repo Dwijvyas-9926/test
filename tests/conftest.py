@@ -65,7 +65,7 @@ def server():
             pass
 
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=http.serve_forever, daemon=True).start()
+    threading.Thread(target=http.serve_forever, args=(0.01,), daemon=True).start()
     yield SimpleNamespace(
         url=f"http://127.0.0.1:{http.server_port}", pages=pages, seen=seen,
         html=lambda path, text: pages.update({path: (200, "text/html", text.encode())}),

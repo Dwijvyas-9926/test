@@ -10,6 +10,7 @@ from test_commands import laptop  # noqa: F401
 
 from benchmate import desktop, system
 from benchmate.choosing import Option, which
+from benchmate.reading import Found, View
 
 RAVIS = [Option("Ravi Kumar", "Is the drone ready? 10:52"), Option("Ravi Shah", "See you 9:10")]
 
@@ -32,7 +33,7 @@ def test_the_same_name_in_two_folders():
 
 
 class Control:
-    """A row in a list of chats, as Windows describes it."""
+    """Something in a window, as Windows describes it to a program that watches."""
 
     def __init__(self, name, *parts):
         self.Name, self.parts = name, parts
@@ -42,15 +43,24 @@ class Control:
         return [Control(p) for p in self.parts]
 
 
+def rows(*listed):
+    """What a window shows with these rows: the name of each and the words in it."""
+    view = View("WhatsApp")
+    for n, (name, *parts) in enumerate(listed):
+        view.items.append(Found("item", name, (0, 50 * n, 300, 50 * n + 50)))
+        view.texts += [(p, (10, 50 * n + 5 + 9 * i, 90, 50 * n + 12 + 9 * i))
+                       for i, p in enumerate(parts)]
+    return view
+
+
 def chats(monkeypatch, *names, whole_row=False):
-    """A desktop with these chats. .opened lists the ones it opened."""
-    desk = desktop.Desktop.__new__(desktop.Desktop)
-    rows = [Control(f"{n} hello there 10:41", *(() if whole_row else (n, "hello there", "10:41")))
-            for n in names]
-    desk._scan = lambda ui: [{"kind": "item", "label": r.Name, "control": r} for r in rows]
-    desk.opened = []
+    """A desktop with these chats. .look lists the ones it would open."""
+    desk = desktop.Desktop()
+    view = rows(*((f"{n} hello there 10:41", *(() if whole_row else (n, "hello there", "10:41")))
+                  for n in names))
+    desk._see = lambda ui: view
     desk.look = lambda person, exact=None: [
-        r.Name.split(" hello")[0]
+        r.label.split(" hello")[0]
         for r in desk._one_chat(desk._chat_rows(None, person), person, exact)]
     return desk
 
@@ -220,21 +230,19 @@ def test_only_looking_never_asks(two):
 
 def test_clicking_a_name_that_fits_two_things(two, monkeypatch):
     clicked = []
-    box = two.desktop
-    box._window = (1, "Bambu Studio", "bambu-studio.exe")
-    monkeypatch.setattr(box, "use_front", lambda: None)
+    box, view = two.desktop, rows(
+        ("Ravi see you 9:10", "Ravi", "see you", "9:10"),
+        ("Ravi Shah hello 9:11", "Ravi Shah", "hello", "9:11"))
+    view.items += [Found("button", n, (400, 0, 500, 20)) for n in ("Slice plate", "Slice all")]
+    monkeypatch.setattr(box, "use_front", lambda look=True: None)
     monkeypatch.setattr(box, "_call", lambda job: job(None))
-    monkeypatch.setattr(box, "click", lambda number: clicked.append(box.label(number)["label"]))
-    row = Control("Ravi see you 9:10", "Ravi", "see you", "9:10")
-    other = Control("Ravi Shah hello 9:11", "Ravi Shah", "hello", "9:11")
-    monkeypatch.setattr(box, "_items", [
-        {"kind": "button", "label": "Slice plate", "control": None},
-        {"kind": "button", "label": "Slice all", "control": None},
-        {"kind": "item", "label": row.Name, "control": row},
-        {"kind": "item", "label": other.Name, "control": other}])
+    monkeypatch.setattr(
+        box, "click", lambda number, look: clicked.append(box.label(number)["label"]))
+    box._window, box._view, box._items = (1, "Bambu Studio", "bambu-studio.exe"), view, view.items
     two.picks.append(lambda c: c.say("all"))
     two.quick("click slice")  # here, because each task has its own window
     two.quick("click ravi")  # one row is called exactly that
-    assert clicked == ["Slice all", row.Name] and len(two.asked) == 1
+    assert clicked == ["Slice all", "Ravi see you 9:10"] and len(two.asked) == 1
+    other = Control("Ravi Shah hello 9:11", "Ravi Shah", "hello", "9:11")
     assert desktop.lasting_name(other, other.Name) == "Ravi Shah"
     assert desktop.lasting_name(Control("Save"), "Save") == "Save"

@@ -148,6 +148,14 @@ class Task:
     said: list[str] = field(default_factory=list)  # everything the user typed or spoke in it
 
 
+def without_looking(steps: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Looking at a program before doing something in it need not be repeated."""
+    return [
+        (name, given) for n, (name, given) in enumerate(steps)
+        if name not in ("use_app", "browser_open") or given.get("steps") or not any(
+            later == name and also.get("steps") for later, also in steps[n + 1:])]
+
+
 class Brain:
     def __init__(self, config: Config, emit: Callable[[str, int, object], None]):
         self.config = config
@@ -216,6 +224,7 @@ class Brain:
         self._ai_lock = threading.Lock()
         self._closing = threading.Event()
         self._indexed = False
+        self.begun = ""  # what was done of a job before the AI took over
         self.told: dict[str, float] = {}  # when each warning was last given
         with contextlib.suppress(OSError, ValueError):  # nothing yet, or damaged
             self.told = dict(json.loads((data_dir() / "told.json").read_text(encoding="utf-8")))
@@ -321,10 +330,9 @@ class Brain:
                 result = self.toolbox.execute(tool, arguments, self.approve)
             if result.outcome == "declined":
                 return "\n".join([*out, "Okay, I left it."])
-            if not result.ok:  # something changed since then
+            if not result.ok:  # something changed since then, so the AI goes on from here
                 self.memory.forget_way(text)
-                if out:
-                    raise ToolError("\n".join([*out, result.text]))
+                self.begun = "\n".join([*out, result.text])[:3000]
                 return None
             out.append(result.text)
         if out:
@@ -355,6 +363,7 @@ class Brain:
 
     def just_made(self, path: Path) -> None:
         self._made = (time.time(), path)
+        self.index.add(path)
 
     def made_lately(self, seconds: float = 600) -> list[Path]:
         at, path = self._made
@@ -475,12 +484,15 @@ class Brain:
                 from .claude import ClaudeAgent
                 task.agent = ClaudeAgent(ai, self.toolbox, self.approve, **options)
             task.agent.stop = task.stop
-        before = len(task.agent.done)
-        reply = task.agent.ask(text)
-        now = task.agent.done[before:]
-        self.memory.worked(text, now, all(self.toolbox.tools[n].repeatable for n, _ in now))
+        begun, self.begun = self.begun, ""
+        reply = task.agent.ask(text if not begun else (
+            f"{text}\n\n[You began with the steps that worked the last time. What came of it, so "
+            f"that you don't repeat what is done:\n{begun}]"))
+        now = without_looking(task.agent.done)
+        self.memory.worked(text, now, task.agent.lasting and all(
+            self.toolbox.tools[n].repeatable for n, _ in now))
         task.steps = [
-            (name, arguments) for name, arguments in task.agent.done
+            (name, arguments) for name, arguments in without_looking(task.agent.done)
             if self.toolbox.tools[name].repeatable
         ]
         self._habit(text, task.steps)
@@ -1043,7 +1055,7 @@ class Brain:
 
     def copy_seen(self) -> str:
         """Copy the text that is visible in the window in front, even inside a picture."""
-        title = self.desktop.use_front()
+        title = self.desktop.use_front(look=False)
         self.step(f"reading {title[:60]}")
         front = system.windows_open()[0][0]
         text = "\n".join(line for line, _ in seeing.read(seeing.window(front)))
@@ -1072,7 +1084,7 @@ class Brain:
         clip = self.clips.get(number)
         if clip.kind == "picture":
             raise ToolError("Pictures from earlier are not kept. Copy it again.")
-        self.desktop.use_front()
+        self.desktop.use_front(look=False)
         self.desktop.write_here(str(clip))
         return f"Pasted: {str(clip)[:80]}"
 
@@ -1162,7 +1174,7 @@ class Brain:
         window = self.desktop.find_exactly(window)
         name = re.split(r" [-\u2013\u2014] ", window[1])[-1]
         if re.match(r"winword|excel|powerpnt|code|soffice", window[2], re.I):
-            self.desktop.use(window)  # these keep the cursor where the user left it
+            self.desktop.use(window, look=False)  # these keep the cursor where the user left it
             self.desktop.write_here(text)
         else:
             self.desktop.put_text(window, text)
@@ -1201,8 +1213,8 @@ class Brain:
         """Arrange a window. Closing asks which one if several fit, as that cannot be undone."""
         if how == "close" and (tab := self._tab(name)):
             system.bring_forward(tab[0])
-            self.desktop.use_front()
-            self.desktop.press("ctrl+w")
+            self.desktop.use_front(look=False)
+            self.desktop.press("ctrl+w", look=False)
             return f"Closed {name} in the browser."
         if how == "close" and name.lower() not in ("", "this", "it", "window", "this window"):
             fits = system.fitting(name)
@@ -1231,12 +1243,13 @@ class Brain:
                     "WhatsApp is not installed. Get it from the Microsoft Store and sign in once."
                 ) from error
             window = self.wait_for_window("whatsapp")
-            time.sleep(4)
+            self.step("waiting for WhatsApp to load")
+            self.desktop.wait_for_field(window, "search")
             return window
 
     def about_screen(self, question: str) -> str:
         """Read the window in front of the user and answer something about it."""
-        title = self.desktop.use_front()
+        title = self.desktop.use_front(look=False)
         self.step(f"reading {title[:60]}")
         text = self.desktop.read()
         return self.ask_ai(

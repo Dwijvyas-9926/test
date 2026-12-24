@@ -478,8 +478,8 @@ def _windows() -> str:
 
 
 def _shortcut(brain, keys: str) -> str:
-    brain.desktop.use_front()
-    brain.desktop.press(keys)
+    brain.desktop.use_front(look=False)
+    brain.desktop.press(keys, look=False)
     return "Done."
 
 
@@ -492,8 +492,8 @@ def _save(brain) -> str:
 
 
 def _scroll(brain, down: bool) -> str:
-    brain.desktop.use_front()
-    brain.desktop.scroll(down)
+    brain.desktop.use_front(look=False)
+    brain.desktop.scroll(down, look=False)
     return "Done."
 
 
@@ -725,7 +725,7 @@ def _click(brain, m):
         except system.Several as several:
             number = brain.desktop.named(brain.choose(f"Click which {m[1]}?", several.found))
         label = brain.desktop.label(number)["label"]
-        brain.desktop.click(number)
+        brain.desktop.click(number, look=False)
         return f"Clicked {label}."
     return run
 
@@ -834,9 +834,9 @@ def _clear(brain, m):
         return None
 
     def run():
-        brain.desktop.use(brain.desktop.find_exactly(there[0]))
-        brain.desktop.press("ctrl+a")
-        brain.desktop.press("delete")
+        brain.desktop.use(brain.desktop.find_exactly(there[0]), look=False)
+        brain.desktop.press("ctrl+a", look=False)
+        brain.desktop.press("delete", look=False)
         return f"Cleared {m[1]}. Press Ctrl+Z to get it back."
     return run
 
@@ -1058,7 +1058,7 @@ def _write(brain, m):
         return None  # that is more than words to type
 
     def run():
-        brain.desktop.use_front()
+        brain.desktop.use_front(look=False)
         brain.desktop.write_here(m[1])
         return "Typed."
     return run

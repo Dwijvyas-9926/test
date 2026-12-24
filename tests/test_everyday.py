@@ -29,6 +29,7 @@ def doing(home, patch):
 
     def note(name, answer="Done."):
         def act(*given, **named):
+            named.pop("look", None)
             given = [g[1] if isinstance(g, tuple) else g for g in (*given, *named.values())]
             given = [[p.name for p in g] if isinstance(g, list) else g for g in given]
             did.append(" ".join([name, *(g.name if isinstance(g, Path) else str(g)
@@ -81,7 +82,8 @@ def doing(home, patch):
             value.answer(True)
         elif kind == "choice":
             did.append(f"ASKS {value.title}")
-            value.say("some words")
+            if not value.say("some words"):
+                value.answer(False)
         elif kind in ("reply", "error"):
             last[:] = [value]
     brain = Brain(Config(folders=[str(documents), str(downloads)], name="Dev",
@@ -91,7 +93,7 @@ def doing(home, patch):
     for name in ("use", "press", "write_here", "scroll", "open_file", "open_chat", "send_chat",
                  "put_text", "save_as"):
         patch(brain.desktop, name, note(name, "Ravi Kumar"))
-    patch(brain.desktop, "use_front", lambda: None)
+    patch(brain.desktop, "use_front", lambda look=True: None)
     patch(brain.desktop, "find_exactly", lambda window: window)
     patch(brain, "clipboard_text", lambda: "copied words")
     patch(brain, "new_mail", note("mail"))
@@ -100,6 +102,7 @@ def doing(home, patch):
 
     def say(text):
         did.clear()
+        brain.links.forget()  # what was done for one request must not change the next
         brain.submit(brain.names.fix(text)).thread.join(20)
         return "; ".join(did) or re.sub(r"\S*[\\/]", "", last[0])[:60]
     say.brain = brain

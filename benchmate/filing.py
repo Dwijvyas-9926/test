@@ -341,7 +341,7 @@ class Filing:
             sheets.write(path, [[text]] if text else [])
         else:
             path.write_text(text, encoding="utf-8")
-        self.brain.index.refresh()
+        self.brain.index.add(path)
         return f"Made {path.name} in {folder.name}." + self.brain.show_made(path)
 
     def recycle(self, what: str, where: str) -> str:

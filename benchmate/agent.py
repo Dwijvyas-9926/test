@@ -24,9 +24,9 @@ give more only if asked.
 - Finish every part of a request, in the order it was said, before you answer. Never stop halfway \
 and never offer to do what was already asked for.
 - For a job across several programs, do the steps one after another and carry the information \
-over yourself. To load a file into a program use open_file_in_app. To work inside a program use \
-use_app, then its numbered items.
-- An item marked "text" was read from the screen. It can be clicked like a button.
+over yourself. To load a file into a program use open_file_in_app.
+- To work inside a program or website, give use_app or browser_open all the steps you can foresee \
+in one call. They answer with what the window shows then. Go on from there with names or numbers.
 - To only show a page or program, use open_url or start_app.
 - "Write X in Notepad" and the like: use put_text, which works in the window that is open. Never \
 start a program again that is open already, unless the user asks for a new one.
@@ -69,6 +69,7 @@ class Agent:
         self.on_text = on_text
         self.stop = threading.Event()
         self.done: list[tuple[str, dict]] = []  # successful tool calls, for saving routines
+        self.lasting = True  # doing just the same another day would still be right
         folders = "\n".join(f"- {r}" for r in toolbox.policy.roots) or "- none yet"
         # The instructions never change, so a local AI reads them once and not for every request.
         self.system = SYSTEM.format(folders=folders)
@@ -95,12 +96,15 @@ class Agent:
         except Stopped:  # the conversation still needs a result for this step
             return Result("The user stopped this step in the middle.", False, "stopped")
         if result.ok:
-            self.done.append((name, arguments))
+            self.done.append((name, result.again or arguments))
+            self.lasting = self.lasting and result.lasting
         return result
 
 
 def describe(name: str, arguments) -> str:
     if isinstance(arguments, dict):
+        if arguments.get("steps"):  # each one is told when it starts
+            return f"working in {arguments.get('name') or arguments.get('url') or 'the page'}"
         for key in ("query", "topic", "url", "path", "name", "request", "subject", "text"):
             if isinstance(arguments.get(key), str):
                 return f"{name.replace('_', ' ')}: {arguments[key][:200]}"

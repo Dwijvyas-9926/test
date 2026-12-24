@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from benchmate import system, windows  # noqa: E402
 from benchmate.desktop import ControlError, Desktop  # noqa: E402
+from benchmate.steps import parse_all  # noqa: E402
 
 ROWS = "".join(
     f'<li><a href="#r{n}">Result number {n}</a> <span>Some words about result {n}</span> '
@@ -88,6 +89,15 @@ def click(label):
     return lambda: desktop.click(desktop.named(label))
 
 
+def steps(*lines):
+    """What the AI does with one call."""
+    def job():
+        for one in parse_all(list(lines)):
+            desktop.do(one, desktop.target(one))
+        return desktop.shown()
+    return job
+
+
 def main():
     subprocess.Popen([windows._browser_path("edge"), "--no-first-run", "--new-window",
                       f"--user-data-dir={home / 'edge'}", SHOP])
@@ -103,6 +113,13 @@ def main():
     step("browser", "follow a link", click("second page"), "You made it")
     step("browser", "press alt+left", lambda: desktop.press("alt+left"), "Search parts")
     step("browser", "follow a link to a slow page", click("late page"), "You made it")
+
+    step("browser", "go back and do five steps in one go", steps(
+        "press alt+left", 'type "wing" in search parts', "click add part", "scroll down",
+        "click Save 60"), "Parts shop")
+    step("browser", "press a shortcut without looking",
+         lambda: desktop.press("ctrl+home", look=False))
+    step("browser", "find something far down the page", click("Result number 390"), "Parts shop")
 
     folder = home / "Parts"
     folder.mkdir()

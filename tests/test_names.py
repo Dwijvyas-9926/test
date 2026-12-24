@@ -149,7 +149,7 @@ def notepad(make_brain, monkeypatch):
     monkeypatch.setattr(windows, "start_app", lambda app: (
         brain.did.append(("start", app)), brain.open.append((9, "Untitled - Notepad", "n.exe"))))
     monkeypatch.setattr(brain.desktop, "put_text", lambda w, text: brain.did.append((w[0], text)))
-    monkeypatch.setattr(brain.desktop, "use", lambda w: brain.did.append(("use", w[0])))
+    monkeypatch.setattr(brain.desktop, "use", lambda w, look=True: brain.did.append(("use", w[0])))
     monkeypatch.setattr(brain.desktop, "write_here", lambda text: brain.did.append(("here", text)))
     return brain
 
@@ -437,8 +437,8 @@ def test_closing_a_page_leaves_the_other_tabs(make_brain, monkeypatch):
         (2, "Lofi mix - YouTube - Google Chrome", "chrome.exe"), (3, "a - Notepad", "notepad.exe")])
     monkeypatch.setattr(system, "bring_forward", lambda handle, settle=0: did.append(handle))
     monkeypatch.setattr(system, "arrange", lambda *given: did.append(given[1]) or "Done.")
-    monkeypatch.setattr(brain.desktop, "use_front", lambda: None)
-    monkeypatch.setattr(brain.desktop, "press", did.append)
+    monkeypatch.setattr(brain.desktop, "use_front", lambda look=True: None)
+    monkeypatch.setattr(brain.desktop, "press", lambda keys, look: did.append(keys))
     brain.run("close youtube")
     brain.run("close chrome")
     brain.run("close notepad")

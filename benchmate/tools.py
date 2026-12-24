@@ -63,6 +63,8 @@ class Approval:
 class Plan:
     run: Callable[[], str]
     approval: Approval | None = None
+    again: dict | None = None  # how to ask for the same thing another day, if not the same way
+    lasting: Callable[[], bool] = lambda: True  # after it ran: would that still be right then?
 
 
 @dataclass
@@ -93,6 +95,8 @@ class Result:
     text: str
     ok: bool
     outcome: str
+    again: dict | None = None  # as in Plan
+    lasting: bool = True
 
 
 def validate(value, schema: dict, where: str = "input") -> None:
@@ -297,7 +301,7 @@ class Toolbox:
     def definitions(self, groups: set[str] | None = None) -> list[dict]:
         return [
             t.definition() for t in self.tools.values()
-            if t.group != "routine" and (groups is None or t.group in groups)
+            if t.group not in ("routine", "few") and (groups is None or t.group in groups)
         ]
 
     def execute(
@@ -307,7 +311,7 @@ class Toolbox:
 
         trusted: the user already approved this exact step, or typed the command themselves.
         """
-        text, ok, outcome = "", False, "failed"
+        text, ok, outcome, plan = "", False, "failed", None
         try:
             plan = self.plan(name, arguments)
             request = plan.approval
@@ -332,7 +336,8 @@ class Toolbox:
             text = f"{type(error).__name__}: {error}"
         details = arguments if isinstance(arguments, dict) else {"input": str(arguments)}
         self.log.write(name, outcome, details | ({} if ok else {"error": text}))
-        return Result(text, ok, outcome)
+        return Result(text, ok, outcome, plan.again if plan else None,
+                      bool(ok and plan and plan.lasting()))
 
     def _hint(self, arguments) -> str:
         """The AI may have the right name in the wrong place. Say where that file really is."""

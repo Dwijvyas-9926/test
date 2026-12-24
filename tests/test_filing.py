@@ -86,7 +86,7 @@ def test_clipboard_history(make_brain, monkeypatch):
         str(Path("/x/test.stl")), "https://example.com", "motor 2300 KV", "prop 5 inch"]
     assert "3. motor 2300 KV" in brain.run("what did I copy earlier")[1]
     assert brain.run("what did i copy about prop")[1] == "4. prop 5 inch"
-    monkeypatch.setattr(brain.desktop, "use_front", lambda: "Word")
+    monkeypatch.setattr(brain.desktop, "use_front", lambda look=True: "Word")
     monkeypatch.setattr(brain.desktop, "write_here", pasted.append)
     brain.run("paste the second thing I copied")
     brain.run("paste number 4")

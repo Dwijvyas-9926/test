@@ -6,7 +6,7 @@ import contextlib
 import re
 import shutil
 import tempfile
-import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,16 +15,22 @@ from .browser import BrowserError
 from .companion import parse_when
 from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
 from .fusion import FORMATS
+from .links import app_name
 from .mail import MailError
 from .research import research
 from .schedule import ScheduleError
-from .system import ControlError, NeedsYou
+from .steps import GRAMMAR, Step, do, parse_all
+from .system import ControlError, NeedsYou, Several
 from .tools import Approval, Plan, Tool, ToolError, site_name
 from .web import MAX_DOWNLOAD, WebError, fetch, save_table
 
 if TYPE_CHECKING:
     from .brain import Brain
 
+STEPS = {
+    "type": "array", "items": {"type": "string"},
+    "description": f"Each one of: {GRAMMAR}. NAME is what the screen says, or an item's number.",
+}
 TEXT = {"type": "string"}
 NUMBER = {"type": "integer"}
 
@@ -50,6 +56,13 @@ def build(brain: Brain) -> list[Tool]:
             name, description, properties, required,
             lambda **given: Plan(_guard(lambda: action(**given))), group, repeatable,
         )
+
+    def find_tool(need):
+        """For an AI that is only shown some of the tools."""
+        from .chat import pick_tools
+        names = [n for n in pick_tools(brain.toolbox, need, most=10) if n != "find_tool"]
+        return "These can be used now:\n" + "\n".join(
+            f"{n}: {brain.toolbox.tools[n].description}" for n in names)
 
     # Web
 
@@ -124,53 +137,103 @@ def build(brain: Brain) -> list[Tool]:
             spoken=f"Press {label}?",
         )
 
-    def type_approval(label, text, enter, place):
-        sends = enter and not SAFE_FIELD.search(label)
-        return Approval(
-            f"Type this into {place}" + (" and press Enter?" if enter else "?"),
-            f"{label}:\n{text}", typed="" if sends else text, always_ask=sends,
-            spoken=f'Type "{text[:80]}"' + (" and send it?" if sends else "?"),
-        )
+    # Inside programs and web pages, several steps at a time
 
-    # Inside web pages
+    def plan_steps(lines, place, where):
+        """What to do after the page or program is there, and the approval it needs, if any.
 
-    def plan_visit(url):
+        What was typed or chosen because of what the screen showed is only right this once, so it
+        is not kept as the way to do it."""
+        try:
+            steps = parse_all(lines or [])
+        except ValueError as error:
+            raise ToolError(str(error)) from error
+        given, risky, typed, again, once = {}, [], [], [], []
+        for step in steps:
+            label, kind = step.what, ""
+            if step.number:
+                try:
+                    found = given[id(step)] = place.numbered(step.number)
+                except (ControlError, BrowserError) as error:
+                    raise ToolError(str(error)) from error
+                label, kind = found.label, found.kind
+            again.append(str(replace(step, what=label)))
+            if step.kind == "type":
+                if kind == "password" or re.search(r"\bpassword|\bpin\b|passcode", label, re.I):
+                    raise ToolError("Passwords are for the user to type. Ask them to do that.")
+                if kind not in ("", "field", "seen"):
+                    raise ToolError(f"Item {step.number} is a {kind}, not a text field.")
+                typed.append(step.text)
+                if not brain.user_said(Approval("", "", typed=step.text)):
+                    once.append(step.text)
+                if step.enter and not SAFE_FIELD.search(label):
+                    risky.append(f"press enter in {label or 'the field'}")
+            elif step.kind == "press" and re.search(r"enter|return|del|f4|space", step.what, re.I):
+                risky.append(again[-1])
+            elif step.kind in ("click", "double", "right") and (
+                    looks_risky(label) if kind == "seen" else needs_yes(label)):
+                risky.append(label)
+        listed = "\n".join(f"{n}. {step}" for n, step in enumerate(again, 1))
+
+        def one(step):
+            found = given.get(id(step))
+            while found is None and step.what and step.kind not in ("press", "scroll", "wait"):
+                try:
+                    found = place.target(step)
+                except Several as several:
+                    step = replace(step, what=brain.choose(f"Which {step.what}?", several.found))
+            if found and step.kind != "type" and not step.number and found.label not in risky:
+                # It is called something else than it was asked for, like "Next: pay" for "next"
+                request = press_approval(found.label, where, found.kind == "seen")
+                if request and not (needs_yes(step.what) or brain.approve(request)):
+                    raise ToolError("The user said no to this step. Stop here.")
+            if found and found.kind in ("item", "link", "seen") and not brain.user_said(
+                    Approval("", "", named=found.label)):
+                once.append(found.label)
+            brain.step(str(replace(step, what=found.label if found else step.what)))
+            place.do(step, found)
+
+        def run():
+            text, fine = do(steps, one, place.shown, (ControlError, BrowserError, ToolError))
+            if not fine:
+                raise ToolError(text)
+            return text
+
+        approval = None
+        if risky:
+            approval = Approval(
+                f"Do this in {where}?", listed, always_ask=True,
+                careful=any(needs_care(r) for r in risky),
+                spoken=f"In {where}: {', '.join(risky)[:200]}. Is that okay?")
+        elif typed:
+            approval = Approval(f"Do this in {where}?", listed, typed=" ".join(typed),
+                                spoken=f'Type "{typed[0][:80]}" in {where}?')
+        return steps, run, approval, again, lambda: not once
+
+    def plan_page(url="", steps=()):
         from urllib.parse import urlsplit
 
         from .web import clean
-        try:
-            host = urlsplit(clean(url)).hostname
-        except WebError as error:
-            raise ToolError(str(error)) from error
-        return Plan(
-            _guard(lambda: brain.browser.open(url)),
-            Approval(
+        host = "the page"
+        if url:
+            try:
+                host = urlsplit(clean(url)).hostname
+            except WebError as error:
+                raise ToolError(str(error)) from error
+        parsed, go_on, approval, again, lasting = plan_steps(steps, brain.browser, host)
+
+        def run():
+            if url:
+                shown = brain.browser.open(url, not parsed)
+            else:
+                shown = "" if parsed else brain.browser.read()
+            return go_on() if parsed else shown
+        if approval is None and url:
+            approval = Approval(
                 "Let Benchmate open and use this page?", url, f"site:{host}",
-                named=site_name(url), spoken=f"Can I open and use {host}?",
-            ),
-        )
-
-    def plan_click(number):
-        try:
-            item = brain.browser.label(number)
-        except BrowserError as error:
-            raise ToolError(str(error)) from error
-        run = _guard(lambda: brain.browser.click(number))
-        return Plan(run, press_approval(item["label"], "the page"))
-
-    def plan_type(number, text, press_enter=False):
-        try:
-            item = brain.browser.label(number)
-        except BrowserError as error:
-            raise ToolError(str(error)) from error
-        if item["kind"] == "password":
-            raise ToolError("Passwords are for the user to type. Ask them to sign in themselves.")
-        if item["kind"] != "field":
-            raise ToolError(f"Item {number} is a {item['kind']}, not a text field.")
-        return Plan(
-            _guard(lambda: brain.browser.type(number, text, press_enter)),
-            type_approval(item["label"], text, press_enter, "the page"),
-        )
+                named=site_name(url), spoken=f"Can I open and use {host}?")
+        return Plan(_guard(run), approval, {"url": url, "steps": again} if url else None,
+                    lambda: bool(url) and lasting())
 
     # Email and websites
 
@@ -240,58 +303,33 @@ def build(brain: Brain) -> list[Tool]:
 
     # Inside programs, and the laptop itself
 
-    def plan_use(name):
-        try:
-            window = brain.desktop.find(name)
-        except ControlError as error:
-            if "off-limits" in str(error):
-                raise ToolError(str(error)) from error
-            window = None
+    def plan_use(name="", steps=()):
+        window = brain.desktop.chosen()
+        if name:
+            try:
+                window = brain.desktop.find(name)
+            except ControlError as error:
+                if "off-limits" in str(error):
+                    raise ToolError(str(error)) from error
+                window = None
+        elif not window:
+            raise ToolError("Say the name of the program too.")
         program = window[2] if window else name.lower()
+        where = name or app_name(program, window[1]).title()
+        parsed, go_on, approval, again, lasting = plan_steps(steps, brain.desktop, where)
 
         def run():
             found = window
             if found is None:
                 brain.toolbox.plan("start_app", {"name": name}).run()
                 found = brain.wait_for_window(name)
-            return brain.desktop.use(found)
-        return Plan(_guard(run), Approval(
+            shown = brain.desktop.use(found, look=not parsed)
+            return go_on() if parsed else shown
+        return Plan(_guard(run), approval or Approval(
             "Let Benchmate work in this program?", window[1] if window else name,
             f"work:{program}", named=f"{name} {window[1] if window else ''}",
-            spoken=f"Can I work in {name}?",
-        ))
-
-    def app_item(number):
-        try:
-            return brain.desktop.label(number)
-        except ControlError as error:
-            raise ToolError(str(error)) from error
-
-    def plan_app_click(number):
-        item = app_item(number)
-        return Plan(
-            _guard(lambda: brain.desktop.click(number)),
-            press_approval(item["label"], "the program", item["kind"] == "seen"),
-        )
-
-    def plan_app_type(number, text, press_enter=False):
-        item = app_item(number)
-        if item["kind"] == "password":
-            raise ToolError("Passwords are for the user to type. Ask them to do it themselves.")
-        if item["kind"] not in ("field", "seen"):
-            raise ToolError(f"Item {number} is a {item['kind']}, not a text field.")
-        return Plan(
-            _guard(lambda: brain.desktop.type(number, text, press_enter)),
-            type_approval(item["label"], text, press_enter, "the program"),
-        )
-
-    def plan_app_keys(keys):
-        risky = re.search(r"enter|return|del|f4|space", keys, re.I)
-        return Plan(
-            _guard(lambda: brain.desktop.press(keys)),
-            Approval("Press these keys in the program?", keys, always_ask=True,
-                     spoken=f"Press {keys}?") if risky else None,
-        )
+            spoken=f"Can I work in {where}?",
+        ), {"name": name or program.removesuffix(".exe"), "steps": again}, lasting)
 
     def plan_open_in(path, app):
         file = policy.check(path)
@@ -446,20 +484,11 @@ def build(brain: Brain) -> list[Tool]:
             except StopIteration:
                 brain.toolbox.plan("start_app", {"name": program}).run()
                 window = brain.wait_for_window(program)
-            for attempt in range(6):  # the next page or dialog may still be opening
-                brain.desktop.use(brain.desktop.find_exactly(window))
-                try:
-                    if action == "keys":
-                        brain.desktop.press(label)
-                    elif action == "type":
-                        brain.desktop.type(brain.desktop.named(label), text, False)
-                    else:
-                        brain.desktop.click(brain.desktop.named(label))
-                    return f"{action} {label}"
-                except ControlError:
-                    if attempt == 5:
-                        raise
-                    time.sleep(0.8)
+            step = Step({"keys": "press", "type": "type"}.get(action, "click"), label, text)
+            brain.desktop.use(brain.desktop.find_exactly(window), look=False)
+            # The next page or dialog may still be opening
+            brain.desktop.do(step, brain.desktop.target(step, 6))
+            return f"{action} {label}"
         risky = press_approval(label, program) if action == "click" else None
         return Plan(_guard(run), risky or Approval(
             "Repeat this step?", f"{action} {label} in {program}\n{text}".strip()))
@@ -549,6 +578,11 @@ def build(brain: Brain) -> list[Tool]:
     url, path = TEXT, {"type": "string", "description": "Full path."}
     project = {"type": "string", "description": "Name, if the user has several projects."}
     return [
+        simple(
+            "find_tool", "Shows more tools, if none of yours fits.",
+            {"need": {"type": "string", "description": "What you want to do."}}, ["need"],
+            find_tool, "few",
+        ),
         simple("web_search", "Search the web.", {"query": TEXT}, ["query"], search, "web"),
         simple(
             "read_web_page", "Read a page or online PDF found by web_search or given by the user.",
@@ -570,22 +604,10 @@ def build(brain: Brain) -> list[Tool]:
         ),
         Tool(
             "browser_open",
-            "Open a page in Benchmate's own browser window to use it: click, fill in forms. To "
-            "only read a page, use read_web_page.",
-            {"url": url}, ["url"], plan_visit, "browser",
-        ),
-        simple(
-            "browser_read", "See the current page in Benchmate's browser again.", {}, [],
-            lambda: brain.browser.read(), "browser",
-        ),
-        Tool(
-            "browser_click", "Click a numbered item on the page.", {"number": NUMBER}, ["number"],
-            plan_click, "browser",
-        ),
-        Tool(
-            "browser_type", "Fill in a numbered field on the page.",
-            {"number": NUMBER, "text": TEXT, "press_enter": {"type": "boolean"}},
-            ["number", "text"], plan_type, "browser",
+            "Use a website in Benchmate's own browser window: open it, do steps on it (written as "
+            "for use_app) and see what it shows then. To only read a page, use read_web_page.",
+            {"url": {"type": "string", "description": "Leave out to go on in the open page."},
+             "steps": STEPS}, [], plan_page, "browser", True,
         ),
         simple(
             "check_email", "List unread email.", {"days": NUMBER}, [], unread, "mail", True,
@@ -619,31 +641,11 @@ def build(brain: Brain) -> list[Tool]:
         ),
         Tool(
             "use_app",
-            "Work inside a program or the user's own browser (chrome, edge): brings it up, "
-            "starting it if needed, and lists what can be clicked and typed into, with numbers.",
-            {"name": TEXT}, ["name"], plan_use, "desktop",
-        ),
-        simple(
-            "app_look", "See the program chosen with use_app again.", {}, [],
-            lambda: brain.desktop.read(), "desktop",
-        ),
-        Tool(
-            "app_click", "Click a numbered item in the program.", {"number": NUMBER}, ["number"],
-            plan_app_click, "desktop",
-        ),
-        Tool(
-            "app_type", "Fill in a numbered field in the program.",
-            {"number": NUMBER, "text": TEXT, "press_enter": {"type": "boolean"}},
-            ["number", "text"], plan_app_type, "desktop",
-        ),
-        Tool(
-            "app_keys", "Press a shortcut in the program, like ctrl+s.", {"keys": TEXT}, ["keys"],
-            plan_app_keys, "desktop",
-        ),
-        simple(
-            "app_scroll", "Scroll the program.",
-            {"direction": {"type": "string", "enum": ["down", "up"]}}, ["direction"],
-            lambda direction: brain.desktop.scroll(direction == "down"), "desktop",
+            "Work inside a program or the user's own browser (chrome, edge). Brings it up, "
+            "starting it if needed, does all the steps in one go and shows what can be used then. "
+            "Without steps it only looks.",
+            {"name": {"type": "string", "description": "The program."}, "steps": STEPS},
+            ["name"], plan_use, "desktop", True,
         ),
         Tool(
             "open_file_in_app",

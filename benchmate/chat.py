@@ -50,13 +50,11 @@ SAYS_IT_ALL = {
     "research", "make_folder", "edit_pdf",
 }
 MORE_TO_DO = re.compile(r"\b(?:and|then|after|also|plus|before|when|if|every|each)\b|[,;?]", re.I)
-CORE = ("find_tool", "ask_user", "search_files", "web_search", "app_do")
+CORE = ("find_tool", "ask_user", "search_files", "web_search", "use_app")
 HINTS = {  # words that point at one tool, when neither its name nor its description has them
     "start_app": r"open|start|launch|run", "open_url": r"open|go to|website|site|\.com|youtube",
     "sort_folder": r"organi[sz]e|tidy|mess|sort|clean", "recycle_files": r"delete|remove|trash",
-    "open_path": r"open|show", "read_file": r"read|datasheet|tell me|what does|say", "app_do":
-    r"click|type|press|fill|scroll|in (?:my |the )?(?:excel|word|chrome|edge|browser|notepad)",
-    "use_app": r"\b(?:in|go to) (?:my |the )?(?:excel|word|chrome|edge|browser|paint)|program|app",
+    "open_path": r"open|show", "read_file": r"read|datasheet|tell me|what does|say",
     "laptop_status": r"space|battery|memory|slow|laptop", "check_email": r"e-?mails?|inbox",
     "run_command": r"port|process|command|ip address|version", "windows": r"windows?|which|side",
     "control_laptop": r"dark|bright|volume|loud|screen|screenshot|lock|sleep|shut",
@@ -353,6 +351,7 @@ class ChatAgent(Agent):
     def ask(self, text: str) -> str:
         self.stop.clear()
         self.done.clear()
+        self.lasting = True
         self.few = pick_tools(self.toolbox, text, self.few)
         start = len(self.messages)
         self.messages.append({"role": "user", "content": self.stamped(text)})
@@ -447,10 +446,12 @@ class ChatAgent(Agent):
 
 def tool_list(toolbox, names: list[str] | None = None) -> list[dict]:
     """All tools, or only these."""
+    chosen = toolbox.definitions() if names is None else [
+        t.definition() for t in toolbox.tools.values() if t.name in names]
     return [
         {"type": "function", "function": {
             "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
-        }} for t in toolbox.definitions() if names is None or t["name"] in names
+        }} for t in chosen
     ]
 
 

@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import documents
 from .policy import Denied, Policy
@@ -18,6 +19,7 @@ SKIP_FOLDERS = {
 }
 MAX_TEXT_BYTES = 1_000_000
 MAX_DOCUMENT_BYTES = 40_000_000
+SLOW = {".pdf", ".docx"}  # to read
 MAX_PDF_PAGES = 60  # enough to find a datasheet by its contents without a slow first scan
 # Windows attributes OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS: the file is only in OneDrive,
 # and reading it would download it.
@@ -38,11 +40,12 @@ class Index:
             )
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(name, folder, body)")
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.db_path, timeout=30)
+    def _connect(self, patience: float = 30) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path, timeout=patience)
 
     def refresh(self) -> int:
-        """Bring the index up to date and return the number of files in it."""
+        """Bring the index up to date and return the number of files in it. Never from a task: it
+        stands still while one is running, and would wait for itself."""
         db = self._connect()
         try:
             known = {p: (i, m, s) for i, p, m, s in db.execute("SELECT * FROM files")}
@@ -61,20 +64,11 @@ class Index:
                 old = known.get(key)
                 if old and old[1:] == (stat.st_mtime, stat.st_size):
                     continue
-                if changed % 20 == 0:
-                    db.commit()  # let searches see progress during the first scan
+                if changed % 20 == 0 or path.suffix.lower() in SLOW:
+                    db.commit()  # nobody else can write before that
                 begun, body = time.monotonic(), self._body(path, stat)
                 changed += 1
-                if old:
-                    self._forget(db, old[0])
-                row = db.execute(
-                    "INSERT INTO files(path, mtime, size) VALUES (?,?,?)",
-                    (key, stat.st_mtime, stat.st_size),
-                ).lastrowid
-                db.execute(
-                    "INSERT INTO search(rowid, name, folder, body) VALUES (?,?,?,?)",
-                    (row, path.name, str(path.parent), body),
-                )
+                self._put(db, path, stat, body, old and old[0])
                 if (took := time.monotonic() - begun) > 0.05:
                     db.commit()
                     time.sleep(min(1, took))  # half of the time belongs to everything else
@@ -85,6 +79,33 @@ class Index:
                     self._forget(db, row)
             db.commit()
             return db.execute("SELECT count(*) FROM files").fetchone()[0]
+        finally:
+            db.close()
+
+    @staticmethod
+    def _put(db: sqlite3.Connection, path: Path, stat, body: str, old: int | None) -> None:
+        if old:
+            Index._forget(db, old)
+        row = db.execute(
+            "INSERT INTO files(path, mtime, size) VALUES (?,?,?)",
+            (str(path), stat.st_mtime, stat.st_size)).lastrowid
+        db.execute("INSERT INTO search(rowid, name, folder, body) VALUES (?,?,?,?)",
+                   (row, path.name, str(path.parent), body))
+
+    def add(self, path: Path) -> None:
+        """A file that was just made can be found at once. The rest is left to refresh."""
+        if not path.is_file() or not self._allowed(path):
+            return
+        db = self._connect(3)
+        try:
+            old = db.execute("SELECT id FROM files WHERE path=?", (str(path),)).fetchone()
+            stat = path.stat()
+            # With no change time, so that refresh reads what is in it later
+            self._put(db, path, SimpleNamespace(st_mtime=0, st_size=stat.st_size), "",
+                      old and old[0])
+            db.commit()
+        except (sqlite3.Error, OSError):
+            pass  # refresh finds it in a few minutes
         finally:
             db.close()
 

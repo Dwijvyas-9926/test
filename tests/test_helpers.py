@@ -114,14 +114,14 @@ def test_a_job_that_was_shown_once(make_brain, monkeypatch):
         return steps
     monkeypatch.setattr(brain.teacher, "stop", stop)
     monkeypatch.setattr(system, "windows_open", lambda: [(7, "Slicer", "slicer.exe")])
-    for name in ("use", "named", "click", "type"):
-        monkeypatch.setattr(
-            brain.desktop, name, lambda *a, name=name: did.append((name, *a)) or a[0])
+    monkeypatch.setattr(brain.desktop, "use", lambda window, look: None)
+    monkeypatch.setattr(brain.desktop, "target", lambda step, patience: step.what)
+    monkeypatch.setattr(brain.desktop, "do", lambda step, found: did.append((str(step), found)))
     assert "I'm watching" in brain.run("watch me")[1]
     assert "Slice plate" in brain.run("done, call it slice it")[1]
     assert not did
     brain.run("slice it")
-    assert ("named", "Slice plate") in did and ("type", "Name", "x", False) in did
+    assert did == [("click Slice plate", "Slice plate"), ('type "x" in Name', "Name")]
     # The AI is not offered this tool, and cannot use it without the user's yes.
     assert "app_step" not in {t["name"] for t in brain.toolbox.definitions()}
     assert not brain.toolbox.execute("app_step", steps[0][1], lambda request: False).ok

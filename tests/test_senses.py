@@ -283,13 +283,13 @@ def test_search_falls_back_when_engines_refuse(monkeypatch):
 def test_search_does_not_wait_for_silent_engines(monkeypatch):
     """One engine after the other, a search took four minutes on a slow connection."""
     def engine(name, query, limit):
-        time.sleep(0.05 if name == "brave" else 30)
+        time.sleep(0.05 if name == "brave" else 5)
         return [{"title": name, "url": "https://a.com", "text": ""}]
     monkeypatch.setattr(web, "_engine", engine)
     began = time.monotonic()
     assert Web().search("drone frames")[0]["title"] == "brave"
     assert time.monotonic() - began < 1
-    monkeypatch.setattr(web, "_engine", lambda *given: time.sleep(30))
+    monkeypatch.setattr(web, "_engine", lambda *given: time.sleep(5) or [])
     monkeypatch.setattr(web, "LONGEST", 0.5)
     with pytest.raises(WebError, match="no results"):
         Web().search("drone frames")
@@ -297,7 +297,7 @@ def test_search_does_not_wait_for_silent_engines(monkeypatch):
 
 
 def test_a_page_that_comes_drop_by_drop_is_given_up(monkeypatch):
-    monkeypatch.setattr(web, "_fetch", lambda *given: time.sleep(30))
+    monkeypatch.setattr(web, "_fetch", lambda *given: time.sleep(5))
     began = time.monotonic()
     with pytest.raises(WebError, match="too slow"):
         web.fetch("https://slow.example.com", most=0.3)

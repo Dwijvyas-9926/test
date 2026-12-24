@@ -227,6 +227,27 @@ def in_front() -> int:
     return ctypes.windll.user32.GetForegroundWindow() if IS_WINDOWS else 0
 
 
+def exists(handle: int) -> bool:
+    return bool(ctypes.windll.user32.IsWindow(handle)) if IS_WINDOWS else True
+
+
+def area_of(handle: int) -> tuple[int, int, int, int]:
+    """left, top, right, bottom on the screen."""
+    from ctypes import wintypes
+
+    area = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(handle, ctypes.byref(area))
+    return area.left, area.top, area.right, area.bottom
+
+
+def process_of(handle: int) -> int:
+    from ctypes import wintypes
+
+    process = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(handle, ctypes.byref(process))
+    return process.value
+
+
 def show_behind(handle: int) -> None:
     """A minimised window does not draw or load. Open it behind all others, without focus."""
     user32 = ctypes.windll.user32

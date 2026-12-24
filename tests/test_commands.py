@@ -3,6 +3,7 @@
 import pytest
 
 from benchmate import commands, desktop, system, windows
+from benchmate.reading import Found
 from benchmate.system import ControlError
 from benchmate.tools import Approval
 
@@ -33,7 +34,8 @@ def laptop(make_brain, monkeypatch, home):
     brain = make_brain()
     brain.index.refresh()
     for name in ("use", "press", "write_here", "scroll", "open_file", "open_chat", "send_chat"):
-        monkeypatch.setattr(brain.desktop, name, lambda *a, _n=name: did.append((_n, *a)) or "Ravi")
+        monkeypatch.setattr(brain.desktop, name, lambda *a, _n=name, **_: did.append(
+            (_n, *a)) or "Ravi")
     brain.did = did
     return brain
 
@@ -204,7 +206,8 @@ def test_shortcuts_are_checked():
 
 def test_spoken_labels_find_the_button():
     box = desktop.Desktop()
-    box._items = [{"label": n} for n in ("File", "File name", "Save as...", "Slice plate")]
+    box._items = [Found("button", n, (0, 0, 9, 9)) for n in (
+        "File", "File name", "Save as...", "Slice plate")]
     assert box.named("the slice plate button") == 4
     assert box.named("file menu") == 1
     with pytest.raises(ControlError):

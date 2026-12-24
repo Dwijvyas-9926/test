@@ -11,17 +11,18 @@ import ctypes
 import re
 from dataclasses import dataclass, field
 
-BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU, RADIO, SLIDER, TAB, TEXT, TREE, DATA, DOCUMENT, SPLIT = (
-    50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50019, 50020, 50024, 50029, 50030,
-    50031)
+BUTTON, CHECK, COMBO, EDIT, LINK, IMAGE, ITEM, MENU = (
+    50000, 50002, 50003, 50004, 50005, 50006, 50007, 50011)
+RADIO, SLIDER, TAB, TEXT, TREE, DATA, DOCUMENT, SPLIT = (
+    50013, 50015, 50019, 50020, 50024, 50029, 50030, 50031)
 KINDS = {
     BUTTON: "button", SPLIT: "button", LINK: "link", EDIT: "field", DOCUMENT: "field",
     COMBO: "field", CHECK: "option", RADIO: "option", MENU: "menu", TAB: "tab", ITEM: "item",
     TREE: "item", DATA: "item", SLIDER: "slider",
 }
-TYPE, NAME, BOX, HIDDEN, ENABLED, ID, PASSWORD, VALUE, READ_ONLY, CHECKED, SELECTED, OPENED = (
-    30003, 30005, 30001, 30022, 30010, 30011, 30019, 30045, 30046, 30086, 30079, 30070)
-CHILDREN, DESCENDANTS = 2, 4
+TYPE, NAME, BOX, HIDDEN, ENABLED, ID, PASSWORD, VALUE, READ_ONLY, CHECKED, SELECTED = (
+    30003, 30005, 30001, 30022, 30010, 30011, 30019, 30045, 30046, 30086, 30079)
+DESCENDANTS, SUBTREE = 4, 7
 
 BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"}
 # Of a browser's own buttons, the AI is shown what it needs. The others are still found by name.
@@ -42,6 +43,13 @@ class Found:
     state: str = ""  # on, off, selected, open
     minor: bool = False  # part of the frame or the browser, not of what the window shows
 
+    def says(self) -> str:
+        """What a field already contains, so the AI can check its own typing, or if it is on."""
+        if self.state:
+            return f" ({self.state})"
+        same = not self.holds or self.holds == self.label
+        return "" if same else f' (holds "{self.holds[:200]}")'
+
 
 @dataclass
 class View:
@@ -57,9 +65,40 @@ class View:
         return hash((self.title, tuple((i.kind, i.label, i.holds, i.state) for i in self.items),
                      tuple(t for t, _ in self.texts)))
 
+    browser: bool = False
+
     def empty(self) -> bool:
-        """A browser with a page that has not come yet."""
-        return self.page is not None and not self.texts and all(i.minor for i in self.items)
+        """A browser whose page has not come yet."""
+        left, top, right, bottom = self.page or (0, 0, 0, 0)
+        return self.browser and not any(
+            left <= box[0] and top <= box[1] and box[3] <= bottom + 2000
+            for box in (*(i.box for i in self.items), *(b for _, b in self.texts)))
+
+    def first_text(self, found: Found) -> str:
+        """The first words inside a row of a list, which is the name in every chat program."""
+        left, top, right, bottom = found.box
+        return next((text for text, (a, b, c, d) in self.texts if left <= (a + c) / 2 <= right
+                     and top <= (b + d) / 2 <= bottom and re.search(r"[^\W\d_]{2}", text)), "")
+
+
+@dataclass
+class Part:
+    """Anything in a window, with what is inside it."""
+    element: object
+    kind: int
+    name: str
+    box: tuple[int, int, int, int]
+    hidden: bool
+
+    def children(self) -> list[Part]:
+        inside = self.element.GetCachedChildren()
+        return [_part(inside.GetElement(i)) for i in range(inside.Length)] if inside else []
+
+
+def _part(element) -> Part:
+    area = element.CachedBoundingRectangle
+    return Part(element, element.CachedControlType, element.CachedName or "",
+                (area.left, area.top, area.right, area.bottom), bool(element.CachedIsOffscreen))
 
 
 def plain(text: str, most: int = 80) -> str:
@@ -71,12 +110,11 @@ class Reader:
 
     def __init__(self, ui):
         client = ui.uiautomation._AutomationClient.instance()
-        self.windows, self.make = client.IUIAutomation, ui.uiautomation.Control
-        self.request = self.windows.CreateCacheRequest()
-        for part in (TYPE, NAME, BOX, HIDDEN, ENABLED, ID, PASSWORD, VALUE, READ_ONLY, CHECKED,
-                     SELECTED, OPENED):
-            self.request.AddProperty(part)
-        self.request.TreeScope = 1  # the element itself
+        self.windows, self.make = _impatient(client), ui.uiautomation.Control
+        self.request = self._request(1, TYPE, NAME, BOX, HIDDEN, ENABLED, ID, PASSWORD, VALUE,
+                                     READ_ONLY, CHECKED, SELECTED)
+        self.whole = self._request(SUBTREE, TYPE, NAME, BOX, HIDDEN)
+        self.walker = self.windows.RawViewWalker
         is_ = self.windows.CreatePropertyCondition
         kinds = None
         for kind in (*KINDS, TEXT):
@@ -84,6 +122,37 @@ class Reader:
             kinds = this if kinds is None else self.windows.CreateOrCondition(kinds, this)
         self.usable = kinds
         self.seen = self.windows.CreateAndCondition(kinds, is_(HIDDEN, False))
+
+    def _request(self, scope: int, *parts: int):
+        request = self.windows.CreateCacheRequest()
+        for part in parts:
+            request.AddProperty(part)
+        request.TreeScope = scope
+        return request
+
+    def find(self, handle: int, name: str, kind: int):
+        """The control with this automation id, or None. A box in a combo box is found too."""
+        is_, both = self.windows.CreatePropertyCondition, self.windows.CreateAndCondition
+        root = self.windows.ElementFromHandle(handle)
+        found = root.FindFirst(DESCENDANTS, both(is_(ID, name), is_(TYPE, kind)))
+        if not found and (around := root.FindFirst(
+                DESCENDANTS, both(is_(ID, name), is_(TYPE, COMBO)))):
+            found = around.FindFirst(DESCENDANTS, is_(TYPE, kind))
+        return self.make.CreateControlFromElement(found) if found else None
+
+    def tree(self, handle: int) -> Part:
+        """Everything in a window, with what is inside what."""
+        return _part(self.windows.ElementFromHandleBuildCache(handle, self.whole))
+
+    def same(self, found: Found) -> bool:
+        """Whether it is still there and still says the same."""
+        try:
+            name = plain(found.element.CurrentName)
+            if found.kind in ("field", "password"):
+                name = name or found.element.CurrentAutomationId or "text"
+            return name == found.label and bool(self.walker.GetParentElement(found.element))
+        except Exception:
+            return False
 
     def control(self, found: Found):
         return self.make.CreateControlFromElement(found.element)
@@ -97,7 +166,7 @@ class Reader:
         root = self.windows.ElementFromHandle(handle)
         view, box = View(plain(root.CurrentName, 300)), root.CurrentBoundingRectangle
         frame = (box.left, box.top, box.right, box.bottom)
-        browser = program.lower().removesuffix(".exe") in BROWSERS
+        view.browser = program.lower().removesuffix(".exe") in BROWSERS
         for other in popups(handle):  # open menus and dialogs come first
             try:
                 self._add(view, self._all(self.windows.ElementFromHandle(other), self.seen), None)
@@ -105,7 +174,7 @@ class Reader:
                 continue
         self._add(view, self._all(root, self.usable if hidden else self.seen),
                   None if hidden else frame)
-        if browser:
+        if view.browser:
             self._sort_out(view)
         else:
             for item in view.items:
@@ -158,6 +227,20 @@ class Reader:
                 item.box[2] <= page[2] + 20)
             item.minor = not on_page and not OF_A_BROWSER.search(item.label) and (
                 item.kind not in ("menu", "tab"))
+
+
+def _impatient(client):
+    """A program that hangs is given up after 6 seconds instead of 20."""
+    try:
+        from comtypes.client import CreateObject
+
+        windows = CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}",
+                               interface=client.UIAutomationCore.IUIAutomation2)
+        windows.ConnectionTimeout, windows.TransactionTimeout = 2000, 6000
+        client.IUIAutomation, client.ViewWalker = windows, windows.RawViewWalker
+    except Exception:  # before Windows 8
+        pass
+    return client.IUIAutomation
 
 
 def _state(element, kind: str) -> str:

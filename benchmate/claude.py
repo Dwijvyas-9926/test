@@ -59,6 +59,7 @@ class ClaudeAgent(Agent):
     def ask(self, text: str) -> str:
         self.stop.clear()
         self.done.clear()
+        self.lasting = True
         start = len(self.messages)
         self._unfinished = False
         self.messages.append({"role": "user", "content": self.stamped(text)})
