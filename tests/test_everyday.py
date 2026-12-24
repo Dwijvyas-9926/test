@@ -98,6 +98,8 @@ def doing(home, patch):
     patch(brain, "clipboard_text", lambda: "copied words")
     patch(brain, "new_mail", note("mail"))
     patch(brain, "_think", lambda task, text: did.append("AI") or "Hm.")
+    patch(brain, "research", lambda *given: did.append(
+        " ".join(str(g) for g in ("research", *given) if g)) or "A report")
     patch(brain, "ask_ai", lambda prompt: did.append("compose") or "a text")
 
     def say(text):

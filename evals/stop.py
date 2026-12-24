@@ -70,7 +70,8 @@ def main():
     folder = speed.home / "Documents"
     (folder / "Parts").mkdir(parents=True)
     with (folder / "movie.bin").open("wb") as movie:
-        movie.truncate(6 * 2**30)
+        for _ in range(48):
+            movie.write(os.urandom(2**20) * 64)
     brain = Brain(Config(folders=[str(folder)], model="pretend",
                          url=f"http://127.0.0.1:{server.server_port}/v1"), front_end)
     brain.index.refresh()
@@ -95,18 +96,19 @@ def main():
             check(f"  and nothing goes on afterwards: {name}", not still())
 
     stop_it("the AI says nothing", "tell me a story", 1.5)
+    web.clean = lambda url: url  # the slow website is on this laptop
     real, web._engine = web._engine, lambda *given: time.sleep(30) or []
     stop_it("search engines that do not answer", "look it up please", 1.5,
             ("web_search", {"query": "drone frames"}))
     web._engine = real
     stop_it("a website that does not answer", "read that page please", 1.5,
             ("read_web_page", {"url": f"{speed.SHOP}/never"}))
-    stop_it("a command that runs for a minute", "run it please", 3,
+    stop_it("a command that runs for a minute", "ping my own laptop please", 3,
             ("run_command", {"command": "ping -n 60 127.0.0.1"}),
             still=lambda: b"PING.EXE" in subprocess.run(
                 ["tasklist"], capture_output=True, check=False).stdout)
     copy = folder / "Parts" / "movie.bin"
-    stop_it("copying 6 GB", "copy it please", 0.6, ("move_files", {
+    stop_it("copying 3 GB", "make a copy of that movie please", 0.4, ("move_files", {
         "moves": [{"source": str(folder / "movie.bin"), "destination": str(copy)}],
         "copy": True}),
         still=copy.exists)

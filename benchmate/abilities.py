@@ -17,7 +17,6 @@ from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
 from .fusion import FORMATS
 from .links import app_name
 from .mail import MailError
-from .research import research
 from .schedule import ScheduleError
 from .steps import GRAMMAR, Step, do, parse_all
 from .system import ControlError, NeedsYou, Several
@@ -79,11 +78,8 @@ def build(brain: Brain) -> list[Tool]:
         more = f"\n[Part {part} of {len(pieces)}]" if len(pieces) > 1 else ""
         return f"{page.title}\n{page.url}\n\n{pieces[part - 1]}{more}"
 
-    def do_research(topic):
-        return research(
-            topic, web, brain.ask_ai, brain.config.output_dir / "Research",
-            brain.step, brain.stopped,
-        )
+    def do_research(topic, words=0, file=""):
+        return brain.research(topic, words, file)
 
     def plan_tables(url, path):
         target = policy.check_change(path)
@@ -590,9 +586,13 @@ def build(brain: Brain) -> list[Tool]:
         ),
         simple(
             "research",
-            "Research a topic properly: searches, reads several sources, compares them and saves "
-            "a report. Takes minutes. Use for comparisons, decisions and 'research X'.",
-            {"topic": TEXT}, ["topic"], do_research, "web", True,
+            "Research a topic on the web and write a report with sources: searches, reads several "
+            "pages and compares them. Use for 'research X', comparisons and any report about "
+            "something that is not in the user's files. It also makes and opens the file.",
+            {"topic": TEXT, "words": {"type": "integer", "description": "If they said how long."},
+             "file": {"type": "string", "enum": ["", "word", "pdf"],
+                      "description": "If they want it as a document."}},
+            ["topic"], do_research, "web", True,
         ),
         Tool(
             "save_web_tables", "Collect the tables on a web page into spreadsheet (.csv) files.",

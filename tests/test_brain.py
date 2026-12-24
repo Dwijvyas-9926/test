@@ -172,10 +172,10 @@ def test_wrong_path_gets_the_right_one_back(make_brain, ai, home):
 
 
 def test_research_report_is_shown_as_written(make_brain, ai, monkeypatch):
-    monkeypatch.setattr("benchmate.abilities.research", lambda *given: "Report [1]\nSources")
     brain = make_brain()
+    monkeypatch.setattr(brain, "research", lambda *given: "Report [1]\nSources")
     ai.replies.append([("research", {"topic": "IMU"})])
-    assert brain.run("research IMU") == ("reply", "Report [1]\nSources")
+    assert brain.run("compare the best IMU") == ("reply", "Report [1]\nSources")
 
 
 def test_invented_days_are_ignored(make_brain, ai):

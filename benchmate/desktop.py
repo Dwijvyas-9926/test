@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from difflib import get_close_matches
 from pathlib import Path
+from typing import NamedTuple
 
 from . import clips, reading, seeing, stopping, system
 from .chats import Message, Piece, messages
@@ -96,6 +97,11 @@ def key_string(keys: str) -> str:
     return out
 
 
+def _value(control):
+    """What a field holds, and the way to change it. None if a program has no such thing."""
+    return control.GetPattern(10002)
+
+
 def lasting_name(control, name: str) -> str:
     """What a row will still be called tomorrow: without its last message, time or size."""
     first = _first_text(control)
@@ -117,6 +123,12 @@ def _first_text(control) -> str:
     return ""
 
 
+class Patience(NamedTuple):
+    """What may come of a step."""
+    most: float  # seconds until the window shows a reaction, if it does at all
+    leaves: bool = False  # it leads to another page
+
+
 class _Place:
     """Where one task is working, so tasks running side by side don't mix up their windows."""
 
@@ -127,6 +139,7 @@ class _Place:
         self.at = 0.0  # and when that was
         self.quiet = False  # leave the user's window in front
         self.borrowed = 0  # the window to give back when a step needed the front after all
+        self.blind: set[int] = set()  # browser windows that do not tell what is on the page
 
 
 class _Hands:
@@ -280,10 +293,12 @@ class Desktop:
     # look=False: nobody needs to know what the window shows now.
 
     def click(self, number: int, look: bool = True) -> str:
-        return self._after(lambda ui: self._click(ui, self.numbered(number)), look)
+        found = self.numbered(number)
+        return self._after(lambda ui: self._click(ui, found), look)
 
     def type(self, number: int, text: str, enter: bool, look: bool = True) -> str:
-        return self._after(lambda ui: self._type(ui, self.numbered(number), text, enter), look)
+        found = self.numbered(number)
+        return self._after(lambda ui: self._type(ui, found, text, enter), look)
 
     def press(self, keys: str, look: bool = True) -> str:
         key_string(keys)
@@ -298,8 +313,7 @@ class Desktop:
                 act(ui)
                 return ""
             before = self._before(ui)
-            most = act(ui)
-            return self._describe(ui, self._settle(ui, before, most))
+            return self._describe(ui, self._settle(ui, before, act(ui)))
         return self._call(job)
 
     # Several steps, from the AI or something it learnt
@@ -328,19 +342,19 @@ class Desktop:
         def job(ui):
             if step.kind == "wait":
                 return self._wait(ui, step)
-            before, most = self._before(ui), 0.0
+            before = self._before(ui)
             if step.kind == "press":
-                most = self._press(ui, step.what)
+                patience = self._press(ui, step.what)
             elif step.kind == "scroll":
                 for _ in range(step.times):
-                    most = self._scroll(ui, step.what != "up")
+                    patience = self._scroll(ui, step.what != "up")
             elif step.kind == "type" and found is None:
-                most = self._type_here(ui, step.text, step.enter)
+                patience = self._type_here(ui, step.text, step.enter)
             elif step.kind == "type":
-                most = self._type(ui, found, step.text, step.enter)
+                patience = self._type(ui, found, step.text, step.enter)
             else:
-                most = self._click(ui, found, step.kind)
-            self._settle(ui, before, most)
+                patience = self._click(ui, found, step.kind)
+            self._settle(ui, before, patience)
         self._call(job, 90)
 
     def shown(self) -> str:
@@ -415,7 +429,7 @@ class Desktop:
             stopping.check()
             ui.SendKeys(key_string(keys), waitTime=0)
             dialog, name = self._file_dialog(ui)
-            name.GetValuePattern().SetValue(str(file), waitTime=0)
+            _value(name).SetValue(str(file), waitTime=0)
             stopping.check()
             name.SendKeys("{Enter}", waitTime=0)
             end = time.monotonic() + 12
@@ -556,7 +570,7 @@ class Desktop:
                 if more:
                     before = self._view.mark()
                     self._activate(ui, more[-1])
-                    self._settle(ui, before, 1.5)
+                    self._settle(ui, before, Patience(1.5))
                     found = self._messages(ui, title)
             return title, found
         return self._call(job)
@@ -570,7 +584,7 @@ class Desktop:
             seen = []
             with contextlib.suppress(Exception), self._unseen():
                 box = self._control(ui, self._field(ui, r"search", 0))
-                box.GetValuePattern().SetValue(person, waitTime=0)
+                _value(box).SetValue(person, waitTime=0)
                 seen = self._found_chats(ui, person)
             rows = self._one_chat(seen, person, exact)
         for row in rows[:1]:
@@ -615,7 +629,7 @@ class Desktop:
             if self.quiet:
                 system.show_behind(window[0])
             field = self._control(ui, self._writing_place(ui))
-            pattern = field.GetValuePattern()
+            pattern = _value(field)
             before = (pattern.Value or "").strip() if pattern else ""
             if plain(before) in ("", plain(field.Name or "")):
                 before = ""  # only the grey hint
@@ -672,7 +686,7 @@ class Desktop:
                 self._paste(ui, box, text)
                 stopping.check()
                 box.SendKeys("{Enter}", waitTime=0)
-                pattern, wanted = box.GetValuePattern(), " ".join(text.split())
+                pattern, wanted = _value(box), " ".join(text.split())
                 if pattern and not self._until(lambda: " ".join(
                         (pattern.Value or "").split()) != wanted, 4):
                     raise ControlError("The message is written but was not sent. Please look.")
@@ -728,7 +742,7 @@ class Desktop:
         with clips.borrowed(text):
             control.SetFocus()
             control.SendKeys("{Ctrl}a{Ctrl}v", waitTime=0.05)
-            pattern, wanted = control.GetValuePattern(), " ".join(text.split())
+            pattern, wanted = _value(control), " ".join(text.split())
             # The old clipboard may only come back when the program has taken this one.
             if not pattern or not self._until(lambda: " ".join(
                     (pattern.Value or "").split()) == wanted, 0.6):
@@ -793,11 +807,15 @@ class Desktop:
         place.items, place.at = place.view.items, time.monotonic()
         return place.view
 
-    def _before(self, ui) -> int:
+    def _before(self, ui) -> View:
         """What it shows before a step, to know when it has reacted."""
         place = self._place()
         fresh = place.view and time.monotonic() - place.at < 0.4
-        return (place.view if fresh else self._see(ui)).mark()
+        return place.view if fresh else self._see(ui)
+
+    def _coming(self, view: View) -> bool:
+        """Whether a page should show up in this browser window any moment."""
+        return view.empty() and self._window[0] not in self._place().blind
 
     def _arrive(self, ui) -> View:
         """A window that just opened, or a browser with a page that is still on its way."""
@@ -805,29 +823,33 @@ class Desktop:
         while True:
             view = self._see(ui)
             mark, waited = view.mark(), time.monotonic() - begin
-            full = not view.empty() and len(view.items) + len(view.texts) > 3
-            if full and (mark == last or waited < 0.02 or not self._in_browser()):
+            coming = self._coming(view)
+            full = not coming and len(view.items) + len(view.texts) > 3
+            if full and (mark == last or not self._in_browser()):
                 return view
-            if waited > (3 if view.empty() else 0.6):
+            if waited > (5 if coming else 0.6):
+                if coming:
+                    self._place().blind.add(self._window[0])
                 return view
             last = mark
             stopping.sleep(0.06)
 
-    def _settle(self, ui, before: int, most: float) -> View:
-        """Look until the window has reacted and stands still again.
-
-        most: seconds to wait for something that perhaps does not change anything.
-        """
+    def _settle(self, ui, before: View, patience: Patience) -> View:
+        """Look until the window has reacted and stands still again."""
         begin, last, changed = time.monotonic(), 0, False
+        mark_before, most = before.mark(), patience.most
         while True:
             stopping.sleep(0.04)
             view = self._see(ui)
             mark, waited = view.mark(), time.monotonic() - begin
-            changed = changed or mark != before
-            if changed and mark == last and not view.empty():
+            changed = changed or mark != mark_before
+            coming = self._coming(view) or (
+                patience.leaves and waited < most
+                and (view.title, view.address) == (before.title, before.address))
+            if changed and mark == last and not coming:
                 return view
             # A page that never stands still, such as one with a clock, has to do as it is.
-            if waited > (LOADING if view.empty() else most + 1.5 if changed else most):
+            if waited > (LOADING if coming else most + 1.5 if changed else most):
                 return view
             last = mark
 
@@ -875,16 +897,24 @@ class Desktop:
 
     # The steps themselves. Each returns how long the window may take to show a reaction.
 
-    def _patience(self, found: Found | None = None, enter: bool = False) -> float:
+    def _patience(self, found: Found | None = None, enter: bool = False) -> Patience:
         if self._in_browser():
-            return 4 if enter or found and found.kind == "link" else 1.2
-        return 1.5 if enter or found and found.kind == "menu" else 0.7
+            here = self._view.address.split("#")[0] if self._view else ""
+            if found and found.goes.startswith("http") and found.goes.split("#")[0] != here:
+                return Patience(5, True)
+            return Patience(4 if enter else 1.2)
+        return Patience(1.5 if enter or found and found.kind == "menu" else 0.7)
 
-    def _click(self, ui, found: Found, how: str = "click") -> float:
+    def _click(self, ui, found: Found, how: str = "click") -> Patience:
         found = self._now(ui, found)
         stopping.check()
         if how == "click":
-            self._activate(ui, found)
+            try:
+                self._activate(ui, found)
+            except Exception as error:
+                if not _gone(error):
+                    raise
+                self._activate(ui, self._again(ui, found))
         else:
             self._front(ui)
             left, top, right, bottom = self._in_sight(ui, found).box
@@ -896,15 +926,32 @@ class Desktop:
                 ui.Click(*place, waitTime=0)
         return self._patience(found, how == "double")
 
-    def _type(self, ui, found: Found, text: str, enter: bool) -> float:
+    def _type(self, ui, found: Found, text: str, enter: bool) -> Patience:
         found = self._now(ui, found)
+        try:
+            self._fill(ui, found, text)
+        except Exception as error:
+            if not _gone(error):
+                raise
+            found = self._again(ui, found)  # pages are often built twice
+            self._fill(ui, found, text)
+        if enter:
+            stopping.check()
+            self._front(ui)
+            if self.quiet and found.kind != "seen":
+                self._control(ui, found).SetFocus()
+            ui.SendKeys("{Enter}", waitTime=0)
+        return self._patience(None, enter)
+
+    def _fill(self, ui, found: Found, text: str) -> None:
         if found.kind == "password":
             raise ControlError("Passwords are for you to type.")
         stopping.check()
         if found.kind == "seen":
             self._activate(ui, found)
             stopping.sleep(0.15)
-            return self._type_here(ui, text, enter)
+            self._type_here(ui, text, False)
+            return
         control = self._control(ui, found)
         if control.IsPassword:
             raise ControlError("Passwords are for you to type.")
@@ -917,17 +964,13 @@ class Desktop:
             pattern.SetValue(text, waitTime=0)
         done = direct and self._until(
             lambda: " ".join((pattern.Value or "").split()) == wanted, 0.25)
-        if self.quiet and (enter or not done):
-            self._front(ui)
-            control.SetFocus()
         if not done:  # many programs ignore the direct way, so paste as a person would
+            if self.quiet:
+                self._front(ui)
+                control.SetFocus()
             self._paste(ui, control, text)
-        if enter:
-            stopping.check()
-            control.SendKeys("{Enter}", waitTime=0)
-        return self._patience(found, enter)
 
-    def _type_here(self, ui, text: str, enter: bool) -> float:
+    def _type_here(self, ui, text: str, enter: bool) -> Patience:
         """Where the cursor is."""
         self._front(ui)
         control = ui.GetFocusedControl()
@@ -941,13 +984,13 @@ class Desktop:
             ui.SendKeys("{Enter}", waitTime=0)
         return self._patience(enter=enter)
 
-    def _press(self, ui, keys: str) -> float:
+    def _press(self, ui, keys: str) -> Patience:
         self._front(ui)
         stopping.check()
         ui.SendKeys(key_string(keys), waitTime=0)
         return self._patience(enter="enter" in keys.lower())
 
-    def _scroll(self, ui, down: bool) -> float:
+    def _scroll(self, ui, down: bool) -> Patience:
         self._front(ui)
         left, top, right, bottom = (
             self._view and self._view.page or system.area_of(self._window[0]))
@@ -956,7 +999,7 @@ class Desktop:
         ui.SetCursorPos((left + right) // 2, (top + bottom) // 2)
         (ui.WheelDown if down else ui.WheelUp)(wheelTimes=6, interval=0.01, waitTime=0.05)
         ui.SetCursorPos(*mouse)
-        return 0.6
+        return Patience(0.6)
 
     def _activate(self, ui, found: Found) -> None:
         if found.kind == "seen":  # text that was read from the screen
@@ -1008,12 +1051,16 @@ class Desktop:
                 if now.kind == "seen" and now.label == found.label and _near(now.box, before):
                     return now
             raise ControlError("The window changed in the meantime. Look at it again.")
-        if self._reader(ui).same(found):
-            return found
-        same = [i for i in self._see(ui).items if (i.kind, i.label) == (found.kind, found.label)]
-        close = [i for i in same if _near(i.box, found.box)]
-        if len(same) == 1 or close:
-            return (close or same)[0]
+        return found if self._reader(ui).same(found) else self._again(ui, found)
+
+    def _again(self, ui, found: Found) -> Found:
+        """The same thing after the window was drawn anew."""
+        for hidden in (False, True):
+            same = [i for i in self._see(ui, hidden).items
+                    if (i.kind, i.label) == (found.kind, found.label)]
+            close = [i for i in same if _near(i.box, found.box)]
+            if len(same) == 1 or close:
+                return (close or same)[0]
         raise ControlError("The window changed in the meantime. Look at it again.")
 
     @contextlib.contextmanager
@@ -1060,6 +1107,12 @@ class Desktop:
         where = f"\nPAGE: {view.address[:200]}" if view.address else ""
         return (f"WINDOW: {view.title}{where}\n\nCAN USE:\n{numbered or 'nothing found'}\n\n"
                 f"TEXT:\n{text}")
+
+
+def _gone(error: Exception) -> bool:
+    """Whether Windows says that the thing is not there any more."""
+    return getattr(error, "hresult", 0) == -2147220991 or (
+        bool(error.args) and error.args[0] == -2147220991)
 
 
 def _near(one: tuple, other: tuple) -> bool:

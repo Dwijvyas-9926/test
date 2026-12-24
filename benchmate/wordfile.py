@@ -71,8 +71,25 @@ def _plain(text: str) -> str:
 
 def _rich(paragraph, text: str) -> None:
     for i, part in enumerate(re.split(r"\*\*(.+?)\*\*", text)):
-        if part:
-            paragraph.add_run(part.replace("`", "")).bold = bool(i % 2)
+        for piece in re.split(r"(https?://\S+)", part):
+            if piece.startswith("http"):
+                _link(paragraph, piece)
+            elif piece:
+                paragraph.add_run(piece.replace("`", "")).bold = bool(i % 2)
+
+
+def _link(paragraph, url: str) -> None:
+    from docx.opc.constants import RELATIONSHIP_TYPE
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import RGBColor
+
+    run = paragraph.add_run(url)
+    run.underline, run.font.color.rgb = True, RGBColor(0x05, 0x63, 0xC1)
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, True))
+    run._r.addprevious(link)
+    link.append(run._r)
 
 
 def blank(path: Path, text: str = "") -> None:
@@ -111,7 +128,8 @@ def as_page(path: Path) -> str:
                            + "</tr>" for row in block.rows)
             out.append(f"<table>{rows}</table>")
             continue
-        inside = "".join(_run(run, document) for run in block.runs)
+        inside = "".join(_run(run, document) for part in block.iter_inner_content()
+                         for run in getattr(part, "runs", [part]))
         if kind:
             out.append(f"<li>{inside}</li>")
         elif name == "Title":

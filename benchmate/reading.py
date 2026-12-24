@@ -42,6 +42,7 @@ class Found:
     holds: str = ""  # what is written in a field
     state: str = ""  # on, off, selected, open
     minor: bool = False  # part of the frame or the browser, not of what the window shows
+    goes: str = ""  # the address a link leads to
 
     def says(self) -> str:
         """What a field already contains, so the AI can check its own typing, or if it is on."""
@@ -69,8 +70,10 @@ class View:
 
     def empty(self) -> bool:
         """A browser whose page has not come yet."""
-        left, top, right, bottom = self.page or (0, 0, 0, 0)
-        return self.browser and not any(
+        if not self.browser or not self.page:
+            return self.browser
+        left, top, right, bottom = self.page
+        return not any(
             left <= box[0] and top <= box[1] and box[3] <= bottom + 2000
             for box in (*(i.box for i in self.items), *(b for _, b in self.texts)))
 
@@ -198,7 +201,7 @@ class Reader:
                     continue
                 if not element.CachedIsEnabled:
                     continue
-                sort, holds, state = KINDS[kind], "", ""
+                sort, holds = KINDS[kind], ""
                 if sort == "field":
                     name = name or element.CachedAutomationId or "text"
                     if element.CachedIsPassword:
@@ -214,8 +217,9 @@ class Reader:
                         continue
                 elif not name:
                     continue
-                state = _state(element, sort)
-                view.items.append(Found(sort, name, box, element, plain(holds, 200), state))
+                goes = str(element.GetCachedPropertyValue(VALUE) or "") if kind == LINK else ""
+                view.items.append(Found(sort, name, box, element, plain(holds, 200),
+                                        _state(element, sort), False, goes))
             except Exception:  # controls disappear while we look at them
                 continue
 

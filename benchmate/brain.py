@@ -954,6 +954,20 @@ class Brain:
         done = editing.edit_pdf(action, files, target, pages)
         return done + (self.show_made(target) if target.exists() and action != "split" else "")
 
+    def research(self, topic: str, words: int = 0, file: str = "") -> str:
+        """A report about something, from the web. file: "word" or "pdf" if it should be opened."""
+        from . import research
+        space = 9000 if self.config.provider in ("local", "groq") else 30_000
+        title, report = research.research(
+            topic, self.web, self.ask_ai, self.step, space, max(0, words))
+        path = research.save(title, report, self.config.output_dir / "Research", file or "word")
+        if not file:
+            self.just_made(path)
+            return f"{title}\n\n{report}\n\nSaved {path}"
+        text, sources = report.rsplit("\n## Sources\n", 1)
+        return (f"The report \"{title}\" is ready: {len(text.split())} words from "
+                f"{len(sources.splitlines())} sources.\n{path}" + self.show_made(path))
+
     def show_made(self, path: Path) -> str:
         """Open a file that was just made. Returns what to add to the answer if that cannot be."""
         self.just_made(path)

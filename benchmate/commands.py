@@ -197,7 +197,7 @@ def _find(brain, text: str) -> Callable[[], str] | None:
     whole = re.sub(r"^((?:in|into|on) (?:the |my )?[\w+]+(?: [\w+]+)?), ", r"\1 ", text, flags=re.I)
     whole = re.sub(r" (?:which|that) is (?:already |currently )?open(?:ed)?(?: (?:right )?now)?",
                    "", whole, flags=re.I)  # "the Notepad which is open" is Notepad
-    if job := _single(brain, whole):
+    if job := _research(brain, whole) or _single(brain, whole):
         return lambda: brain.track(job())
     parts = re.split(r",? (?:and then|then|and also|and) |[,;] ", whole)
     if not 1 < len(parts) <= 6:
@@ -651,6 +651,64 @@ def _search(brain, text: str) -> Callable[[], str] | None:
         where = "Google Maps" if "maps" in site else NAMED.get(site, site.capitalize())
         return f"Here is \"{words}\" on {where}."
     return run
+
+
+OWN = re.compile(  # then it is about something of the user's, not about something on the web
+    r"\b(?:my|our|this|these|that|those|it|its|today|yesterday|meeting|files?|folder|project"
+    r"|e-?mails?|chat|screen|clipboard|journal|log)\b|\.\w{2,4}\b", re.I)
+_SIZE = (r"(?: (?:an?|the|one|some|short|brief|small|detailed|simple|nice|proper|complete|full"
+         r"|quick|good|long|professional|comparison|word|pdf|of|about|around))*"
+         r"(?: (?P<words{0}>\d{{2,4}})[ -]?words?| (?P<pages{0}>\d|one|two|three|half a)"
+         r"[ -]?pages?)?"
+         r"(?: (?:short|brief|detailed|long))?"
+         r"(?P<report{0}> (?:research )?(?:report|summary|document|essay|write-?up|paper"
+         r"|overview|doc|notes?|file))?"
+         r"(?: (?:of|in|with) (?:about |around )?(?P<more{0}>\d{{2,4}}) words?)?"
+         r"(?: (?:on|about|of|from|for) (?:it|this|that|them|these|the results?))?")
+_FILE = (r"(?P<file{0}> (?:in|on|as|into|using|with)(?: (?:an?|the|my|ms|microsoft|format of))*"
+         r" (?P<kind{0}>word|pdf)(?: (?:file|document|doc|format|app))?)?")
+_MAKE = (r"(?:prepare|make|write|create|give|draft|compile|generate|put|save|summari[sz]e|form)"
+         r"(?: (?:me|it|them|that|up|together|the results?|the findings?))*(?: (?:as|in|into|on))?")
+_LOOK = (r"(?:(?:do|carry out|conduct) (?:an? |some )?)?(?:web |internet |online |deep )?"
+         r"(?:rese?a?rch|resarch|search|look|find|google|investigate|study|gather|collect)"
+         r"(?: (?:up|out|information|info|data|details|the web|the internet|online|and (?:find"
+         r"|analy[sz]e|study)))*(?: (?:on|about|for|into|regarding|of))?")
+RESEARCHES = [re.compile(p, re.I) for p in (
+    rf"{_LOOK} (?P<topic>.+?)(?:,| and| then| also| to)+ {_MAKE}{_SIZE.format('')}"
+    + _FILE.format(""),
+    rf"{_MAKE}{_SIZE.format('')}{_FILE.format('')} (?:on|about|of|regarding|for|after researching)"
+    rf" (?P<topic>.+?){_FILE.format('2')}",
+    r"(?:(?:do|carry out|conduct) (?:an? |some )?)?(?:web |deep |proper )?(?:rese?a?rch|resarch)"
+    r"(?: (?:on|about|into|for|regarding))? (?P<topic>(?!papers?\b|and\b).+)",
+)]
+
+
+def _research(brain, text: str) -> Callable[[], str] | None:
+    """"search X and prepare a 100 word report in Word" is one job, from the search to the file."""
+    for number, pattern in enumerate(RESEARCHES):
+        if not (m := pattern.fullmatch(text)):
+            continue
+        found = m.groupdict()
+        topic = re.sub(r"^(?:me |the topic (?:of )?|the web for |online for )+", "",
+                       found["topic"], flags=re.I)
+        report = (found.get("report") or "").lower().split()
+        pages = {"one": 1, "two": 2, "three": 3, "half a": 0.5}.get(found.get("pages"),
+                                                                     found.get("pages"))
+        words = found.get("words") or found.get("more") or 400 * float(pages or 0)
+        made = re.search(r" (word|pdf) (?:report|document|file)\b", text, re.I)
+        kind = (found.get("kind") or found.get("kind2") or made and made[1] or "").lower()
+        if number < 2 and not (report or words) or OWN.search(topic) or len(topic) < 3 or (
+                AND_THEN.search(topic)):
+            continue
+        if re.match(r"(?:find|look for) (?!information|info |data |details)", text, re.I) and (
+                report[-1:] in (["summary"], ["notes"]) or brain.index.closest(topic)):
+            continue  # "find the physics notes and make a summary"
+        # "write a summary of the lecture", "a report on the experiment"
+        if number == 1 and (report[-1:] != ["report"]
+                            or re.fullmatch(r"the \S+(?: \S+)?", topic)):
+            continue
+        return lambda: brain.research(topic, int(words), kind)
+    return None
 
 
 def _voice(brain, m):

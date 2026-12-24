@@ -7,9 +7,8 @@ import time
 
 import pytest
 
-from benchmate import mail, schedule, serialport, sites, web
+from benchmate import mail, research, schedule, serialport, sites, web
 from benchmate.project import Project
-from benchmate.research import research
 from benchmate.web import Web, WebError
 
 
@@ -145,25 +144,74 @@ def test_tables_are_safe_in_excel(server, open_network, tmp_path):
     assert text.splitlines() == ["Part,Price", "'=HYPERLINK(1),-5.2"]
 
 
-def test_research_report_has_numbered_sources(monkeypatch, tmp_path):
+PAGE = """Frames for drones come in several shapes, and each one flies differently.
+
+X frames have a motor at each corner. They weigh 90 to 120 grams at 5 inches and turn fast.
+
+This site uses cookies. Subscribe to our newsletter for more offers and news every week.
+
+H frames have more room for the battery. They weigh 150 grams and are slower to turn.
+"""
+
+
+@pytest.fixture
+def found_online(monkeypatch):
+    """A search with nine results on eight sites. Some are slow, broken or empty."""
     reader = Web()
-    found = [{"title": f"T{i}", "url": f"https://s{i}.com/x", "text": ""} for i in range(3)]
-    monkeypatch.setattr(reader, "search", lambda query: found)
+    names = ["fast.com", "broken.com", "fast.com", "never.com", "b.com", "empty.com", "c.com",
+             "d.com", "e.com"]
+    monkeypatch.setattr(reader, "search", lambda query, limit: [
+        {"title": n, "url": f"https://{n}/{i}", "text": f"What the search showed of {n}, " * 4}
+        for i, n in enumerate(names)])
 
     def read(url):
-        if "s1" in url:
+        if "never" in url:
+            time.sleep(20)
+        if "broken" in url:
             raise WebError("down")
-        return web.Page(url, url, "word " * 100)
+        time.sleep(0.2)
+        return web.Page(url, f"Page {url}", "" if "empty" in url else PAGE)
     monkeypatch.setattr(reader, "read", read)
+    return reader
+
+
+def test_research_reads_pages_together_and_asks_the_ai_once(found_online, monkeypatch):
     prompts = []
 
     def ask(prompt):
         prompts.append(prompt)
-        return "The answer [1]." if "Write a clear answer" in prompt else "a fact"
-    report = research("best IMU?", reader, ask, tmp_path)
-    assert "[2] https://s2.com/x" in report and "s1.com" not in report
-    assert len(prompts) == 4  # queries, two pages, report
-    assert "best IMU" in next(tmp_path.glob("*.md")).name
+        return "# Shapes of drone frames\n\nX frames are lighter [1]."
+    monkeypatch.setattr(research, "ENOUGH", 0.8)
+    began = time.monotonic()
+    title, report = research.research("diffrent shapes of drone frames", found_online, ask)
+    assert time.monotonic() - began < 2 and len(prompts) == 1
+    assert title == "Shapes of drone frames" and report.startswith("X frames are lighter [1].")
+    assert "[1] Page https://fast.com/0: https://fast.com/0" in report
+    assert report.count("fast.com/") == 2 and "never" not in report  # one page of each site
+    assert "90 to 120 grams" in prompts[0] and len(prompts[0]) < 10_000
+
+
+def test_passages_that_say_nothing_are_left_out():
+    page = web.Page("u", "t", PAGE + "\n" + "Nothing to do with it at all. " * 200)
+    picked = research.pick("drone frame weight", [page], 600)[0]
+    assert "90 to 120 grams" in picked and len(picked) <= 600
+
+
+def test_research_goes_on_with_what_the_search_showed(found_online, monkeypatch):
+    monkeypatch.setattr(found_online, "read", lambda url: web.Page(url, url, ""))
+    title, report = research.research("drone frames", found_online, lambda prompt: "Text [1].")
+    assert title == "Drone frames" and "https://fast.com/0" in report
+
+
+def test_a_report_with_links_for_word(tmp_path):
+    path = research.save("Drone frames: X/H", "Text [1].\n\n## Sources\n[1] T: https://a.com/b",
+                         tmp_path / "Research")
+    assert path.name == "Drone frames XH.docx"
+    from docx import Document
+
+    from benchmate import wordfile
+    links = [link.address for p in Document(str(path)).paragraphs for link in p.hyperlinks]
+    assert links == ["https://a.com/b"] and "https://a.com/b" in wordfile.as_page(path)
 
 
 def test_website_check(server, open_network, monkeypatch):
