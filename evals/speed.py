@@ -119,7 +119,7 @@ def main():
     step("notepad", "type into it",
          lambda: desktop.type(desktop.named("text editor"), "The frame weighs 200 grams", False),
          "200 grams")
-    step("notepad", "open the File menu", click("file"), "Save as")
+    step("notepad", "open the File menu", click("file"), "Save As")
     step("notepad", "close it again", lambda: desktop.press("esc"))
 
     os.startfile("ms-settings:about")

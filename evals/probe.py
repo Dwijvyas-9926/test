@@ -18,7 +18,7 @@ def timed(what, job, times=3):
     print(f"  {statistics.median(took)*1000:8.0f} ms  {what}: {out}", flush=True)
 
 def methods(ui, handle):
-    cl = ui._AutomationClient.instance(); a, core = cl.IUIAutomation, cl.UIAutomationCore
+    cl = ui.uiautomation._AutomationClient.instance(); a, core = cl.IUIAutomation, cl.UIAutomationCore
     def request(scope):
         r = a.CreateCacheRequest()
         for p in P.values(): r.AddProperty(p)
@@ -36,10 +36,10 @@ def methods(ui, handle):
                 off, on, name = k.CachedIsOffscreen, k.CachedIsEnabled, k.CachedName
                 b = k.CachedBoundingRectangle
                 shown = b.right > b.left and not off
-                if shown and on and name and ui.ControlTypeNames.get(k.CachedControlType) in USABLE: items += 1
+                if shown and on and name and ui.uiautomation.ControlTypeNames.get(k.CachedControlType) in USABLE: items += 1
                 if shown: waiting.append(k)
         return f"{items} items, {calls} calls, {seen} seen"
-    ids = [k for k, v in ui.ControlTypeNames.items() if v in USABLE or v == "TextControl"]
+    ids = [k for k, v in ui.uiautomation.ControlTypeNames.items() if v in USABLE or v == "TextControl"]
     def cond(only_seen=True):
         c = a.CreatePropertyCondition(30003, ids[0])
         for i in ids[1:]: c = a.CreateOrCondition(c, a.CreatePropertyCondition(30003, i))
