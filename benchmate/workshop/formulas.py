@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from . import sections
 from .quantities import (
     NONE,
     PREFIXES,
@@ -187,6 +188,9 @@ FORMULAS = [
        c="feed per tooth, mm", also="milling cnc"),
 ]
 AIR = 1.225
+SAME = {"load": "force", "weight": "force", "modulus": "young's modulus", "span": "length",
+        "elastic modulus": "young's modulus", "e modulus": "young's modulus", "rpm": "speed",
+        "deflection": "deflection", "bend": "deflection", "yield strength": "strength"}
 
 
 def named(name: str) -> Formula:
@@ -194,6 +198,10 @@ def named(name: str) -> Formula:
     wanted = _words(name)
     if not wanted:
         raise Unclear("Say which formula, such as cantilever deflection.")
+    if wanted <= {"beam", "deflection", "bending", "bend", "load", "end", "point"} and (
+            wanted & {"beam", "deflection"}) and "end" not in wanted:
+        raise Unclear("Which one: cantilever deflection (one end fixed, as an arm), or simply "
+                      "supported beam deflection (both ends rest on something)?")
     scores = []
     for formula in FORMULAS:
         title, more = _words(formula.name), _words(formula.also)
@@ -217,8 +225,9 @@ def _words(text: str) -> set[str]:
 def about(formula: Formula) -> str:
     letters = "\n".join(f"{letter}: {what}" + (f" ({pretty(unit)})" if unit else "")
                         for letter, (what, unit) in formula.letters.items())
-    return f"{formula.name[0].upper()}{formula.name[1:]}: {nice(formula.text)}\n{letters}" + (
-        f"\n{formula.note}" if formula.note else "")
+    return "\n".join(line for line in (
+        f"{formula.name[0].upper()}{formula.name[1:]}: {nice(formula.text)}", letters,
+        formula.note, sections.hint(formula)) if line)
 
 
 def nice(text: str) -> str:
@@ -229,7 +238,8 @@ def nice(text: str) -> str:
 def solve(name: str, values: dict[str, object]) -> str:
     """The letter that was left out, with the way there."""
     formula = named(name)
-    known, shown = {}, {}
+    values, known, sizes = sections.taken_out(formula, values)
+    shown = {letter: show(value, formula.letters[letter][1]) for letter, value in known.items()}
     for letter, given in values.items():
         letter = _letter(formula, str(letter))
         if given in (None, ""):
@@ -257,8 +267,8 @@ def solve(name: str, values: dict[str, object]) -> str:
     given = "\n".join(f"  {letter} = {shown[letter]}{_with_unit(formula, letter, shown[letter])}"
                       f"  ({formula.letters[letter][0]})" for letter in formula.letters
                       if letter in shown)
-    return (f"{wanted} = {said}  ({what})\n\n{formula.name[0].upper()}{formula.name[1:]}: "
-            f"{nice(formula.text)}\n{given}"
+    return (f"{wanted} = {said}  ({what}){sections.as_a_bar(formula, wanted, answer, sizes)}\n\n"
+            f"{formula.name[0].upper()}{formula.name[1:]}: {nice(formula.text)}\n{given}"
             + (f"\n{formula.note}" if formula.note else "")
             + (f"\nThat is {natural}." if unit and natural.split()[-1] != said.split()[-1]
                and answer.dims not in (NONE, RATE) and answer.value and _far(said) else ""))
@@ -272,9 +282,12 @@ def _far(said: str) -> bool:
 def _letter(formula: Formula, name: str) -> str:
     if name in formula.letters:
         return name
-    low = name.lower()
+    low = re.sub(r"[_\s]+", " ", name.lower().replace("youngs", "young's")).strip()
+    low = SAME.get(low, low)
     fits = [k for k, (what, _) in formula.letters.items()
             if k.lower() == low or low in what.lower()]
+    if not fits and low == "length" and "L" in formula.letters:
+        return "L"
     if len(fits) == 1:
         return fits[0]
     raise Unclear(f"There is no {name} in it.\n{about(formula)}")

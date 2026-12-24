@@ -90,6 +90,7 @@ class Agent:
     def run_tool(self, name: str, arguments) -> Result:
         if self.stop.is_set():
             return Result("The user stopped the task before this ran.", False, "stopped")
+        arguments = self.toolbox.tidied(name, arguments)
         self.on_step(describe(name, arguments))
         try:
             result = self.toolbox.execute(name, arguments, self.approve)

@@ -58,10 +58,10 @@ def build(brain: Brain) -> list[Tool]:
 
     def find_tool(need):
         """For an AI that is only shown some of the tools."""
-        from .chat import pick_tools
-        names = [n for n in pick_tools(brain.toolbox, need, most=10) if n != "find_tool"]
+        from .chat import CORE, in_short, pick_tools
+        names = [n for n in pick_tools(brain.toolbox, need, most=12) if n not in CORE]
         return "These can be used now:\n" + "\n".join(
-            f"{n}: {brain.toolbox.tools[n].description}" for n in names)
+            in_short(brain.toolbox.tools[n]) for n in names)
 
     # Web
 

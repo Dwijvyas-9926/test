@@ -353,3 +353,47 @@ def test_tools_for_the_ai(make_brain, home):
 ])
 def test_units_are_said_as_words(text, aloud):
     assert speakable(text) == aloud
+
+
+@pytest.mark.parametrize("name, values, expected", [
+    ("cantilever deflection", {"force": "5 N", "length": "30 cm", "width": "20 mm",
+                               "thickness": "5 mm", "material": "PLA"}, "d = 61.71 mm"),
+    ("cantilever deflection", {"load": "10 N", "L": "150 mm", "d": "1 mm", "material": "aluminium",
+                               "width": 20}, "With a width of 20 mm it has to be 4.61 mm thick."),
+    ("cantilever deflection", {"F": "10 N", "L": "150 mm", "d": "1 mm", "youngs_modulus": "69 GPa"},
+     "a square bar of 6.65 mm, or a round rod of 7.59 mm"),
+    ("cantilever bending stress", {"F": "50 N", "L": "200 mm", "diameter": "10 mm"}, "101.9 MPa"),
+    ("tensile stress", {"force": "1 kN", "outer diameter": "8 mm", "wall": "1 mm"}, "45.47 MPa"),
+    ("simply supported beam deflection", {"length": "1 m", "F": "100 N", "side": "20 mm",
+                                          "material": "steel"}, "d = 0.7"),
+])
+def test_a_beam_is_told_by_its_width_and_thickness(make_brain, name, values, expected):
+    asked = {"name": name, "values": values}
+    result = make_brain().toolbox.execute("formula", asked, lambda a: False)
+    assert result.ok and expected in result.text, result.text
+
+
+def test_which_beam_is_not_guessed():
+    with pytest.raises(Unclear, match="one end fixed.*both ends"):
+        formulas.solve("beam deflection", {"F": "5 N"})
+    with pytest.raises(Unclear, match="give the width and the height"):
+        formulas.solve("cantilever deflection", {"F": "5 N"})
+    with pytest.raises(Unclear, match="should be a length"):
+        formulas.solve("cantilever deflection", {"F": "5 N", "width": "3 kg"})
+
+
+def test_every_tool_takes_what_it_describes(make_brain):
+    from benchmate.chat import in_short
+    from benchmate.tools import validate
+
+    def example(schema):
+        if "enum" in schema:
+            return schema["enum"][0]
+        return {"string": "x", "integer": 1, "boolean": True,
+                "array": [example(schema["items"])] if "items" in schema else None,
+                "object": {k: example(v) for k, v in schema.get("properties", {}).items()} or {
+                    "any": "thing"}}[schema["type"]]
+    for tool in make_brain().toolbox.tools.values():
+        schema = tool.definition()["input_schema"]
+        validate({k: example(v) for k, v in tool.properties.items()}, schema)
+        assert in_short(tool).startswith(f"{tool.name}(")

@@ -169,7 +169,8 @@ def main():
         at = time.monotonic()
         out = real(self, body, on_text, stop)
         asked.append((len(json.dumps([body["messages"], body.get("tools")])) // 4,
-                      time.monotonic() - at, [c["function"]["name"] for c in out[1]]))
+                      time.monotonic() - at,
+                      [f'{c["function"]["name"]} {c["function"]["arguments"]}' for c in out[1]]))
         return out
     chat.ChatClient._answer = counted
     probe(options)
@@ -199,6 +200,8 @@ def main():
         print(f"{'PASS' if fine else 'FAIL'} {number:2} {took:6.1f}s  {request}\n"
               f"       asked {len(asked)} times, {sum(a[0] for a in asked)} tokens to read, "
               f"{sum(a[1] for a in asked):.1f}s", flush=True)
+        for size, seconds, calls in asked:
+            print(f"       {size} tokens, {seconds:.1f}s: {'; '.join(calls)[:500]}")
         for at, kind, value in events:
             if kind in ("step", "status", "reply", "error", "approval", "choice"):
                 value = getattr(value, "request", value)

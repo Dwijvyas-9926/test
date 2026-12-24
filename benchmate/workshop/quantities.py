@@ -200,7 +200,7 @@ def unit(name: str) -> tuple[float, Dims] | None:
 
 TOKEN = re.compile(
     r"\s*(?:(?P<number>(?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
-    r"|(?P<up>[⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(?P<name>[A-Za-zµμΩπ°%\"][A-Za-zµμΩρησεωτα]*(?:_?\w+)?)"
+    r"|(?P<up>[⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(?P<name>[A-Za-zµμΩπ°%\"][A-Za-zµμΩρησεωτα]*(?:_?[A-Za-z0-9]+)*)"
     r"|(?P<sign>\*\*|[-+*/^()×÷·⋅√,−]))")
 
 

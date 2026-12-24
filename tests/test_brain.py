@@ -217,3 +217,47 @@ def test_an_ai_that_says_nothing_has_done_nothing(make_brain, ai, answers, why):
     ai.replies.extend(answers)
     kind, said = make_brain().run("tell me something about gears that I can use")
     assert kind == "error" and why in said
+
+
+def test_the_ai_on_the_laptop_reads_the_same_few_tools_every_time(make_brain, ai):
+    """It remembers what it has read as long as that stays the same, and reading is slow."""
+    brain = make_brain()
+    ai.replies.append([("other_tool", {"tool": "todo", "input": {
+        "action": "add", "text": "glue the crack near the motor"}})])
+    ai.replies.append("It is on your list.")
+    kind, said = brain.run("I still have to glue the crack near the motor, so keep track of that")
+    assert (kind, said) == ("reply", "It is on your list.")
+    assert "glue the crack near the motor" in brain.companion.describe_todos().lower()
+    ai.replies.append("Fine.")
+    brain.run("what would you say about the shape of that arm then")
+    first, last = ai.seen[0], ai.seen[-1]
+    assert first["tools"] == last["tools"] and len(first["tools"]) < 16
+    assert "- todo(action: add|" in first["messages"][1]["content"]
+    assert first["messages"][1]["content"].endswith("so keep track of that")
+    assert last["messages"][:2] == first["messages"][:2]
+
+
+@pytest.mark.parametrize("given, name, inside", [
+    ({"tool": "remind", "input": {"when": "at 5"}}, "remind", {"when": "at 5"}),
+    ({"tool": "remind", "input": '{"when": "at 5"}'}, "remind", {"when": "at 5"}),
+    ({"tool": "remind", "when": "at 5"}, "remind", {"when": "at 5"}),
+    ({"tool": "remind(when)", "input": {}, "when": "at 5"}, "remind", {"when": "at 5"}),
+    ({"tool": "stop_serial"}, "stop_serial", {}), ({"tool": "remind", "input": "x"}, "remind", "x"),
+])
+def test_what_is_in_a_call_of_another_tool(given, name, inside):
+    from benchmate.chat import _unpacked
+    assert _unpacked(given) == (name, inside)
+
+
+@pytest.mark.parametrize("given, meant", [
+    ({"a": "[\"x\", \"y\"]"}, {"a": ["x", "y"]}), ({"a": "x"}, {"a": ["x"]}),
+    ({"n": "3", "t": 5}, {"n": 3, "t": "5"}), ({"n": 2.0, "t": "", "zz": None}, {"n": 2}),
+    ({"o": "{\"k\": \"v\"}"}, {"o": {"k": "v"}}), ({"b": "true", "zz": 1}, {"b": True, "zz": 1}),
+    ({"n": "many"}, {"n": "many"}), ("words", "words"), ({"must": ""}, {"must": ""}),
+])
+def test_input_with_only_the_form_wrong_is_put_right(given, meant):
+    from benchmate.tools import tidied
+    text = {"type": "string"}
+    assert tidied(given, {"type": "object", "required": ["must"], "properties": {
+        "a": {"type": "array", "items": text}, "n": {"type": "integer"}, "t": text, "must": text,
+        "o": {"type": "object"}, "b": {"type": "boolean"}}}) == meant

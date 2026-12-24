@@ -85,8 +85,23 @@ HINTS = {  # words that point at one tool, when neither its name nor its descrip
     "datasheet": r"datasheet|sensor|chip",
     "list_folder": r"folder|downloads|documents|files", "note": r"note", "remember": r"remember",
 }
+HINTS["move_files"] += r"|put .*(?:folder|documents|downloads|desktop)"
+HINTS["windows"] += r"|close (?:all|every)|except"
 QUIET = 8  # seconds without a word from the AI, before the user is told what it waits for
-FEW = 16  # tools for an AI with a small free limit, where every one of them costs
+FEW = 11  # tools for an AI with a small free limit, where every one of them costs
+# The AI on the laptop reads slowly, but remembers what it has read as long as that stays the same.
+# So it always gets these, and what else fits a request is described in the request itself.
+STEADY = ("find_tool", "ask_user", "search_files", "read_file", "open_path", "start_app",
+          "open_url", "use_app", "web_search", "research", "put_text", "write_document",
+          "calculate")
+EXTRA = 8
+OTHER_TOOL = {"type": "function", "function": {
+    "name": "other_tool",
+    "description": "Calls one of the more tools that a request or find_tool lists.",
+    "parameters": {"type": "object", "properties": {
+        "tool": {"type": "string", "description": "Its name."},
+        "input": {"type": "object", "description": "What goes in the brackets, by name."},
+    }, "required": ["tool", "input"]}}}
 
 
 class Unavailable(AgentError):
@@ -364,9 +379,12 @@ class ChatAgent(Agent):
         self.stop.clear()
         self.done.clear()
         self.lasting = True
-        self.few = pick_tools(self.toolbox, text, self.few)
         start = len(self.messages)
         self.messages.append({"role": "user", "content": self.stamped(text)})
+        if self.client.config.is_local:
+            self._offer_more(text)
+        else:
+            self.few = pick_tools(self.toolbox, text, self.few)
         try:
             return self._loop(text)
         except AgentError:
@@ -374,9 +392,22 @@ class ChatAgent(Agent):
             raise
 
     def _tools(self) -> list[dict]:
-        """The local AI always gets the same full list, because it remembers what it has read and
-        a changed list would cost half a minute. Groq reads instantly but limits the size."""
+        """Groq reads instantly but limits the size. Others get everything there is."""
+        if self.client.config.is_local:
+            return laptop_tools(self.toolbox)
         return tool_list(self.toolbox, self.few if self.client.config.provider == "groq" else None)
+
+    def _offer_more(self, request: str) -> None:
+        """Describe the tools that fit this request and that the AI on the laptop has not seen."""
+        names = [n for n in pick_tools(self.toolbox, request, most=len(CORE) + EXTRA + 6)
+                 if n not in STEADY and n not in self.few][:EXTRA]
+        self.few += names
+        if names:
+            message, tools = self.messages[-1], self.toolbox.tools
+            stamp, rest = message["content"].split("\n", 1)
+            message["content"] = "\n".join([
+                stamp, "More tools that may fit, for other_tool:",
+                *(f"- {in_short(tools[n])}" for n in names), rest])
 
     def _loop(self, request: str) -> str:
         repeated: dict[str, int] = {}
@@ -411,10 +442,12 @@ class ChatAgent(Agent):
                         arguments = json.loads(raw or "{}")
                     except ValueError:
                         arguments = raw  # rejected with a clear message by the tool check
+                    if name == "other_tool" and isinstance(arguments, dict):
+                        name, arguments = _unpacked(arguments)
                     result = self.run_tool(name, arguments)
                     content = result.text if result.ok else f"NOT DONE: {result.text}"
                     if name == "find_tool" and result.ok:
-                        self.few += [n for n in re.findall(r"^(\w+):", result.text, re.M)
+                        self.few += [n for n in re.findall(r"^(\w+)\(", result.text, re.M)
                                      if n not in self.few]
                         tools = self._tools()
                     if result.ok and (name == "research" or len(calls) == 1 and step == 0
@@ -468,6 +501,41 @@ def tool_list(toolbox, names: list[str] | None = None) -> list[dict]:
             "name": t["name"], "description": t["description"], "parameters": t["input_schema"],
         }} for t in chosen
     ]
+
+
+def laptop_tools(toolbox) -> list[dict]:
+    return [*tool_list(toolbox, STEADY), OTHER_TOOL]
+
+
+def in_short(tool) -> str:
+    """A tool in one line: remind(when: Such as "in 10 minutes", text): Reminds the user..."""
+    def kind(schema: dict) -> str:
+        if "enum" in schema:
+            return "|".join(map(str, schema["enum"]))
+        if schema["type"] == "array":
+            return f"[{kind(schema['items'])}]"
+        if schema.get("properties"):
+            return "{" + ", ".join(f"{k}: {kind(v)}" for k, v in schema["properties"].items()) + "}"
+        told = schema.get("description", "").rstrip(".")
+        return told if schema["type"] == "string" else f"{schema['type']} {told}".strip()
+
+    inputs = []
+    for key, schema in tool.properties.items():
+        about = kind(schema)
+        inputs.append(key + ("" if key in tool.required else "?") + (f": {about}" if about else ""))
+    return f"{tool.name}({', '.join(inputs)}): {tool.description}"
+
+
+def _unpacked(arguments: dict) -> tuple[str, object]:
+    """The tool that is meant by a call of other_tool."""
+    given = dict(arguments)
+    name = str(given.pop("tool", "")).split("(")[0].strip()
+    inside = given.pop("input", None)
+    if isinstance(inside, str):
+        with contextlib.suppress(ValueError):
+            inside = json.loads(inside)
+    return name, inside if inside and not given else {**given, **inside} if isinstance(
+        inside, dict) else given
 
 
 def _stems(text: str) -> set[str]:

@@ -110,13 +110,36 @@ def validate(value, schema: dict, where: str = "input") -> None:
     if kind == "array":
         for i, item in enumerate(value):
             validate(item, schema["items"], f"{where}[{i}]")
-    if kind == "object":
+    if kind == "object" and "properties" in schema:  # otherwise any names are fine
         missing = [k for k in schema.get("required", []) if k not in value]
         unknown = [k for k in value if k not in schema["properties"]]
         if missing or unknown:
             raise ToolError(f"{where}: missing {missing}, unknown {unknown}.")
         for key, item in value.items():
             validate(item, schema["properties"][key], key)
+
+
+def tidied(value, schema: dict):
+    """Input as the tool wants it, where an AI only got the form wrong: a list or a number written
+    as text, or an empty field that it need not fill in."""
+    kind = schema["type"]
+    if kind != "string" and isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            value = json.loads(value)
+    if kind == "string" and isinstance(value, int | float) and not isinstance(value, bool):
+        return str(value)
+    if kind == "integer" and isinstance(value, float) and value == int(value):
+        return int(value)
+    if kind == "array":
+        if isinstance(value, str) and value or isinstance(value, dict):
+            value = [value]  # one thing where a list was asked for
+        if isinstance(value, list):
+            return [tidied(item, schema["items"]) for item in value]
+    if kind == "object" and isinstance(value, dict):
+        wanted, known = schema.get("required", []), schema.get("properties") or {}
+        return {k: tidied(v, known[k]) if k in known else v for k, v in value.items()
+                if k in wanted or v not in (None, "", [], {})}
+    return value
 
 
 class Unclear(ToolError):
@@ -338,6 +361,10 @@ class Toolbox:
         self.log.write(name, outcome, details | ({} if ok else {"error": text}))
         return Result(text, ok, outcome, plan.again if plan else None,
                       bool(ok and plan and plan.lasting()))
+
+    def tidied(self, name: str, arguments):
+        tool = self.tools.get(name)
+        return tidied(arguments, tool.definition()["input_schema"]) if tool else arguments
 
     def _hint(self, arguments) -> str:
         """The AI may have the right name in the wrong place. Say where that file really is."""

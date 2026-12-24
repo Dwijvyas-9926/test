@@ -42,7 +42,7 @@ from . import (
 from .actionlog import ActionLog
 from .agent import Agent, AgentError
 from .browser import Browser
-from .chat import ChatAgent, ChatClient, tool_list
+from .chat import ChatAgent, ChatClient, laptop_tools
 from .chats import Message
 from .choosing import LEFT, MOST, Choice, Option, named
 from .companion import HIDDEN, Companion, said
@@ -576,7 +576,7 @@ class Brain:
         cold = client.warm_for is None
         if cold:
             self.emit("status", 0, "Getting the AI ready...")
-        client.warm(agent.system, tool_list(self.toolbox))
+        client.warm(agent.system, laptop_tools(self.toolbox))
         if cold:
             self.emit("status", 0, "Ready")
 

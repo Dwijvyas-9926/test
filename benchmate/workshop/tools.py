@@ -139,8 +139,8 @@ def build(brain: Brain) -> list[Tool]:
              "beams, bolts, gears, motors, springs, circuits, filters, batteries, drones, heat, "
              "flow, milling. Without values it shows the letters.",
              {"name": {"type": "string", "description": "Such as cantilever deflection."},
-              "values": {"type": "object", "description": "Letters with units, a material may "
-                         "stand for its value: {\"F\": \"10 N\", \"E\": \"PLA\"}"}},
+              "values": {"type": "object", "description": "By letter or word, with units, such as "
+                         "{\"F\": \"10 N\", \"material\": \"PLA\", \"width\": \"20 mm\"}"}},
              [], formula),
         tool("engineering_table", "Standard values: threads and drills, fits, materials, print "
              "settings, bearings, wire, resistors, I2C addresses, board pins, LiPo, flight time.",
