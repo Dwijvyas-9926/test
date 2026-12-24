@@ -22,11 +22,12 @@ It reads the chat behind your other windows, fills the message box, and doesn't 
 | Files | "move all PDFs from Downloads to Lab", "move these to the pen drive", "rename part.stl to wing", "undo the move" |
 | Messages | "message Ravi on WhatsApp saying I'm late", "what did Ravi last say on WhatsApp", "draft a reply saying Monday works" |
 | Clipboard | "what did I copy earlier", "paste the second one", "translate what I copied into Hindi" |
-| Web | "research the best IMU for a small drone", "summarise this page", "save the table on this page as a spreadsheet" |
+| Web | "open Chrome and search for drone motors", "research the best IMU for a small drone", "summarise this page", "save the table on this page as a spreadsheet" |
 | Projects | "log that the new prop gave 620 grams", "write my report", "what changed since it worked" |
 | Bench sums | "12 volts across 220 ohms, what current", "5 inches in mm", "how long will 1500 mAh last at 10 amps" |
 | Study | "take notes of this lecture", "remind me at 6 to call Mum", "focus for 25 minutes" |
 | Laptop | "volume 30", "dark mode", "how is my laptop", "lock" |
+| Its voice | "speak faster", "change your voice to Nora", "which voices do you have" |
 
 ## What sets it apart
 
