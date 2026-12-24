@@ -29,6 +29,7 @@ from . import (
     editing,
     local_ai,
     office,
+    onscreen,
     schedule,
     seeing,
     sites,
@@ -282,16 +283,22 @@ class Brain:
                 said, text = text, self.who(text)
                 self.web.learn(text)
                 self.desktop.quiet = bool(BACKGROUND.search(text))
-                cut = False
-                reply = self.quick(BACKGROUND.sub("", text).strip() or text)
-                answers = reply is None or ASKS.match(text)
-                if reply is None:
-                    reply = self._as_before(text)
+                cut, stuck = False, None
+                try:
+                    reply = self.quick(BACKGROUND.sub("", text).strip() or text)
+                    answers = reply is None or ASKS.match(text)
+                    if reply is None:
+                        reply = self._as_before(text)
+                except onscreen.Unfinished as error:
+                    reply, answers, stuck, self.begun = None, True, error, str(error)
                 if reply is None:
                     learned = self.companion.learn(text)
                     if learned:
                         self.step(f"I'll remember that {learned}")
-                    reply = self._think(task, text)
+                    try:
+                        reply = self._think(task, text)
+                    except AgentError as error:
+                        raise stuck or error from None
                     cut = task.stop.is_set()
                 self.last_reply = reply
                 at, stopped, requests = self.unfinished
@@ -754,7 +761,8 @@ class Brain:
                 return self.schedule.add(*planned)
             except schedule.ScheduleError as error:
                 return str(error)
-        if not commands.search_for(words) and (match := FIND.fullmatch(words)):
+        if not commands.search_for(words) and not re.search(r" on (?:this|the) page$", lower) and (
+                match := FIND.fullmatch(words)):
             if len(match[1].split()) <= 4:
                 result = self._tool("search_files", {"query": match[1]})
                 if not result.startswith("No matches"):
@@ -957,7 +965,7 @@ class Brain:
     def research(self, topic: str, words: int = 0, file: str = "") -> str:
         """A report about something, from the web. file: "word" or "pdf" if it should be opened."""
         from . import research
-        space = 9000 if self.config.provider in ("local", "groq") else 30_000
+        space = {"local": 5000, "groq": 9000}.get(self.config.provider, 30_000)
         title, report = research.research(
             topic, self.web, self.ask_ai, self.step, space, max(0, words))
         path = research.save(title, report, self.config.output_dir / "Research", file or "word")

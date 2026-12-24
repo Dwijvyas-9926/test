@@ -280,6 +280,13 @@ class Desktop:
             return "\n".join(words)
         return self._call(job)
 
+    def items(self) -> list[Found]:
+        return list(self._items)
+
+    def address(self) -> str:
+        """Of the page, if this is a browser."""
+        return self._view.address if self._view else ""
+
     def label(self, number: int) -> dict:
         found = self.numbered(number)
         return {"kind": found.kind, "label": found.label}
@@ -914,7 +921,15 @@ class Desktop:
             except Exception as error:
                 if not _gone(error):
                     raise
-                self._activate(ui, self._again(ui, found))
+                found = self._again(ui, found)
+                try:
+                    self._activate(ui, found)
+                except Exception as again:  # it is there, but cannot be used directly
+                    if not _gone(again):
+                        raise
+                    self._front(ui)
+                    left, top, right, bottom = found.box
+                    ui.Click((left + right) // 2, (top + bottom) // 2, waitTime=0)
         else:
             self._front(ui)
             left, top, right, bottom = self._in_sight(ui, found).box

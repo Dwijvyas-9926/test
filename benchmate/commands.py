@@ -16,7 +16,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import checkup, clips, editing, schedule, state, system, windows
+from . import checkup, clips, editing, onscreen, reading, schedule, state, system, windows
 from .choosing import named
 from .companion import numbers, parse_when, said
 from .engineering import convert, electrical
@@ -409,7 +409,8 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
     add("good night|goodnight", brain.good_night)
     hello = f"Hi{f' {brain.config.name}' if brain.config.name else ''}. What can I do for you?"
     for who in ("", " there", " jarvis", " benchmate"):
-        add("|".join(w + who for w in ("hi", "hello", "hey", "hii", "namaste")), lambda: hello)
+        add("|".join(w + who for w in ("hi", "hello", "hey", "hii", "heyy", "helo", "namaste",
+                                       "yo")), lambda: hello)
     add("what's on my clipboard|what is on my clipboard|read my clipboard|read the clipboard"
         "|what did i copy|what have i copied|read what i copied|read the picture i copied"
         "|what does the picture i copied say", brain.clipboard_text)
@@ -630,6 +631,8 @@ def search_for(text: str) -> tuple[str, str, str] | None:
         browser, text = m["browser"], m[1]
     elif m := re.fullmatch(rf"search (?:on |in |with |using )?{IN_BROWSER} for (.+)", text, re.I):
         browser, text = m["browser"], f"search for {m[2]}"
+    if re.search(rf" (?:{onscreen.NTH}) (?:video|result|link|song|one)$", text, re.I):
+        return None  # "open YouTube and play the first video"
     for pattern in SEARCHES:
         if m := re.fullmatch(pattern, text, re.I):
             found = m.groupdict()
@@ -656,6 +659,7 @@ def _search(brain, text: str) -> Callable[[], str] | None:
 OWN = re.compile(  # then it is about something of the user's, not about something on the web
     r"\b(?:my|our|this|these|that|those|it|its|today|yesterday|meeting|files?|folder|project"
     r"|e-?mails?|chat|screen|clipboard|journal|log)\b|\.\w{2,4}\b", re.I)
+_ABOUT_IT = r"(?: (?:on|about|of|from|for|with) (?:it|this|that|them|these|the results?))?"
 _SIZE = (r"(?: (?:an?|the|one|some|short|brief|small|detailed|simple|nice|proper|complete|full"
          r"|quick|good|long|professional|comparison|word|pdf|of|about|around))*"
          r"(?: (?P<words{0}>\d{{2,4}})[ -]?words?| (?P<pages{0}>\d|one|two|three|half a)"
@@ -664,9 +668,9 @@ _SIZE = (r"(?: (?:an?|the|one|some|short|brief|small|detailed|simple|nice|proper
          r"(?P<report{0}> (?:research )?(?:report|summary|document|essay|write-?up|paper"
          r"|overview|doc|notes?|file))?"
          r"(?: (?:of|in|with) (?:about |around )?(?P<more{0}>\d{{2,4}}) words?)?"
-         r"(?: (?:on|about|of|from|for) (?:it|this|that|them|these|the results?))?")
+         rf"{_ABOUT_IT}")
 _FILE = (r"(?P<file{0}> (?:in|on|as|into|using|with)(?: (?:an?|the|my|ms|microsoft|format of))*"
-         r" (?P<kind{0}>word|pdf)(?: (?:file|document|doc|format|app))?)?")
+         rf" (?P<kind{{0}}>word|pdf)(?: (?:file|document|doc|format|app))?{_ABOUT_IT})?")
 _MAKE = (r"(?:prepare|make|write|create|give|draft|compile|generate|put|save|summari[sz]e|form)"
          r"(?: (?:me|it|them|that|up|together|the results?|the findings?))*(?: (?:as|in|into|on))?")
 _LOOK = (r"(?:(?:do|carry out|conduct) (?:an? |some )?)?(?:web |internet |online |deep )?"
@@ -674,7 +678,9 @@ _LOOK = (r"(?:(?:do|carry out|conduct) (?:an? |some )?)?(?:web |internet |online
          r"(?: (?:up|out|information|info|data|details|the web|the internet|online|and (?:find"
          r"|analy[sz]e|study)))*(?: (?:on|about|for|into|regarding|of))?")
 RESEARCHES = [re.compile(p, re.I) for p in (
-    rf"{_LOOK} (?P<topic>.+?)(?:,| and| then| also| to)+ {_MAKE}{_SIZE.format('')}"
+    rf"{_LOOK} (?P<topic>.+?)(?:(?:,| and| then)+ (?:do )?(?:some )?(?:rese?a?rch|resarch|study"
+    r"|analy[sz]e|read|compare|look)(?: (?:it|them|that|on|about|into|up|those|all))*)?"
+    rf"(?:,| and| then| also| to)+ {_MAKE}{_SIZE.format('')}"
     + _FILE.format(""),
     rf"{_MAKE}{_SIZE.format('')}{_FILE.format('')} (?:on|about|of|regarding|for|after researching)"
     rf" (?P<topic>.+?){_FILE.format('2')}",
@@ -782,6 +788,8 @@ def _click(brain, m):
             number = brain.desktop.named(m[1])
         except system.Several as several:
             number = brain.desktop.named(brain.choose(f"Click which {m[1]}?", several.found))
+        except system.ControlError as error:
+            raise onscreen.Unfinished(str(error)) from error
         label = brain.desktop.label(number)["label"]
         brain.desktop.click(number, look=False)
         return f"Clicked {label}."
@@ -1060,8 +1068,17 @@ def _close_all(brain, m):
     return run
 
 
+def _browser(brain):
+    """The one that is open, or the one Windows uses."""
+    for window in system.windows_open():
+        if window[2].lower().removesuffix(".exe") in reading.BROWSERS:
+            return lambda: system.arrange("", "switch", window)
+    return lambda: brain.open_url("https://www.google.com")
+
+
 def _site(brain, m):
-    name, browser = m[1], "default"
+    name, browser = re.sub(r" (?:web ?site|site|web ?page|page|app|in (?:the |my |a )?browser)$",
+                           "", m[1], flags=re.I), "default"
     if where := re.fullmatch(rf"(.+?) (?:on|in|with|using) {IN_BROWSER}", name, re.I):
         name = where[1]
         browser = re.sub(r"google |microsoft ", "", where["browser"].lower())
@@ -1369,6 +1386,10 @@ STATUS = [(re.compile(pattern, re.I), action) for pattern, action in (
 )]
 PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     *EDITS,
+    *onscreen.PATTERNS,
+    (r"(?:(?:hi+|hello|hey+|yo)(?: there| jarvis| benchmate)?,? )?(?:how (?:are|r) (?:you|u)"
+     r"|how are you doing|how is it going|what's up)(?: (?:doing|today|jarvis|benchmate))*",
+     lambda b, m: lambda: "All good here, and ready. What can I do for you?"),
     (r"(?:what|which files?|which people|who) (?:goes|go|belongs?|is linked|is connected"
      r"|is related|are linked|are connected|are related)(?: together)? (?:with|to)"
      r" (?:the |my )?(.+)",
@@ -1597,6 +1618,10 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:what(?:'s| is)|calculate|how much is|work out) ([\d(].*)", _sum),
     (r"([\d(][\d\s.+*/()^%x-]*)", _sum),
     (COMMAND.pattern, _move),
+    (r"(?:open|start|launch)(?: up)? (?:my |the |a |any |default |web |internet )*browser",
+     lambda b, m: _browser(b)),
+    (r"(?:in|open|go to|show)(?: the| my)?(?: windows)? settings,?(?: and| then)*"
+     r" (?:open|go to|show|click(?: on)?|select)(?: the)? (.+?)(?: settings?| page)?", _settings),
     (r"(?:open|start|launch|run)(?: up)? (?:my |the )?(.+)",
      lambda b, m: _open(b, m) or _site(b, m)),
     (r"(?:go to|visit|take me to) (?:my |the )?(.+)", _site),

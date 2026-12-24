@@ -60,6 +60,7 @@ class View:
     texts: list[tuple[str, tuple[int, int, int, int]]] = field(default_factory=list)
     page: tuple[int, int, int, int] | None = None  # where a browser shows the web page
     address: str = ""  # of that page
+    frame: tuple[int, int, int, int] = (0, 0, 0, 0)  # of the whole window
 
     def mark(self) -> int:
         """Changes when anything that can be seen changes."""
@@ -70,9 +71,11 @@ class View:
 
     def empty(self) -> bool:
         """A browser whose page has not come yet."""
-        if not self.browser or not self.page:
-            return self.browser
-        left, top, right, bottom = self.page
+        if not self.browser:
+            return False
+        # Without a page, whatever is below the browser's own bars has to do
+        left, top, right, bottom = self.page or (
+            self.frame[0], self.frame[1] + 140, self.frame[2], self.frame[3])
         return not any(
             left <= box[0] and top <= box[1] and box[3] <= bottom + 2000
             for box in (*(i.box for i in self.items), *(b for _, b in self.texts)))
@@ -168,7 +171,7 @@ class Reader:
         """hidden: also what is scrolled away, which is slower."""
         root = self.windows.ElementFromHandle(handle)
         view, box = View(plain(root.CurrentName, 300)), root.CurrentBoundingRectangle
-        frame = (box.left, box.top, box.right, box.bottom)
+        frame = view.frame = (box.left, box.top, box.right, box.bottom)
         view.browser = program.lower().removesuffix(".exe") in BROWSERS
         for other in popups(handle):  # open menus and dialogs come first
             try:

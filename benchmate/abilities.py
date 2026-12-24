@@ -173,7 +173,9 @@ def build(brain: Brain) -> list[Tool]:
 
         def one(step):
             found = given.get(id(step))
-            while found is None and step.what and step.kind not in ("press", "scroll", "wait"):
+            for _ in range(3):
+                if found or not step.what or step.kind in ("press", "scroll", "wait"):
+                    break
                 try:
                     found = place.target(step)
                 except Several as several:

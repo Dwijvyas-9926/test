@@ -26,6 +26,9 @@ jobs:
       - run: python evals/stop.py
         if: always()
         timeout-minutes: 4
+      - run: python evals/instant.py
+        if: always()
+        timeout-minutes: 5
   jobs:
     if: github.ref_name == 'jobs'
     runs-on: windows-latest
