@@ -44,6 +44,8 @@ class Policy:
         if "\0" in text or ":" in os.path.splitdrive(text)[1]:
             raise Denied("That is not a plain file path.")
         path = Path(text).expanduser()
+        if not path.anchor:
+            path = self._complete(path)
         if not path.is_absolute():
             raise Denied("Use a full path, starting from the drive.")
         path = path.resolve()
@@ -61,6 +63,14 @@ class Policy:
         if self.is_secret(path):
             raise Denied(f"{path.name} looks like a password or key file, so it is off-limits.")
         return path
+
+    def _complete(self, path: Path) -> Path:
+        """Small models often write Documents/notes.txt instead of the full path."""
+        for root in self.roots:
+            if path.parts and path.parts[0].lower() == root.name.lower():
+                return root.joinpath(*path.parts[1:])
+        found = [root / path for root in self.roots if (root / path).exists()]
+        return found[0] if len(found) == 1 else path
 
     def check_change(self, raw: str | os.PathLike) -> Path:
         """Like check, but also refuses the approved folders themselves."""

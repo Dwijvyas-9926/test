@@ -51,3 +51,12 @@ def test_follows_links_before_deciding(policy, home, tmp_path):
 def test_approved_folder_itself_cannot_be_changed(policy, home):
     with pytest.raises(Denied):
         policy.check_change(home)
+
+
+def test_short_paths_mean_the_approved_folder(policy, home):
+    (home / "notes.txt").write_text("x")
+    assert policy.check("Documents/new.txt") == home / "new.txt"
+    assert policy.check("notes.txt") == home / "notes.txt"
+    for raw in ("missing.txt", "Documents/../../x.txt", "../x.txt"):
+        with pytest.raises(Denied):
+            policy.check(raw)

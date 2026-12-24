@@ -30,10 +30,16 @@ jobs:
       - run: python evals/live_web.py
         continue-on-error: true
       - name: Install Ollama
+        timeout-minutes: 8
         shell: pwsh
         run: |
           curl.exe -sSL -o OllamaSetup.exe https://ollama.com/download/OllamaSetup.exe
-          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          # Not -Wait: the installer leaves Ollama running, which would wait forever.
+          Start-Process .\OllamaSetup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
+          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+          foreach ($i in 1..60) { if (Test-Path $exe) { break }; Start-Sleep 5 }
+          Start-Sleep 30
+          & $exe --version
       - run: python -m benchmate.local_ai --yes
       - run: python evals/window.py
         continue-on-error: true

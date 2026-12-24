@@ -42,12 +42,12 @@ class ChatClient:
     def send(
         self, messages: list[dict], tools: list[dict] | None = None,
         on_text: Callable[[str], None] = lambda t: None,
-        stop: threading.Event | None = None,
+        stop: threading.Event | None = None, limit: int = 0,
     ) -> tuple[str, list[dict], str]:
         """Returns the text, the tool calls and the finish reason."""
         body = {
             "model": self.config.model_name, "messages": messages, "stream": True,
-            "temperature": 0.2, "max_tokens": 2048 if self.config.is_local else 8192,
+            "temperature": 0.2, "max_tokens": limit or (2048 if self.config.is_local else 8192),
         }
         if tools:
             body["tools"] = tools
@@ -62,7 +62,12 @@ class ChatClient:
             self.gate.release()
 
     def ask(self, prompt: str, stop: threading.Event | None = None) -> str:
-        text, _, reason = self.send([{"role": "user", "content": prompt}], stop=stop)
+        # Small models sometimes ramble on for minutes, so cut them off.
+        limit = 900 if self.config.is_local else 0
+        messages = [{"role": "user", "content": prompt}]
+        text, _, reason = self.send(messages, stop=stop, limit=limit)
+        if reason == "length" and "\n" in text:
+            text = text[:text.rindex("\n")]
         if not text and reason != "stopped":
             raise AgentError("The AI gave an empty answer. Try again.")
         return text
