@@ -124,7 +124,7 @@ class SerialLogger:
 
     def _record(self, connection, baud: int) -> None:
         pending = b""
-        last_crash, waiting = 0.0, ""
+        last_crash, waiting = float("-inf"), ""  # the clock of a laptop just started is near 0
         with self.log.open("a", encoding="utf-8") as log:
             while not self._stop.is_set():
                 try:

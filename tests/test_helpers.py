@@ -198,6 +198,33 @@ def test_a_self_test_reports_each_part(make_brain, monkeypatch):
     brain = make_brain()
     brain.toolbox._apps = [{"Name": "Bambu Studio", "AppID": "x"}]
     text = brain.run("test yourself")[1]
-    assert text.startswith("1 of my parts need attention.")
+    assert text.startswith("One part needs attention.")
     assert "- Hearing: Plug it in." in text and "- Email: not set up" in text
     assert "Programs: Bambu Studio" in text and "WhatsApp: not installed" in text
+
+
+def test_a_site_that_says_no_is_not_a_missing_connection(monkeypatch):
+    import urllib.error
+    from types import SimpleNamespace
+
+    from benchmate import checkup
+    from benchmate.tools import ToolError
+    from benchmate.web import WebError
+
+    def brain(search):
+        return SimpleNamespace(web=SimpleNamespace(search=search))
+
+    def nothing(query):
+        raise WebError("no results")
+
+    def answers(error):
+        def urlopen(*given, **how):
+            raise error
+        monkeypatch.setattr(checkup.urllib.request, "urlopen", urlopen)
+    answers(urllib.error.HTTPError("x", 403, "Forbidden", None, None))
+    assert "found 2 pages" in checkup._web(brain(lambda query: [1, 2]))
+    with pytest.raises(ToolError, match="^online, but no search"):
+        checkup._web(brain(nothing))
+    answers(OSError("unreachable"))
+    with pytest.raises(ToolError, match="Wi-Fi"):
+        checkup._web(brain(nothing))

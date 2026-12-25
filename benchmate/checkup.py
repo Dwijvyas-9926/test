@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from . import clips, models, seeing, stopping, system
 from .tools import ToolError, best_match
+from .web import WebError
 
 if TYPE_CHECKING:
     from .brain import Brain
@@ -67,8 +69,17 @@ def _thinking(brain: Brain) -> str:
 
 
 def _web(brain: Brain) -> str:
-    urllib.request.urlopen("https://www.wikipedia.org", timeout=8).close()
-    return "online"
+    """A real search, because one single site may turn a program away and the rest still works."""
+    try:
+        return f"online, and a search found {len(brain.web.search('weather today'))} pages"
+    except WebError as error:
+        try:
+            urllib.request.urlopen("https://www.wikipedia.org", timeout=8).close()
+        except urllib.error.HTTPError:
+            pass  # it said no, but it answered
+        except OSError:
+            raise ToolError("no connection. Check the Wi-Fi.") from error
+        raise ToolError("online, but no search engine answered. Try again in a minute.") from error
 
 
 def _windows(brain: Brain) -> str:
@@ -131,7 +142,8 @@ def run(brain: Brain) -> str:
         good.append(f"Programs: {', '.join(found) or 'none of the usual ones'}")
     except Exception as error:
         bad.append(f"Programs: {error}")
-    head = "Everything works." if not bad else f"{len(bad)} of my parts need attention."
+    head = "Everything works." if not bad else (
+        "One part needs attention." if len(bad) == 1 else f"{len(bad)} parts need attention.")
     for title, lines in (("Needs attention", bad), ("Works", good), ("Not in use", off)):
         if lines:
             head += f"\n\n{title}\n" + "\n".join(f"- {line}" for line in lines)
