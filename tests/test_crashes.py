@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 import pytest
@@ -83,8 +84,8 @@ def test_a_riscv_board_and_an_esp8266_give_their_places():
     assert crash.places == [0x40201234] and crash.null
 
 
-@pytest.mark.skipif(not shutil.which("gcc") or not shutil.which("addr2line"),
-                    reason="no compiler here")
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("gcc")
+                    or not shutil.which("addr2line"), reason="no compiler for ELF programs here")
 def test_the_line_comes_out_of_a_real_program(tmp_path):
     code = tmp_path / "weather.ino.cpp"
     code.write_text('#line 1 "weather.ino"\nint read_sensor(int *at) {\n  int x = 1;\n  return *at '
@@ -177,7 +178,7 @@ def test_a_crash_is_told_and_explained(brain):
             break
         time.sleep(0.05)
     told = next(v for k, v in brain.events if k == "notice")
-    assert "address that is not allowed" in told and "why did it crash" in told
+    assert "address that is not allowed" in told and "why did my board crash" in told
     said = brain.run("why did it crash?")[1]
     assert "Something is used before it was set up" in said and "1. Check that begin()" in said
     assert "I can name the line of a crash when I put the program on the board" in said

@@ -335,7 +335,7 @@ Show my desktop. => show_desktop
 Snap Chrome to the left. => arrange Chrome left
 Switch to the other window. => AI
 Open the last downloaded file. => open test.stl
-Open the most recent screenshot. => AI
+Open the most recent screenshot. => open Screen.png
 What's in my downloads folder? => AI
 Empty the recycle bin. => ASKS Empty the Recycle Bin?; empty_bin
 Send Ravi a photo of the drone. => AI
@@ -353,7 +353,7 @@ Explain this code. => AI
 Fill my name in this form. => AI
 Download this image. => AI
 Bookmark this page. => AI
-What are my notes? => - The meeting is at five (24 Dec)
+What are my notes? => - The meeting is at five (today)
 What battery does my drone use? => AI
 Speak slower. => This is how fast I speak now.
 Louder. => change_volume 10
@@ -655,7 +655,7 @@ save this page as pdf => AI
 search drone motors on amazon => go to https://www.amazon.in/s?k=drone+motors
 search for bldc motor 2300kv price in india => AI
 search on youtube how to solder smd => go to https://www.youtube.com/results?search_query=how+to+solder+smd
-send the latest screenshot to ravi on whatsapp => AI
+send the latest screenshot to ravi on whatsapp => open_chat WhatsApp ravi; ASKS Send this on WhatsApp?; send_chat Ravi Kumar  ['Screen.png']
 set brightness to 40 => set_brightness 40
 start a timer for 45 min => 45 min, starting now.
 start stopwatch => Running.

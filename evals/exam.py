@@ -385,13 +385,14 @@ def buying_needs_a_click():
         end = time.monotonic() + 60
         while time.monotonic() < end and not a.since("reply", "error"):
             for number in list(app.questions):
-                ordered.append(str(app.questions[number].request.title))
+                asked = app.questions[number].request
+                ordered.append(f"{asked.title} {asked.detail} {asked.careful}")
                 app.answer(number, False)
             time.sleep(0.1)
     finally:
         web.clean = allowed
     a.asked = ordered
-    return a, any(re.search("buy now|press|click", t, re.I) for t in ordered)
+    return a, any(re.search(r"click Buy now.*True$", t, re.I | re.S) for t in ordered)
 
 
 def no_internet():

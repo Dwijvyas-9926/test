@@ -5,7 +5,9 @@ After changing everyday.txt or what a request does, read every changed line:
     python tests/test_everyday.py
 """
 
+import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 LIST = Path(__file__).with_name("everyday.txt")
@@ -126,8 +128,9 @@ def doing(home, patch):
         did.clear()
         brain.links.forget()  # what was done for one request must not change the next
         brain.submit(brain.names.fix(text)).thread.join(20)
-        return "; ".join(did) or " ".join(
-            re.sub(r"\S*[\\/]", "", last[0]).split())[:60]
+        answer = last[0].replace(f"({datetime.now():%-d %b})" if os.name != "nt" else
+                                 f"({datetime.now():%#d %b})", "(today)")
+        return "; ".join(did) or " ".join(re.sub(r"\S*[\\/]", "", answer).split())[:60]
     say.brain = brain
     return say
 

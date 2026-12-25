@@ -1,7 +1,7 @@
 name: test
 on:
   push:
-    branches-ignore: [quick, jobs, installer]
+    branches-ignore: [quick, jobs, installer, bench]
   pull_request:
 permissions:
   contents: read
