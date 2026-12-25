@@ -41,7 +41,7 @@ Changes count from the next start.
 
 | Where | Why | When |
 |---|---|---|
-| `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | New versions | Once a day, and when somebody clicks Update |
+| `api.github.com`, `github.com`, `release-assets.githubusercontent.com` | New versions | Once a day, and when somebody clicks Update |
 | `pypi.org`, `files.pythonhosted.org` | Parts of a new version | When somebody clicks Update |
 | `huggingface.co` and `github.com` | The voice, about 800 MB | Once |
 | `ollama.com`, `registry.ollama.ai` | The AI for the laptop, 2 to 5 GB | Once, if chosen |

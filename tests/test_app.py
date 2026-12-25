@@ -1,6 +1,9 @@
 """The app without windows and without sound: what is asked, shown and spoken."""
 
+import hashlib
+import io
 import json
+import sys
 import threading
 import time
 import zipfile
@@ -257,18 +260,76 @@ def test_spoken_text_leaves_out_what_only_eyes_can_use():
     assert said == "Saved AVION v12.step. See example.com."
 
 
+def published(monkeypatch, data, version="9.1", came=None, **more):
+    """A release on GitHub. came: what arrives instead of what was published."""
+    said = json.dumps({"tag_name": f"v{version}", "assets": [{
+        "name": update.NAME, "size": len(data), "browser_download_url": f"{update.FILES}v9/x.zip",
+        "digest": f"sha256:{hashlib.sha256(data).hexdigest()}"} | more]}).encode()
+    monkeypatch.setattr(update, "_get", lambda url: (
+        said if url == update.NEWEST else data if came is None else came))
+
+
+def test_an_update_that_is_not_what_was_published_is_refused(tmp_path, monkeypatch):
+    here = tmp_path / "install"
+    (here / "benchmate").mkdir(parents=True)
+    mine = here / "benchmate" / "__init__.py"
+    mine.write_text('__version__ = "0.3.0"')
+
+    def archive(version):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            z.writestr("benchmate/benchmate/__init__.py", f'__version__ = "{version}"')
+        return data.getvalue()
+
+    def refused(why):
+        with pytest.raises(update.UpdateError, match=why):
+            update.install(here, ["true"], ["true"])
+        assert "0.3.0" in mine.read_text()
+    good = archive("9.1")
+    changed = bytearray(good)
+    changed[len(changed) // 2] ^= 1
+    published(monkeypatch, good, came=bytes(changed))
+    refused("not the file that was published")
+    published(monkeypatch, good, came=good[:-5])
+    refused("not the file that was published")
+    published(monkeypatch, archive("9.0"))
+    refused("not Benchmate 9.1")
+    published(monkeypatch, archive("0.1"), "0.1")
+    refused("is the newest")
+    published(monkeypatch, good, digest=None)  # nobody can tell, so it is not offered either
+    refused("is the newest")
+    assert update.newer() == ""
+    published(monkeypatch, good, browser_download_url="https://example.com/x.zip")
+    refused("is the newest")
+
+
+def test_an_update_that_does_not_start_is_taken_back(tmp_path, monkeypatch):
+    here = tmp_path / "install"
+    (here / "benchmate").mkdir(parents=True)
+    (here / "benchmate" / "__init__.py").write_text('__version__ = "0.3.0"')
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("benchmate/benchmate/__init__.py", '__version__ = "9.1"')
+    published(monkeypatch, data.getvalue())
+    ok, bad = [sys.executable, "-c", ""], [sys.executable, "-c", "raise SystemExit('broken')"]
+    with pytest.raises(update.UpdateError, match="does not start: broken.*still in place"):
+        update.install(here, ok, bad)
+    assert "0.3.0" in (here / "benchmate" / "__init__.py").read_text()
+    update.install(here, ok, ok)
+    assert "9.1" in (here / "benchmate" / "__init__.py").read_text()
+
+
 def test_update_replaces_files_or_puts_them_back(tmp_path, monkeypatch):
     here = tmp_path / "install"
     (here / "benchmate").mkdir(parents=True)
     (here / "benchmate" / "__init__.py").write_text('__version__ = "0.3.0"')
     archive = tmp_path / "new.zip"
     with zipfile.ZipFile(archive, "w") as z:
-        z.writestr("test-main/benchmate/__init__.py", '__version__ = "9.1"')
-    monkeypatch.setattr(update, "_get", lambda url: (
-        archive.read_bytes() if url.endswith(".zip") else b'__version__ = "9.1"'))
+        z.writestr("benchmate/benchmate/__init__.py", '__version__ = "9.1"')
+    published(monkeypatch, archive.read_bytes())
     assert update.newer() == "9.1"
     with pytest.raises(update.UpdateError, match="previous version"):
-        update.install(here, ["false"])
+        update.install(here, [sys.executable, "-c", "raise SystemExit(1)"])
     assert "0.3.0" in (here / "benchmate" / "__init__.py").read_text()
     monkeypatch.setattr(update.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
     update.install(here)

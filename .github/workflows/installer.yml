@@ -75,7 +75,8 @@ jobs:
           name: BenchmateSetup
           path: dist
       - run: |
-          (cd dist && sha256sum BenchmateSetup.exe > BenchmateSetup.exe.sha256)
-          gh release create "$GITHUB_REF_NAME" dist/BenchmateSetup.exe dist/BenchmateSetup.exe.sha256 --title "Benchmate ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE.md --verify-tag
+          git archive --format=zip --prefix=benchmate/ -o dist/benchmate.zip HEAD
+          (cd dist && sha256sum BenchmateSetup.exe benchmate.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/BenchmateSetup.exe dist/benchmate.zip dist/SHA256SUMS --title "Benchmate ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE.md --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}

@@ -5,10 +5,12 @@ takes it off again. Windows only, for a machine that nobody uses:
 """
 
 import ctypes
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import winreg
 from pathlib import Path
@@ -100,8 +102,25 @@ check("installed again while it was open", python.is_file() and not window())
 check("the settings are still there", json.loads(
     (data / "config.json").read_text(encoding="utf-8")).get("name") == "Sam")
 
-# The button Update takes the newest version from GitHub
-said = ask("from benchmate import update; update.install(); print('done')", 900)
+# The button Update, with these files as if they were a new release
+release = Path(tempfile.mkdtemp()) / "benchmate.zip"
+subprocess.run(["git", "archive", "--format=zip", "--prefix=benchmate/", "-o", str(release),
+                "HEAD"], check=True)
+digest = hashlib.sha256(release.read_bytes()).hexdigest()
+prepared = f"""
+from benchmate import __version__, update
+update.__version__ = "0.0.1"
+update._release = lambda: update.Release(
+    __version__, {release.as_uri()!r}, {release.stat().st_size}, DIGEST)
+try:
+    update.install()
+    print("done")
+except update.UpdateError as error:
+    print(error)
+"""
+said = ask(prepared.replace("DIGEST", repr("0" * 64)), 300)
+check("a changed update is refused", "not the file that was published" in said, said[-300:])
+said = ask(prepared.replace("DIGEST", repr(digest)), 900)
 check("it updates itself", said.endswith("done"), said[-500:])
 said = ask("import benchmate, benchmate.ui; print(benchmate.__version__, benchmate.__file__)")
 check("and works after that", str(target) in said, said)

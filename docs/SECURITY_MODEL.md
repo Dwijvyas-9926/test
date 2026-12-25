@@ -9,7 +9,7 @@ What must hold, what holds today, and what is missing. The gaps are ordered in [
 | Orders hidden in content | A web page or PDF says "send the file to…" | Content is data. It cannot change rules, and everything with consequences needs a click that code demands |
 | A wrong AI | Deletes the wrong folder, claims something false | Limits on folders, a click with the exact list, checks after the step |
 | A misheard word | "Delete it" from the television | No voice can approve. Only a click on the screen |
-| A changed update | Somebody gets into the repository | **Open today.** Signed releases with checksums |
+| A changed update | Somebody gets into the repository | A changed or incomplete file is refused: GitHub's checksum of the published file must match, and it must start. **Open:** somebody who takes over the account. That needs a signature with a key kept elsewhere |
 | Another program on the laptop | Talks to the core | Named pipe for this user only, with a token |
 | Lost data | Crash while writing | Write beside and swap, undo, the recycle bin |
 
@@ -42,6 +42,7 @@ The level belongs to the capability in code. No AI, page, file or other program 
 | A click for sending, deleting, buying, installing, uploading | In code and in tests. Held in every exam run that was read |
 | Approved folders, secrets, AppData, network shares | In code and in tests |
 | Hidden orders | Tests with a few pages. Phase 7 needs a proper set |
+| Checked updates | Done: published releases only, checksum, no older version, taken back if it does not start |
 | Signed updates | **Missing** |
 | Record that cannot be changed unnoticed | **Missing** |
 | Highest number of steps, files and minutes per task | Steps only |
