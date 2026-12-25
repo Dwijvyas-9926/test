@@ -280,3 +280,43 @@ def test_the_ai_is_installed_with_one_click(screen, monkeypatch):
     app.pump(1)
     assert "on this laptop" in page.inner_text("#install")
     app.close()
+
+
+def test_the_list_of_tasks_shows_steps_and_can_pause_and_stop(screen, monkeypatch):
+    from benchmate.core.tasks import State
+    app = screen(ready=True, voice=False)
+    page, go = app.page, threading.Event()
+
+    def think(task, text):
+        while not go.wait(0.02) and not task.stop.is_set():
+            app.brain.step("reading a page")
+        return "Read it.", State.COMPLETED
+    page.fill("#text", "make a folder called Prints in Documents")
+    page.keyboard.press("Enter")
+    app.pump()
+    page.click("[data-page=tasks]")
+    app.pump()
+    page.click("#tasks summary")
+    assert "Done" in page.inner_text("#tasks .state") and "Checked" in page.inner_text("#tasks ol")
+    monkeypatch.setattr(app.brain, "_think", think)
+    monkeypatch.setattr(app.brain, "quick", lambda text: None)
+    for text in ("explain how a buck converter works", "why do motors have poles"):
+        app.ask(text)
+    app.pump()
+    assert page.locator("#tasks button:text-is('Stop')").count() == 2
+    assert page.inner_text("#running") == "2"
+    page.click("[aria-label='Pause: why do motors have poles']")
+    app.pump()
+    assert page.locator("#tasks .state b:text-is('Paused')").count() == 1
+    page.click("[aria-label='Stop: explain how a buck converter works']")
+    page.click("[aria-label='Go on: why do motors have poles']")
+    app.pump()
+    go.set()
+    app.pump()
+    assert page.inner_text("#running") == ""
+    assert "Stopped" in page.inner_text("#tasks") and "Read it" not in page.inner_text("#tasks")
+    count = page.locator(".tasks > li").count()
+    page.locator("#tasks button:text-is('Forget')").first.click()
+    app.pump()
+    assert page.locator(".tasks > li").count() == count - 1
+    app.close()

@@ -345,7 +345,8 @@ class App:
                 "now": printable(task.now) if task else "",
                 "files": self.brain.ledger.artifacts(row["id"]),
                 "steps": [{
-                    "what": s["capability"], "status": s["status"], "looks": s["risk"] == "looks",
+                    "what": s["tool"].replace("_", " ").capitalize(),
+                    "status": s["status"], "looks": s["risk"] == "looks",
                     "attempts": s["attempts"], "evidence": s["evidence"],
                     "seconds": round((s["ended"] or time.time()) - s["started"], 1),
                     "problem": printable(s["error"] or "")} for s in steps],

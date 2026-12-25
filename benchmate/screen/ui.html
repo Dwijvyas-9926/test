@@ -164,6 +164,19 @@ h2.head { font-size: 17px; font-weight: 620; margin: 34px 0 4px; }
 input[type=range] { accent-color: var(--accent); width: 100%; min-height: 46px; }
 .which b { font-weight: 620; } .which small { display: block; color: var(--muted); font-size: 15px; }
 .savebar { position: sticky; bottom: -40px; background: var(--surface); border-top: 1px solid var(--line); margin-top: 32px; padding: 14px 0 40px; display: flex; gap: 14px; align-items: center; }
+/* Tasks: what is running first, then what was done, each with its steps and what was checked */
+.tasks { list-style: none; border-top: 1px solid var(--line); margin-top: 18px; }
+.tasks > li { border-bottom: 1px solid var(--line); padding: 12px 0 13px; }
+.tasks .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 18px; align-items: baseline; }
+.tasks .what { font-weight: 560; overflow-wrap: anywhere; }
+.tasks .state { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tasks .state b { font-weight: 560; color: var(--ink); } .tasks .state.good b { color: var(--accent); } .tasks .state.bad b { color: var(--bad); } .tasks .state.wait b { color: var(--warn); }
+.tasks .acts { display: flex; gap: 16px; font-size: 15px; } .tasks .acts .link { min-height: 32px; } .tasks .acts .end { color: var(--bad); } .tasks .acts .x { color: var(--muted); } .tasks .acts .x:hover { color: var(--bad); }
+.tasks details { margin-top: 3px; font-size: 15px; } .tasks summary { color: var(--muted); cursor: pointer; min-height: 28px; width: fit-content; } .tasks summary:hover { color: var(--ink); }
+.tasks ol { list-style: none; margin: 4px 0 6px; padding: 0; } .tasks ol li { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 0 14px; padding: 3px 0; }
+.tasks ol i { font-style: normal; color: var(--muted); } .tasks ol .good { color: var(--accent); } .tasks ol .bad { color: var(--bad); }
+.tasks ol span { overflow-wrap: anywhere; } .tasks ol small { display: block; color: var(--muted); font-size: 14.5px; }
+.tasks ol time { color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Today: the day as one ruled strip */
 .day { margin-top: 22px; }
 .day .blocks { position: relative; height: 34px; }
@@ -229,6 +242,7 @@ body.bar { background: var(--surface); overflow: hidden; }
   .brand, .rail .foot { display: none; }
   .rail button { white-space: nowrap; min-height: 44px; padding: 9px 12px; }
   .two { grid-template-columns: 1fr; }
+  .tasks .top { grid-template-columns: minmax(0, 1fr); }
   .page { padding-top: 24px; }
   .log { --gutter: 70px; } .log::before { top: -24px; } .turn { padding-left: calc(var(--gutter) + 24px); }
   .steps li::before { left: -24px; width: 11px; } .said::before { left: -28px; }
@@ -242,6 +256,7 @@ body.bar { background: var(--surface); overflow: hidden; }
   <nav class="rail" aria-label="Pages">
     <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5.5" fill="#0d6650"/><path d="M3 12.8h3.8L9 7.5l3 10.6 3-12.8 2.3 7.5H21" fill="none" stroke="#f8f9f7" stroke-width="1.9" stroke-linejoin="round"/></svg>Benchmate</div>
     <button data-page="talk" aria-current="page">Talk</button>
+    <button data-page="tasks">Tasks<span class="count" id="running"></span></button>
     <button data-page="today">Today<span class="count" id="count"></span></button>
     <button data-page="memory">Memory</button>
     <button data-page="routines">Routines</button>
@@ -283,7 +298,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 const isBar = document.documentElement.dataset.view === "bar";
-const state = { voice: "off", level: 0, page: "talk", turns: new Map(), order: [], questions: new Map(), hello: {}, lists: null, current: 0 };
+const state = { voice: "off", level: 0, page: "talk", turns: new Map(), order: [], questions: new Map(), hello: {}, lists: null, current: 0, open: new Set() };
 let bridge;
 const call = async (name, ...given) => {
   try { return await bridge(name, given); }
@@ -415,6 +430,7 @@ const on = {
     if ((t.node.classList.contains("busy") || t.halted) && !t.waited) { const s = (Date.now() - t.began) / 1000; $(".at", t.node).append(el("b", { title: "How long it took", textContent: s < .1 ? "instant" : s < 60 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min` })); }
     t.node.classList.remove("busy"); buttons();
   },
+  task() { clearTimeout(state.soon); state.soon = setTimeout(countTasks, 150); },
   notice(e) { note(e.text); }, reminder(e) { note(e.text); },
   approval(e) { state.questions.set(e.id, e); for (const t of state.turns.values()) t.waited = true; paintQuestions(); },
   choice(e) { on.approval({ ...e, choice: true }); },
@@ -534,6 +550,11 @@ const pages = {
       next.length && el("ul", { className: "sheet" }, ...next.map(([at, text]) => el("li", {}, el("span", { textContent: when(at) }), el("b", { textContent: text })))),
       el("ul", { className: "sheet", "aria-label": "Things to try" }, ...tries.map(([kind, t]) => el("li", {}, el("span", { textContent: kind }), el("button", { textContent: t, title: "Put this in the box", on: { click: () => { $("#text").value = t; $("#text").focus(); buttons(); } } })))))];
   },
+  async tasks() {
+    const all = await call("tasks");
+    return [el("h1", { textContent: "Tasks" }), el("p", { className: "lead", textContent: "\"Checked\" means I looked afterwards and it is really so. \"Not checked\" means no problem was reported, so have a look yourself." }),
+      el("div", { id: "tasks" }, ...taskParts(all))];
+  },
   async today() {
     const d = await call("lists");
     const done = d.today.split("\n").find(x => x.startsWith("Finished:"));
@@ -575,6 +596,38 @@ const pages = {
   },
   settings: settingsPage,
 };
+/* A task in words. A mark is never only a colour. */
+const STATES = { created: "Starting", planning: "Planning", ready: "Ready", running: "Working", waiting_for_approval: "Waiting for your answer", paused: "Paused", blocked: "Waiting", verifying: "Checking", completed: "Done", partially_completed: "Partly done", failed: "Not done", cancelled: "Stopped", queued: "Next in line" };
+const MARKS = { verified: ["Checked", "good"], partially_verified: ["Partly checked", ""], unverified: ["Not checked", ""], failed: ["Failed", "bad"], declined: ["You said no", ""], stopped: ["Stopped", ""], running: ["Working", ""] };
+const TINT = { completed: "good", failed: "bad", partially_completed: "wait", waiting_for_approval: "wait", paused: "wait" };
+const lasted = s => s < .1 ? "" : s < 60 ? `${s.toFixed(1)} s` : `${Math.round(s / 60)} min`;
+function taskRow(t) {
+  const act = (label, what, end) => el("button", { className: `link${end ? " end" : ""}`, textContent: label, "aria-label": `${label}: ${t.request}`, on: { click: async () => { await call("task_do", t.id, what); countTasks(); } } });
+  const seen = t.steps.filter(s => !s.looks).length, facts = t.steps.filter(s => !s.looks && s.status === "verified").length;
+  const sum = t.steps.length === 1 ? "1 step" : `${t.steps.length} steps`;
+  const more = t.steps.length > 0 && el("details", { open: state.open.has(t.id), on: { toggle: ev => ev.target.open ? state.open.add(t.id) : state.open.delete(t.id) } },
+    el("summary", { textContent: !seen ? sum : facts === seen ? `${sum}, checked` : `${sum}, ${facts} of ${seen} checked` }),
+    el("ol", {}, ...t.steps.map(s => { const [word, tint] = s.looks && s.status !== "failed" && s.status !== "running" ? ["Looked", ""] : MARKS[s.status] || [s.status, ""];
+      return el("li", {}, el("i", { className: tint, textContent: word }), el("span", {}, s.what, ...(s.problem ? [s.problem] : s.evidence).map(small)), el("time", { textContent: lasted(s.seconds) })); })));
+  return el("li", {}, el("div", { className: "top" }, el("span", { className: "what", textContent: t.request }),
+    el("span", { className: `state ${TINT[t.state] || ""}` }, el("b", { textContent: STATES[t.state] || t.state }), t.began && !t.running ? ` ${when(t.began)}` : "")),
+    t.running && t.now && t.state === "running" && el("p", { className: "state", textContent: t.now }),
+    el("div", { className: "acts" }, t.running && t.state === "running" && act("Pause", "pause"), t.running && t.state === "paused" && act("Go on", "resume"), t.running && act("Stop", "cancel", true),
+      ...(t.files || []).map(f => el("button", { className: "link", title: f, textContent: `Open ${f.split(/[\\/]/).pop()}`, on: { click: async () => { const said = await call("open_made", f); if (said && !/^Open/.test(said)) toast(said); } } })),
+      !t.running && t.id > 0 && el("button", { className: "x", textContent: "Forget", "aria-label": `Forget: ${t.request}`, on: { click: async () => { await call("task_do", t.id, "forget"); countTasks(); } } })), more);
+}
+async function countTasks() {
+  if (isBar) return;
+  const all = await call("tasks"), now = all.filter(t => t.running || t.state === "queued").length;
+  $("#running").textContent = now || "";
+  if (state.page === "tasks" && $("#tasks")) $("#tasks").replaceChildren(...taskParts(all));
+}
+function taskParts(all) {
+  const now = all.filter(t => t.running).concat(all.filter(t => t.state === "queued")), old = all.filter(t => !t.running && t.state !== "queued");
+  const rows = some => el("ul", { className: "tasks" }, ...some.map(taskRow));
+  return [now.length > 0 && head("Now"), now.length > 0 && rows(now), old.length > 0 && head("Before"), old.length > 0 && rows(old),
+    !all.length && el("p", { className: "empty", textContent: "Nothing yet. What you ask for is listed here with every step." })].filter(Boolean);
+}
 /* The day as one strip: which program was in front, and when */
 function dayStrip(d) {
   const { blocks, spent } = d.strip || {};
