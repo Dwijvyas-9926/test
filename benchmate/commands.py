@@ -1657,7 +1657,7 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:let's |let us )?(?:get back to|go back to|continue with|continue on|carry on with|resume"
      r"|work on|continue working on|open everything for|open everything about|set up|get)"
      r" (?:the |my )?(.+?)(?: project| workspace| ready| again)*",
-     lambda b, m: b.set_up(m[1])),
+     lambda b, m: b.set_up(m[1], "project" in m[0].lower())),
     (r"how much (?:free |disk )?(?:space|storage)(?: \w+){0,5}",
      lambda b, m: lambda: f"{state.free_space()} GB are free."),
     (r"what (?:do i have|have i got) to do(?: today| now)?|what's (?:left )?to do(?: today)?",
@@ -1838,7 +1838,8 @@ PATTERNS = [(re.compile(pattern, re.I), action) for pattern, action in (
     (r"(?:plot|graph|chart|draw|make (?:a |me a )?(?:graph|plot|chart) of|(?:draw|show)(?: me)?"
      r" (?:a |the )?(?:graph|plot|chart) of) (?:the )?(?P<what>[\w ,()/%°.-]+?) (?:from|in|of|using"
      rf"|out of) {MEASURED}", _measured()),
-    (r"(?:make|write|create|prepare)(?: me)? (?:a |the )?(?:lab |test |measurement |data )?report"
+    (r"(?:(?:make|write|create|prepare)(?: me)? (?:a |the )?(?:lab |test |measurement |data )?"
+     r"|(?:a )?(?:lab|test|measurement) )report"
      rf" (?:from|on|of|about|with|for) (?:the )?(?:data |measurements )?(?:(?:in|of|from) )?"
      rf"{MEASURED}", _measured(True)),
     (r"(?:(?:find|get|open|show|download|bring up|look up|look for|search for|pull up|fetch)"

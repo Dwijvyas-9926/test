@@ -139,12 +139,17 @@ class Filing:
                     raise ToolError("From which folder? Say \"move all PDFs from Downloads to...\"")
                 return self._inside(source, wanted, bool(match["kind"]))
         if match := NEWEST.fullmatch(text):
-            wanted = endings(match["kind"])
+            kind = match["kind"].lower().removesuffix(" file").removesuffix(" files")
+            wanted, count = endings(kind), int(match["count"] or 1)
+            if wanted is None:
+                wanted = KINDS_OF.get(kind, KINDS_OF.get(kind.removesuffix("s")))
+            if wanted and not source and not re.search("download", text, re.I):
+                return self._newest(wanted, bool(re.match("screenshots?$", kind)))[:count]
             if wanted is not None:
                 folder = source or self.place("Downloads")
                 files = sorted(self._inside(folder, wanted, True),
                                key=lambda p: p.stat().st_mtime, reverse=True)
-                return files[:int(match["count"] or 1)]
+                return files[:count]
         out = []
         for part in re.split(r", (?:and )?| and ", text):
             out.append(self._thing(part, source, kinds))
@@ -174,6 +179,40 @@ class Filing:
         if re.match("this", text, re.I):  # what is in front, and not something from before
             return shown or system.selected_files() or ([] if front else last)
         return (last or shown)[:1] or ([] if several else system.selected_files())
+
+    def _newest(self, wanted: set[str], screenshots: bool = False) -> list[Path]:
+        """The files of a kind, the last one first, wherever they are. Those of the last minutes
+        may not be in the index yet, so the usual places are looked at as well."""
+        brain, policy = self.brain, self.brain.policy
+        made = brain.config.output_dir
+        places = [*policy.roots, made, *(p / "Screenshots" for p in (made, *policy.roots))]
+        if screenshots:  # Windows itself puts them there, which may be outside my folders
+            homes = [Path.home(), *(Path(o) for o in [os.environ.get("OneDrive")] if o)]
+            places += [h / "Pictures" / "Screenshots" for h in homes]
+        found = [Path(p) for e in wanted for p in brain.index.ending(e)]
+        for place in places:
+            with contextlib.suppress(OSError):
+                found += [p for p in place.iterdir() if p.suffix.lower() in wanted]
+        if screenshots:
+            found = [p for p in found if re.search("screen ?shot", f"{p.parent.name} {p.name}",
+                                                   re.I)]
+        times = {}
+        for path in found:
+            with contextlib.suppress(OSError):
+                times[path] = path.stat().st_mtime
+        if not times:
+            raise ToolError("I can't find a screenshot." if screenshots else
+                            f"I can't find a {'/'.join(sorted(wanted))} file.")
+        ordered = sorted(times, key=times.get, reverse=True)
+        try:
+            policy.check_change(ordered[0])
+        except Denied:
+            self._allowed(ordered[0].parent)
+        out = []
+        for path in ordered:
+            with contextlib.suppress(Denied):
+                out.append(policy.check_change(path))
+        return out
 
     def _inside(self, folder: Path, wanted: set[str], files_only: bool) -> list[Path]:
         out = []

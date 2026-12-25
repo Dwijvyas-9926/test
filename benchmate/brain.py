@@ -954,13 +954,14 @@ class Brain:
             return f"Opened {file.name}."
         return self.tool("open_file_in_app", {"path": str(file), "app": app})
 
-    def set_up(self, words: str) -> Callable[[], str] | None:
+    def set_up(self, words: str, project: bool = False) -> Callable[[], str] | None:
         """"get back to Avion": opens what goes with it. None if nothing is known."""
         thing = self.links.known(words, ("project", "work", "file", "person"))
         near = [t for t, s in self.links.near(thing, "file", 4) if s >= 0.5] if thing else []
         files = list(dict.fromkeys(([thing] if thing.startswith("file:") else []) + near))[:3]
-        if not files:
-            return None
+        if not files:  # a project that is only a folder so far
+            found = self.index.folders(words) if project else []
+            return (lambda: self.open_there(self.pick_path(found))) if found else None
 
         def run() -> str:
             opened = []
@@ -1078,7 +1079,8 @@ class Brain:
             except Unclear:  # several files have this name, so the user is asked which one
                 return lambda: self.open_there(self.filing.things(plain, None)[0])
             except (ToolError, Denied, OSError):
-                pass
+                if re.fullmatch(r"(?:the |my )?(?:last|latest|newest) screenshot", plain, re.I):
+                    return lambda: self.open_there(self.filing.things(plain, None)[0])
         if not found and re.search(r"\.\w{1,8}$", plain):
             found = self.index.closest(plain)
         if found:
@@ -1656,7 +1658,7 @@ class Brain:
     def _board_crashed(self, line: str) -> None:
         found = crashes.read(self.serial_tail())
         self.notice(f"Your board just crashed. {found.why if found else line.strip()[:150]} Say "
-                    "\"why did it crash\" for the line and what to do.")
+                    "\"why did my board crash\" for the line and what to do.")
 
     # Status
 

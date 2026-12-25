@@ -211,7 +211,7 @@ def _shape(q: Asked) -> str | None:
     if not _sure_of_lengths(q, "volume area surface circumference cylinder circle sphere ball cone "
                                "box cuboid block cube rectangle square tube pipe diameter radius "
                                "wide width long length high height tall deep depth thick x × * "
-                               "round"):
+                               "round across by"):
         return None
     wide = q.called("length", "diameter|across")
     if wide is None and (half := q.called("length", "radius")) is not None:

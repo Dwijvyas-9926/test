@@ -90,6 +90,8 @@ def read(text: str) -> Asked:
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = re.sub(r"(?<=\d) ?/ ?(?=\d)", "/", text).replace("’", "'")
     text = re.sub(r"\b1/(?=\d+ ?micro)", "", text)  # 1/16 microstepping
+    text = re.sub(rf"(?<![\w.])({NUMBER}) ?(?:x|×|by) ?({NUMBER}) ?(?:x|×|by) ?({NUMBER}) ?({UNIT})"
+                  r"(?![\w²])", r"\1 \4 x \2 \4 x \3 \4", text)
     # "20 x 5 mm", "20 and 60 teeth", "from 20 to 80 degrees": both have the unit
     text = re.sub(rf"(?<![\w.])({NUMBER})( ?(?:x|×|by|and|to) ?)({NUMBER}) ?({UNIT})(?![\w²])",
                   lambda m: f"{m[1]} {m[4]}{' ' + m[2].strip() + ' '}{m[3]} {m[4]}"

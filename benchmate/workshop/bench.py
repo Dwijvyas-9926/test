@@ -25,6 +25,7 @@ from . import asked, boards, cad, enclosure, firmware, kicad, shops, slicer, sol
 from .asked import Change, Wish
 from .boards import Board
 from .enclosure import Case
+from .hookup import Hookup
 from .linked import Linked, Made
 from .monitor import Monitor
 from .quantities import neat
@@ -62,6 +63,7 @@ class Bench:
         self.sketch: tuple[float, Path | None] = (0.0, None)  # the one compiled last
         self.told: set[tuple] = set()
         self.monitor = Monitor(self, home)
+        self.hookup = Hookup(self)
 
     @property
     def stock(self) -> stock.Stock:
@@ -74,6 +76,9 @@ class Bench:
         if wish := self._answer(text):
             return self._run(self.design, wish)
         wish = asked.recognise(text)
+        if not wish or wish.do in ("send", "design"):  # "a test sketch for a servo on the ESP32"
+            if job := self.hookup.find(text):
+                return job
         if not wish:
             return None
         with contextlib.suppress(Unclear), self.brain.only_looking():
@@ -549,10 +554,8 @@ class Bench:
         if not known:
             raise ToolError("No boards are set up in the Arduino IDE. Open Tools > Board > Boards "
                             "Manager there and install yours.")
-        try:
-            kept = json.loads(self.sketches.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            kept = {}
+        kept = self.kept_boards()
+        before = kept.get(str(sketch), "").lower()
         names, why = [], ""
         if place and not re.fullmatch(r"com ?\d+|(?:micro)?(?:controller|board)", place):
             names = firmware.meant(place, known)
@@ -561,8 +564,8 @@ class Bench:
                                 "there with Tools > Board > Boards Manager.")
         elif kind := firmware.fixed(sketch):
             return next((n for n, k in known.items() if kind.startswith(k)), kind), kind, ""
-        elif (name := kept.get(str(sketch))) in known:
-            return name, known[name], ""
+        elif before and (same := next((n for n in known if n.lower() == before), "")):
+            return same, known[same], ""
         else:
             here = {p.board for p in firmware.plugged() if p.board in known}
             hint = firmware.hinted(sketch, known)
@@ -580,9 +583,22 @@ class Bench:
             if not likely:
                 raise ToolError("No board with that name is set up in the Arduino IDE.")
             names = [likely[0] if len(likely) == 1 else self.brain.choose(title, likely[:8])]
-        kept[str(sketch)] = names[0]
-        self.sketches.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        self.keep_board(sketch, names[0])
         return names[0], known[names[0]], why
+
+    def kept_boards(self) -> dict[str, str]:
+        """Which board each sketch is for, the one of the last sketch at the end."""
+        try:
+            return json.loads(self.sketches.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def keep_board(self, sketch: Path, name: str) -> None:
+        kept = self.kept_boards()
+        kept.pop(str(sketch), None)
+        self.sketches.parent.mkdir(parents=True, exist_ok=True)
+        self.sketches.write_text(json.dumps(kept | {str(sketch): name}, ensure_ascii=False),
+                                 encoding="utf-8")
 
     def _built(self, wish: Wish) -> tuple[firmware.Built, str]:
         found = self._sketches(wish.name)
