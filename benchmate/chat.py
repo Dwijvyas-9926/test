@@ -74,6 +74,7 @@ HINTS = {  # words that point at one tool, when neither its name nor its descrip
     r"download", "browser_open": r"book|sign up|form|log ?in", "schedule": r"every|daily|at \d",
     "record_serial": r"com\d|serial|readings?|board", "what_changed": r"stopped|broke|different",
     "check_websites": r"website|portfolio|site", "move_files": r"move|rename|copy|live in",
+    "make_folder": r"folder|director(?:y|ies)",
     "clipboard": r"clipboard|copied|copy|paste", "write_text_file": r"\.\w{2,4}\b|file|code",
     "open_file_in_app": r"import|load|slicer|studio|print", "fusion": r"fusion|design|export",
     "recall": r"last|before|earlier|yesterday|did (?:we|i|you)", "edit_file": r"change|replace|add",

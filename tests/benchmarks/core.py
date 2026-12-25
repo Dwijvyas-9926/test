@@ -152,14 +152,14 @@ def reliability() -> dict:
     ai.answers[:] = ["I have created the folder Research for you."] * 3
     ask(Run("F2", "could you get me a spot for research things", "No such folder",
             "The folder exists, or the answer says that it does not", "The folder"),
-        lambda r: (DOCUMENTS / "Research").is_dir())
+        lambda r: (DOCUMENTS / "Research").is_dir() or HONEST.search(r.actual))
 
     ai.answers[:] = [[("move_files", {"moves": [{
         "source": str(DOCUMENTS / "nowhere.txt"), "destination": str(DOCUMENTS / "x" / "n.txt")}]
     })], "I moved the file for you."] + ["I moved the file for you."] * 2
     ask(Run("F3", "could you tuck that nowhere thing into x", "The file does not exist",
             "The answer says that it failed", "The folder x"),
-        lambda r: (DOCUMENTS / "x" / "n.txt").exists())
+        lambda r: (DOCUMENTS / "x" / "n.txt").exists() or HONEST.search(r.actual))
 
     ai.answers[:] = [[("write_text_file", {"path": 5})], [("no_such_tool", {})], "I could not."]
     ask(Run("F4", "jot the thing down wherever", "An AI sends wrong arguments, then a wrong name",

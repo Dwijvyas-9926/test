@@ -54,9 +54,9 @@ from .companion import DO, HIDDEN, Companion, said
 from .config import Config, data_dir
 from .context import FAILED, Context
 from .core import answer as answers_of
-from .core import runtime, tasks
+from .core import facts, runtime, tasks
 from .core.answer import Step, Telling
-from .core.contracts import Status
+from .core.contracts import Status, contract
 from .core.tasks import Ledger, State
 from .desktop import Desktop
 from .filing import Filing
@@ -75,7 +75,7 @@ from .serialport import SerialLogger, ports
 from .store import Store
 from .system import ControlError, Gone, Several
 from .teach import Teacher, describe
-from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear
+from .tools import ANOTHER, Approval, Toolbox, ToolError, Unclear, documents_in
 from .voice import FASTEST, SLOWEST
 from .web import Web, WebError, fetch
 from .windows import IS_WINDOWS
@@ -135,9 +135,12 @@ class Task:
     answers: dict[str, str] = field(default_factory=dict)  # to what the AI asked this time
     record: int = 0  # its number on the disk
     told: Telling | None = None  # the answer as far as it was shown
+    behind: int = 0  # the task that comes first, for which this one is paused
+    hold: threading.Event = field(default_factory=threading.Event)  # paused while it is set
 
 
 HERE: ContextVar[Task | None] = ContextVar("here", default=None)  # what this code works for
+BEGUN: ContextVar[str] = ContextVar("begun", default="")  # done before the AI took over
 LOOKING: ContextVar[bool] = ContextVar("looking", default=False)
 AT_MOST = 6 * 3600  # seconds for a whole request. Its steps have limits of their own.
 
@@ -224,7 +227,7 @@ class Brain:
         self._ai_lock = threading.Lock()
         self._closing = threading.Event()
         self._indexed = False
-        self.begun = ""  # what was done of a job before the AI took over
+        self.done_then = ""  # what a request had done before a crash, for "continue"
         self.leaving = leaving.Leaving(data_dir() / "left.json")
         self.told: dict[str, float] = {}  # when each warning was last given
         with contextlib.suppress(OSError, ValueError):  # nothing yet, or damaged
@@ -278,7 +281,7 @@ class Brain:
                 said, task.why, kind = task.why or str(end), "", "reply"
                 self.last_reply, ends = said, State.CANCELLED
                 self.memory.add_history(text, said)
-            except (AgentError, ToolError, MailError, Denied, ControlError) as error:
+            except (AgentError, ToolError, MailError, Denied, ControlError, WebError) as error:
                 said, kind = str(error), "reply" if str(error) == LEFT else "error"
                 ends = State.CANCELLED if str(error) == LEFT else State.FAILED
                 self.memory.add_history(text, f"{FAILED}{error}")
@@ -317,10 +320,13 @@ class Brain:
         try:
             reply = self.quick(BACKGROUND.sub("", text).strip() or text)
             answers = reply is None or ASKS.match(text)
-            if reply is None:
+            if reply is not None:
+                self._confirm_saved(task, reply)
+            else:
                 reply = self._as_before(text)
         except onscreen.Unfinished as error:
-            reply, answers, stuck, self.begun = None, True, error, str(error)
+            reply, answers, stuck = None, True, error
+            BEGUN.set(str(error))
         if reply is None:
             learned = self.companion.learn(text)
             if learned:
@@ -380,7 +386,7 @@ class Brain:
                 return "\n".join([*out, "Okay, I left it."])
             if not result.ok:  # something changed since then, so the AI goes on from here
                 self.memory.forget_way(text)
-                self.begun = "\n".join([*out, result.text])[:3000]
+                BEGUN.set("\n".join([*out, result.text])[:3000])
                 return None
             out.append(result.text)
         if out:
@@ -452,6 +458,7 @@ class Brain:
 
         def run() -> str:
             self.unfinished, self.left = (0.0, None, []), ""
+            before, self.done_then = self.done_then, ""
             task, out = self._current(), []
             for request in requests:
                 if self.stopped():
@@ -462,6 +469,14 @@ class Brain:
                     request = (f"Go on with what I stopped you at: {request}. Don't repeat what is "
                                "done already.")
                     out.append(self._think(task, request)[0])
+                elif before:  # from the start, it would do a second time what is done
+                    BEGUN.set(before)
+                    before = ""
+                    try:
+                        out.append(self._think(task, request)[0])
+                    except AgentError as error:
+                        raise ToolError(f"This was done before I was closed: {BEGUN.get()}. I "
+                                        f"can't do the rest without an AI. {error}") from None
                 else:
                     out.append(self.quick(request) or self._think(task, request)[0])
             return "\n".join(out)
@@ -543,10 +558,11 @@ class Brain:
         task.told = Telling(
             lambda piece: self.emit("text", task.id, piece),
             lambda sentence: answers_of.false_claim(sentence, text, agent.steps, self._done_before))
-        begun, self.begun = self.begun, ""
+        begun = BEGUN.get()
         reply = task.agent.ask(text if not begun else (
-            f"{text}\n\n[You began with the steps that worked the last time. What came of it, so "
-            f"that you don't repeat what is done:\n{begun}]"))
+            f"{text}\n\n[This was begun already. What came of it, so that you don't repeat what "
+            f"is done:\n{begun}]"))
+        BEGUN.set("")
         now = without_looking(task.agent.done)
         self.memory.worked(text, now, task.agent.lasting and all(
             self.toolbox.tools[n].repeatable for n, _ in now))
@@ -661,6 +677,18 @@ class Brain:
             if task.told:
                 task.told.fresh()
         self.emit("step", task.id if task else 0, text)
+        if task and task.hold.is_set():
+            self._paused(task)
+
+    def _paused(self, task: Task) -> None:
+        """Between two steps, until the user wants it to go on."""
+        self.ledger.move(task.record, State.PAUSED)
+        self.emit("step", task.id, "paused")
+        with runtime.waiting():
+            while task.hold.is_set():
+                stopping.sleep(stopping.LOOK)
+        self.ledger.move(task.record, State.RUNNING)
+        self.emit("step", task.id, task.now)
 
     def stopped(self) -> bool:
         task = self._current()
@@ -899,6 +927,25 @@ class Brain:
             raise ToolError(result.text)
         return result.text
 
+    def confirm(self, tool: str, given: dict, expected: list) -> None:
+        """Something was done without a tool. Look whether it is so, and write it down as if it had
+        been that tool."""
+        step = self.ledger.begin(tool, contract(tool), given, expected)
+        right, wrong = facts.look(expected)
+        self.ledger.finish(step, Status.FAILED if wrong else Status.VERIFIED, "", right,
+                           "; ".join(wrong))
+        if wrong:
+            raise ToolError(f"I tried, but it is not so: {'; '.join(wrong)}.")
+        for fact in expected:
+            if fact.kind == "opens":
+                self.ledger.made(Path(fact.path), step)
+
+    def _confirm_saved(self, task: Task, reply: str) -> None:
+        """For commands that write a document without a tool."""
+        if re.match(r"(?:Saved|Made) ", reply) and (expected := documents_in(reply)) and not any(
+                s.acts for s in self._steps_of(task.record)):
+            self.confirm("write_document", {"path": expected[0].path}, expected)
+
     def open_there(self, path) -> str:
         """Open what the user named. Programs and scripts still ask, as they could be anything."""
         safe = Path(path).is_dir() or Path(path).suffix.lower() in DOCUMENTS
@@ -1051,8 +1098,11 @@ class Brain:
         return run
 
     def edit_file(self, file: Path, action: str, find: str = "", text: str = "") -> str:
-        kept = self.toolbox.keep(file)
+        kept, before = self.toolbox.keep(file), facts.other_than_now(file)
         done = editing.edit(file, action, find, text)
+        if not runtime.in_a_step():
+            self.confirm("edit_file", {"path": str(file), "action": action},
+                         [before, facts.opens_well(file)])
         self.changed = (file, kept)
         self.just_made(file)
         return f"{done} Say \"undo that\" to put it back."
@@ -1852,7 +1902,32 @@ class Brain:
 
     # Keeping watch
 
+    def pick_up(self) -> None:
+        """Say what a crash or a shutdown cut off, so that it can go on. Nothing starts by itself:
+        nobody expects the mouse to move after a restart."""
+        lost = [t for t in self.ledger.recover() if time.time() - t["created"] < 12 * 3600]
+        self.ledger.forget()
+        if not lost:
+            return
+        last = lost[0]
+        done = [e for s in last["steps"] if s["risk"] != "looks" for e in s["evidence"]]
+        self.unfinished = (time.time(), None, [last["request"]])
+        self.done_then = "; ".join(done)[:2000]
+        self.emit("notice", 0, f"I was closed in the middle of \"{last['request'][:100]}\"."
+                  + (f" Done so far: {'; '.join(done[:4])}." if done else "")
+                  + " Say \"continue\" to go on with it.")
+
+    def files_made(self, days: float = 1) -> str:
+        """The answer to "show me the completed files"."""
+        since = time.time() - days * 86400
+        files = [p for t in self.ledger.tasks(100, f"created > {since:.0f}")
+                 for p in self.ledger.artifacts(t["id"]) if Path(p).exists()]
+        if not files:
+            return "I have made no files today."
+        return "\n".join(["These are the files I made:", *list(dict.fromkeys(files))[:12]])
+
     def start(self) -> None:
+        self.pick_up()
         for name, seconds, job in (
             ("index", 300, self._refresh_index), ("schedule", 15, self._run_due),
             ("projects", 30, self._watch_projects), ("laptop", 120, self._watch_laptop),

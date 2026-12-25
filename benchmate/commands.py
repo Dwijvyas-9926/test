@@ -637,6 +637,9 @@ def _fixed(brain) -> dict[str, Callable[[], str]]:
         "|your last tasks|show your last tasks|what were your last tasks|what were the last tasks"
         "|what have i asked you|what did i ask you today|task history|show the task history"
         "|history", brain.context.today)
+    add("show me the completed files|show the completed files|show me the files you made"
+        "|which files did you make|what files did you make|show me what you made"
+        "|which files have you made|where are the files you made", brain.files_made)
     add("what are you doing|what are you doing now|what are you working on|what are you up to"
         "|what's the current task|what is the current task|current task|what is next|what's next",
         lambda: f"Nothing right now. {brain.context.last()}")

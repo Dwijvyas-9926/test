@@ -20,10 +20,39 @@ LOOK = 0.02
 GRACE = 0.2  # seconds a step gets to end by itself after Stop
 _clock: ContextVar[_Clock | None] = ContextVar("clock", default=None)
 _owner: ContextVar[object] = ContextVar("owner", default=None)
+_step: ContextVar[str] = ContextVar("step", default="")
+
+
+def in_a_step() -> bool:
+    """Whether a tool is running this code, which then has its own check."""
+    return _step.get() not in ("", "request")
 
 
 class TimedOut(Exception):
     """It took longer than its contract allows."""
+
+
+class _Signal(threading.Event):
+    """To stop one step. It also counts as given as soon as the task around it is stopped, so there
+    is no moment in which one more step could begin."""
+
+    def __init__(self, around: threading.Event | None):
+        super().__init__()
+        self.around = around
+
+    def is_set(self) -> bool:
+        if not super().is_set() and self.around and self.around.is_set():
+            self.set()  # for good, whatever the task does later
+        return super().is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        end = None if timeout is None else time.monotonic() + timeout
+        while not self.is_set():
+            left = LOOK if end is None else min(LOOK, end - time.monotonic())
+            if left <= 0:
+                return False
+            super().wait(left)
+        return True
 
 
 class _Clock:
@@ -141,13 +170,14 @@ class Runtime:
         stopping.check()
         self.locks.take(names, owner, told)
         box: dict = {}
-        over, done = threading.Event(), threading.Event()
+        over, done = _Signal(stopping.signal()), threading.Event()
         clock, number = _Clock(seconds, _clock.get()), next(self._numbers)
         holder = [owner]
         context = copy_context()
 
         def inside():
             _clock.set(clock)
+            _step.set(name)
             with stopping.by(over):
                 box["result"] = job()
 

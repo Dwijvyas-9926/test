@@ -12,6 +12,7 @@ import pytest
 from benchmate import update
 from benchmate.app import App
 from benchmate.config import Config
+from benchmate.core.tasks import State
 from benchmate.tools import Approval, Plan, ToolError
 from benchmate.voice import speakable
 
@@ -642,7 +643,7 @@ def test_it_finishes_one_task_before_the_next(app, monkeypatch):
     def think(task, text):
         began.append(text)
         go.wait(5)
-        return "Stopped." if task.stop.is_set() else f"Did {text}."
+        return "Stopped." if task.stop.is_set() else f"Did {text}.", State.COMPLETED
     monkeypatch.setattr(app.brain, "_think", think)
     monkeypatch.setattr(app.brain, "quick", lambda text: "Done." if text == "mute" else None)
     app.heard("prepare the first plan")
@@ -676,7 +677,7 @@ def test_a_typed_stop_ends_everything_and_is_not_put_in_line(app, monkeypatch, w
     def think(task, text):
         began.append(text)
         task.stop.wait(5)
-        return "Okay."
+        return "Okay.", State.COMPLETED
     monkeypatch.setattr(app.brain, "_think", think)
     app.ask("prepare the first plan")
     app.until(lambda: began)
@@ -695,7 +696,7 @@ def test_what_are_you_doing_and_continue(app, monkeypatch):
         app.brain.step("reading the page")
         if hold:
             task.stop.wait(5)
-        return "Half of it"
+        return "Half of it", State.COMPLETED
     monkeypatch.setattr(app.brain, "_think", think)
     app.heard("prepare the first plan")
     app.until(lambda: began)
@@ -719,7 +720,8 @@ def test_what_are_you_doing_and_continue(app, monkeypatch):
 @pytest.mark.parametrize("said, stops", [
     ("Obvious stop.", True), ("Jarvis, stop!", True), ("just stop it now", True),
     ("Stop, stop.", True), ("don't stop", False), ("stop the music", False),
-    ("find the bus stop", False), ("what is a full stop", False)])
+    ("find the bus stop", False), ("The stop.", True), ("a stop", True),
+    ("the bus stop", False), ("the last stop", False), ("what is a full stop", False)])
 def test_a_stop_that_was_heard_badly_still_stops(said, stops):
     from benchmate.app import SPOKEN_STOP, tidy
     assert bool(SPOKEN_STOP.fullmatch(tidy(said))) == stops
@@ -731,7 +733,7 @@ def test_a_badly_heard_stop_is_not_put_in_line(app, monkeypatch):
     def think(task, text):
         began.append(text)
         task.stop.wait(5)
-        return "Okay."
+        return "Okay.", State.COMPLETED
     monkeypatch.setattr(app.brain, "_think", think)
     app.heard("prepare the first plan")
     app.until(lambda: began)
@@ -748,7 +750,7 @@ def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
         began.append(text)
         if len(began) == 1:
             task.stop.wait(5)
-        return "Okay."
+        return "Okay.", State.COMPLETED
     monkeypatch.setattr(app.brain, "_think", think)
     app.heard("export the viome design")
     app.until(lambda: began)
@@ -756,3 +758,114 @@ def test_a_correction_stops_what_is_running_and_does_it_right(app, monkeypatch):
     app.until(lambda: len(began) == 2)
     app.finished()
     assert began[1] == "export the Vyom design"
+
+
+@pytest.fixture
+def slow(app, monkeypatch):
+    """An AI that works until it is told to go on, and says at every step where it is."""
+    app.began, app.go = [], threading.Event()
+
+    def think(task, text):
+        app.began.append(text)
+        while not app.go.wait(0.02) and not task.stop.is_set():
+            app.brain.step(f"reading for {text}")
+        return ("Stopped." if task.stop.is_set() else f"Did {text}."), State.COMPLETED
+    monkeypatch.setattr(app.brain, "_think", think)
+    monkeypatch.setattr(app.brain, "quick", lambda text: None)
+    app.state = lambda text: next(t["state"] for t in app.tasks() if t["request"] == text)
+    return app
+
+
+ONE, TWO = "research brushless motors for a drone", "explain how a buck converter works"
+
+
+def test_two_questions_are_worked_on_side_by_side(slow):
+    slow.ask(ONE)
+    slow.ask(TWO)
+    slow.until(lambda: len(slow.began) == 2)
+    slow.ask("then open the report in word")  # it needs the screen, and points back
+    time.sleep(0.05)
+    assert len(slow.began) == 2 and slow.tasks()[-1]["state"] == "queued"
+    slow.go.set()
+    slow.until(lambda: len(slow.kinds("reply")) + len(slow.kinds("error")) == 3)
+    slow.finished()
+
+
+def test_one_of_two_is_cancelled_by_its_name(slow):
+    slow.ask(ONE)
+    slow.ask(TWO)
+    slow.until(lambda: len(slow.began) == 2)
+    slow.ask("cancel the motor research")
+    slow.until(lambda: slow.state(ONE) == "cancelled")
+    assert slow.state(TWO) == "running"
+    slow.go.set()
+    slow.finished()
+    assert slow.state(TWO) == "completed"
+
+
+def test_a_name_that_fits_neither_or_both_cancels_nothing(slow):
+    slow.ask("research brushless motors")
+    slow.ask("research motor drivers")
+    slow.until(lambda: len(slow.began) == 2)
+    assert slow._about_a_task("cancel the motor research") is None
+    assert slow._about_a_task("cancel the shutdown") is None
+    slow.go.set()
+    slow.finished()
+
+
+def test_pause_and_go_on(slow):
+    slow.ask(ONE)
+    slow.until(lambda: slow.began)
+    slow.ask("pause the research")
+    slow.until(lambda: slow.state(ONE) == "paused")
+    slow.go.set()
+    time.sleep(0.1)
+    assert not slow.kinds("reply")
+    slow.ask("continue")
+    slow.finished()
+    assert slow.state(ONE) == "completed" and slow.began == [ONE]
+
+
+def test_a_paused_task_can_be_stopped(slow):
+    slow.ask(ONE)
+    slow.until(lambda: slow.began)
+    slow.ask("pause")
+    slow.until(lambda: slow.state(ONE) == "paused")
+    slow.ask("stop")
+    slow.finished()
+    assert slow.state(ONE) == "cancelled"
+
+
+def test_what_comes_first_makes_the_others_wait(slow):
+    slow.ask(ONE)
+    slow.ask(TWO)
+    slow.until(lambda: len(slow.began) == 2)
+    slow.ask("do the converter first")
+    slow.until(lambda: slow.state(ONE) == "paused")
+    assert slow.state(TWO) == "running"
+    slow.go.set()
+    slow.finished()
+    assert slow.state(ONE) == slow.state(TWO) == "completed"
+
+
+def test_the_same_request_twice_is_done_once(app):
+    did = []
+    app.brain.quick = lambda text: did.append(text) or "Done."
+    app.ask("add milk to my list")
+    app.ask("add milk to my list")
+    app.finished()
+    app.ask("volume up")
+    app.finished()
+    app.ask("volume up")
+    app.finished()
+    assert did == ["add milk to my list", "volume up", "volume up"]
+
+
+def test_the_page_of_tasks_shows_steps_and_what_was_checked(app, home):
+    app.ask("make a folder called Prints in Documents")
+    app.finished()
+    (task,) = app.tasks()
+    assert task["state"] == "completed" and task["steps"][0]["status"] == "verified"
+    assert task["steps"][0]["evidence"]
+    assert app.call("open_made", ["C:/Windows/notepad.exe"]) == "I did not make that file."
+    assert app.call("task_do", [task["id"], "forget"]) == "Forgotten." and not app.tasks()

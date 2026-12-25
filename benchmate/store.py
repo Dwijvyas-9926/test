@@ -37,7 +37,8 @@ CREATE INDEX IF NOT EXISTS by_project ON snapshots(project, id);
 LATER = ("""
 CREATE TABLE task(
     id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, kind TEXT, state TEXT, created REAL,
-    started REAL, ended REAL, plan TEXT, answer TEXT, priority INTEGER DEFAULT 0);
+    started REAL, ended REAL, plan TEXT, answer TEXT, priority INTEGER DEFAULT 0,
+    process INTEGER, born REAL);
 CREATE TABLE step(
     id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, tool TEXT, capability TEXT, risk TEXT,
     input TEXT, expects TEXT, status TEXT, attempts INTEGER DEFAULT 1, started REAL, ended REAL,

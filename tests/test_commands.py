@@ -3,6 +3,7 @@
 import pytest
 
 from benchmate import commands, desktop, system, windows
+from benchmate.brain import HERE
 from benchmate.reading import Found
 from benchmate.system import ControlError
 from benchmate.tools import Approval

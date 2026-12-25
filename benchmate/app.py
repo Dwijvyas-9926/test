@@ -20,6 +20,7 @@ from .brain import BACKGROUND, Brain, Question
 from .choosing import Choice, which
 from .commands import BESIDE, find, is_complete, tidy
 from .config import PROVIDERS, Config, data_dir
+from .context import POINTS_BACK
 from .links import linked_name
 from .names import CORRECTS
 from .tools import ToolError, printable
@@ -33,7 +34,7 @@ NO = re.compile(r"(no|nope|nah|don'?t|do not|cancel|stop|decline|never ?mind|lea
 STOP = re.compile(r"(stop|stop it|stop that|cancel|cancel that|never ?mind|be quiet|quiet|shut up"
                   r"|enough|that'?s enough|stop talking)", re.I)
 # After the wake phrase one word is easily heard wrong: "Jarvis, stop" came as "Obvious stop"
-SPOKEN_STOP = re.compile(r"(?!(?:do not|don't|never|bus|full|pit|non|the|a|first|last|next)\b)"
+SPOKEN_STOP = re.compile(r"(?!.*\b(?:do not|don't|never|bus|full|pit|non|first|last|next)\b)"
                          r"(?:[\w']+[ ,]+){0,2}stop(?:[ ,]+(?:it|that|now|please|working|stop))*",
                          re.I)
 DOING = re.compile(r"(?:what are you (?:doing|working on|up to)(?: now| right now)?"
@@ -44,6 +45,25 @@ DOING = re.compile(r"(?:what are you (?:doing|working on|up to)(?: now| right no
 DONE = re.compile(r"(thanks|thank you|thank you so much|thanks a lot|that'?s (all|it)|bye|goodbye"
                   r"|nothing|nothing else|no thanks|no thank you|go away|okay thanks|ok thanks)",
                   re.I)
+# Questions and research need no window, so other things can go on meanwhile
+ALONE = re.compile(
+    r"(?:(?:please|can you|could you|now|also) )*(?:re?sea?rch|find out|look up|look into|compare"
+    r"|explain|analy[sz]e|tell me about|write (?:me )?(?:a|an) (?:\w+ ){0,3}(?:report|essay|story"
+    r"|poem|summary|comparison)|what|who|why|how|which|when|where|is|are|does)\b.*", re.I | re.S)
+RESEARCH = re.compile(r"(?:(?:please|can you|could you|now|also|do(?: a)?) )*re?sea?rch\b", re.I)
+HANDS = re.compile(
+    r"\b(?:open|click|press|type|paste|send|message|whats ?app|e-?mail|screen|window|chrome|edge"
+    r"|firefox|browser|notepad|word|excel|powerpoint|fusion|bambu|kicad|arduino|spotify|clipboard"
+    r"|this|here|then|after that|print|play|close)\b", re.I)
+END = re.compile(r"(?:please )?(?:stop|cancel|end|abort|forget)(?: (?:the|my|that))? (.+)", re.I)
+PAUSE = re.compile(r"(?:please )?(?:pause|hold)(?: (?:the|my|that|it))*(?: (.+))?", re.I)
+RESUME = re.compile(r"(?:please )?(?:resume|unpause|continue|go on|carry on)(?: with)?"
+                    r"(?: (?:the|my|that|it))*(?: (.+))?", re.I)
+FIRST = re.compile(r"(?:please )?(?:prioriti[sz]e|do|finish)(?: (?:the|my|that))? (.+?)(?: first)?",
+                   re.I)
+TWICE = re.compile(r"(?:please )?(?:add|remind|send|make|create|note|write|order|schedule|set up"
+                   r"|draft|e-?mail|message)\b", re.I)
+AT_ONCE = 3  # requests to an AI side by side
 WAITING = ("On it.", "One moment.", "Let me see.", "Working on it.")
 SAME_CONVERSATION = 15 * 60
 MAX_TURNS = 8  # without the wake word, so a TV in the room cannot keep it talking
@@ -117,6 +137,7 @@ class App:
         self._downloading = False
         self._installing = False
         self._next_aloud = False
+        self._asked: tuple[float, str] = (0.0, "")
         self._voice_lock = threading.Lock()
         self.greeted = threading.Event()  # the page is there and has asked for its contents
         self.shell = None  # the windows, when there are any
@@ -142,7 +163,7 @@ class App:
         "hello", "ask", "stop", "answer", "pick", "listen", "hush", "mute", "lists", "change",
         "settings", "save_settings", "test_ai", "get_voice", "save_routine", "pick_folder",
         "open_data", "connect_claude", "finish_setup", "try_voice", "open_link", "open_window",
-        "update", "save_key", "test_microphone", "get_ai",
+        "update", "save_key", "test_microphone", "get_ai", "tasks", "task_do", "open_made",
     )
 
     def call(self, name: str, arguments: list) -> object:
@@ -192,6 +213,14 @@ class App:
             # not one more thing to do, but the end of all of it
             self.stop()
             return working[0].id if working else current
+        if (told := self._about_a_task(said)) is not None:
+            self.send({"kind": "notice", "text": told})
+            if aloud:
+                self._say(told, listen=False)
+            return current
+        if self._twice(said):
+            self.send({"kind": "notice", "text": "You said that twice, so I do it once."})
+            return current
         if (working := self._working() or self._busy()) and DOING.fullmatch(said):
             answer = self._doing(working[0])
             for other in self._busy():
@@ -201,8 +230,7 @@ class App:
             if aloud:
                 self._say(answer, listen=False)
             return working[0].id
-        if (working := self._working()) and not self._beside(said) and (
-                not BACKGROUND.search(text)):
+        if (working := self._in_the_way(said)) and not BACKGROUND.search(text):
             if CORRECTS.fullmatch(said):  # "no, I said Avion": what it is doing is wrong
                 self._next.insert(0, (text, None, aloud))
                 for task in working:
@@ -215,12 +243,13 @@ class App:
                     self._say("I'll do that next." if not isinstance(first, Question) else
                               f"That comes next. First, {first.request.spoken or 'please answer'}",
                               listen=bool(first))
-            if not self._working():  # it finished in this very moment
+            if not self._in_the_way(said):  # it finished in this very moment
                 self._go_on()
             return working[0].id
         # Known before it starts, because an instant command answers before submit returns.
         self._next_aloud = aloud
-        task = self.brain.submit(text, chosen, self._apart(said))
+        self._asked = (time.monotonic(), said)
+        task = self.brain.submit(text, chosen, self._apart(said) or self._alone(said))
         self._current = (task.id, time.time())
         return task.id
 
@@ -238,6 +267,126 @@ class App:
         return bool(wish and wish.do not in ("print", "open", "show", "stock")
                     and self.brain.bench.find(said))
 
+    def _alone(self, said: str) -> bool:
+        """A question or research that the AI can work on without a window."""
+        return bool(ALONE.fullmatch(said) and not HANDS.search(said)
+                    and (RESEARCH.match(said) or not find(self.brain, said)))
+
+    def _in_the_way(self, said: str) -> list:
+        """The tasks that have to be finished before this one can begin."""
+        if self._beside(said):
+            return []
+        if POINTS_BACK.search(said) and (busy := self._busy()):
+            return busy  # "send it to Ravi": what "it" is comes out of the work
+        working = self._working()
+        if not self._alone(said):
+            return working
+        asking = [t for t in self._busy() if t.agent or not t.apart]
+        return asking if len(asking) >= AT_ONCE else []
+
+    def _twice(self, said: str) -> bool:
+        """The same thing again while it is being done, or within a moment. Loud, louder: that is
+        meant. Two entries on a list are not."""
+        at, before = self._asked
+        if any(tidy(t.request) == said for t in self._busy() if t.thread) and TWICE.match(said):
+            return True
+        if any(tidy(text) == said for text, *_ in self._next):
+            return True
+        return said == before and time.monotonic() - at < 1.5 and bool(TWICE.match(said))
+
+    def _meant(self, words: str, among: list) -> object | None:
+        """The one task that these words are about."""
+        words = re.sub(r"\b(?:task|job|one|request|operation|thing|work|now|first)\b", " ",
+                       words or "", flags=re.I)
+        wanted = {w[:5].lower() for w in re.findall(r"\w{3,}", words)}
+        if not wanted:
+            return among[-1] if among and not words.strip() else None
+        fits = [t for t in among if wanted <= {
+            w[:5].lower() for w in re.findall(r"\w{3,}", t.request)}]
+        return fits[-1] if len(fits) == 1 else None
+
+    def _about_a_task(self, said: str) -> str | None:
+        """Pause, continue, cancel or prefer one of the tasks that are running. None if it is
+        about something else, such as the music."""
+        busy = self._busy()
+        if not busy:
+            return None
+        held = [t for t in busy if t.hold.is_set()]
+        if (m := RESUME.fullmatch(said)) and held and (task := self._meant(m[1], held)):
+            return self.task_do(task.record, "resume")
+        if (m := PAUSE.fullmatch(said)) and (task := self._meant(m[1], busy)):
+            return self.task_do(task.record, "pause")
+        if (m := END.fullmatch(said)) and (task := self._meant(m[1], busy)):
+            return self.task_do(task.record, "cancel")
+        if (m := END.fullmatch(said)) or (m := FIRST.fullmatch(said)):
+            for n, (text, *_) in enumerate(self._next):
+                words = {w[:5].lower() for w in re.findall(r"\w{3,}", m[1])} - {"first", "task"}
+                if words and words <= {w[:5].lower() for w in re.findall(r"\w{3,}", text)}:
+                    item = self._next.pop(n)
+                    if END.fullmatch(said):
+                        return f"Okay, I won't do that: {text}"
+                    self._next.insert(0, item)
+                    return f"That comes first now: {text}"
+        if len(busy) > 1 and (m := FIRST.fullmatch(said)) and (task := self._meant(m[1], busy)):
+            return self.task_do(task.record, "first")
+        return None
+
+    # The list of tasks
+
+    def tasks(self, count: int = 30) -> list[dict]:
+        """Every task with its steps, for the page that shows them."""
+        busy, out = {t.record: t for t in self._busy()}, []
+        for row in self.brain.ledger.tasks(count):
+            task, steps = busy.get(row["id"]), self.brain.ledger.steps(row["id"])
+            out.append({
+                "id": row["id"], "request": printable(row["request"]), "state": row["state"],
+                "began": row["created"], "ended": row["ended"], "plan": row["plan"],
+                "answer": printable(row["answer"] or ""), "running": bool(task),
+                "now": printable(task.now) if task else "",
+                "files": self.brain.ledger.artifacts(row["id"]),
+                "steps": [{
+                    "what": s["capability"], "status": s["status"], "looks": s["risk"] == "looks",
+                    "attempts": s["attempts"], "evidence": s["evidence"],
+                    "seconds": round((s["ended"] or time.time()) - s["started"], 1),
+                    "problem": printable(s["error"] or "")} for s in steps],
+            })
+        return out + [{"id": 0, "request": printable(text), "state": "queued", "steps": []}
+                      for text, *_ in self._next]
+
+    def task_do(self, record: int, what: str) -> str:
+        """pause, resume, cancel or first, for a running task. forget, for one that is over."""
+        busy = self._busy()
+        task = next((t for t in busy if t.record == record), None)
+        if what == "forget" and not task:
+            self.brain.ledger.forget(task=record)
+            return "Forgotten."
+        if not task:
+            return "That is finished already."
+        if what == "cancel":
+            task.hold.clear()
+            self.stop(task.id)
+            return f"Stopped: {task.request}"
+        if what == "first":
+            for other in busy:
+                if other is not task:
+                    other.hold.set()
+                    other.behind = task.id
+            self.brain.ledger.prefer(record, 1)
+            what = "resume"
+        (task.hold.set if what == "pause" else task.hold.clear)()
+        return (f"Paused after this step: {task.request}" if what == "pause"
+                else f"Going on with: {task.request}")
+
+    def open_made(self, path: str) -> str:
+        """Open a file that a task made, and nothing else."""
+        if path not in {p for t in self.brain.ledger.tasks(200)
+                        for p in self.brain.ledger.artifacts(t["id"])}:
+            return "I did not make that file."
+        try:
+            return self.brain.tool("open_path", {"path": path})
+        except ToolError as error:
+            return str(error)
+
     def _beside(self, said: str) -> bool:
         """What can be done at once without getting in the way of the work: the volume, the time,
         a sum, a reminder. It needs neither the AI nor a program on the screen."""
@@ -253,7 +402,7 @@ class App:
         return out
 
     def _go_on(self) -> None:
-        if self._next and not self._working():
+        if self._next and not self._in_the_way(tidy(self._next[0][0])):
             self.ask(*self._next.pop(0))
 
     def busy(self) -> bool:
@@ -279,6 +428,7 @@ class App:
     def answer(self, number: int, approved: bool, always: bool = False) -> None:
         if question := self.questions.pop(number, None):
             question.answer(bool(approved), bool(always))
+            self._asked = (0.0, "")
             self.send({"kind": "answered", "id": number, "approved": bool(approved)})
 
     def pick(self, number: int, option: int, always: bool = False) -> None:
@@ -290,6 +440,7 @@ class App:
 
     def _settled(self, number: int) -> None:
         if self.questions.pop(number, None):
+            self._asked = (0.0, "")  # after an answer, the same words again are meant
             self.send({"kind": "answered", "id": number, "approved": True})
 
     def listen(self) -> None:
@@ -767,6 +918,10 @@ class App:
 
     def _on_idle(self, task_id: int, _) -> None:
         self._current = (self._current[0], time.time())
+        for task in self._busy():
+            if task.behind == task_id:  # the one that was to come first is done
+                task.behind = 0
+                task.hold.clear()
         self.send({"kind": "idle", "task": task_id})
         self._go_on()
 

@@ -116,12 +116,16 @@ class Result:
 
 
 # "Saved C:\\Reports\\Motors.pdf", which is how every tool that writes a document names it
-SAVED = re.compile(r"^(?:Saved |Made |(?=[A-Z]:\\\S|/\w))(.+?)\.?$", re.M)
+SAVED = re.compile(r"^(?:Saved |Made )(.+?)\.?$|^((?:[A-Z]:\\|/).+\.\w{2,5})$", re.M)
+
+
+def saved(said: str) -> list[Path]:
+    return [Path(named or alone) for named, alone in SAVED.findall(said)]
 
 
 def documents_in(said: str) -> list[Fact]:
     """The files that a tool says it saved can be opened."""
-    paths = [Path(p) for p in SAVED.findall(said)]
+    paths = saved(said)
     return [facts.opens_well(p) for p in paths if p.is_absolute()]
 
 
@@ -344,6 +348,10 @@ class Toolbox:
                 ["moves"], self._move,
             ),
             Tool(
+                "make_folder", "Make a new folder. Folders above it are made too.",
+                {"path": path}, ["path"], self._make_folder,
+            ),
+            Tool(
                 "write_text_file",
                 "Create a text or code file, or replace all of an existing one.",
                 {"path": path, "content": {"type": "string"}}, ["path", "content"], self._write,
@@ -423,8 +431,9 @@ class Toolbox:
                 step = self._begin(name, arguments, plan)  # refused before it could start
             self.ledger.finish(step, status, text if ok else "", evidence, "" if ok else text)
             if ok and contract(name).risk is not Risk.LOOKS:
-                for path in SAVED.findall(text):
-                    self.ledger.made(Path(path), step)
+                for path in saved(text):
+                    if path.is_file():
+                        self.ledger.made(path, step)
         return Result(text, ok, outcome, plan.again if plan else None,
                       bool(ok and plan and plan.lasting()), status, evidence)
 
@@ -757,6 +766,18 @@ class Toolbox:
         if not moves:
             return Plan(lambda: f"{folder} is already tidy.")
         return self._move(moves)
+
+    def _make_folder(self, path: str) -> Plan:
+        folder = self.policy.check_change(path)
+        if folder.is_file():
+            raise ToolError(f"{folder} is a file.")
+
+        def run():
+            if folder.is_dir():
+                return f"{folder} is already there."
+            folder.mkdir(parents=True)
+            return f"Made {folder}."
+        return Plan(run, expect=[facts.folder(folder)])  # nothing is lost by it, so no question
 
     def _write(self, path: str, content: str) -> Plan:
         file = self.policy.check_change(path)

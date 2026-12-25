@@ -10,6 +10,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from pypdf import PdfWriter
+
 LIST = Path(__file__).with_name("everyday.txt")
 OPEN = [(1, "Untitled - Notepad", "Notepad.exe"), (2, "YouTube - Google Chrome", "chrome.exe"),
         (3, "WhatsApp", "WhatsApp.exe"), (4, "report - Word", "WINWORD.EXE"),
@@ -21,11 +23,11 @@ PROGRAMS = ("Notepad", "Google Chrome", "Word", "Excel", "WhatsApp", "Bambu Stud
 
 def doing(home, patch):
     """Returns a function that says something to a brain with pretend windows."""
-    from pypdf import PdfWriter
 
     from benchmate import later, office, state, system, tools, windows, wordfile
     from benchmate.brain import Brain
     from benchmate.config import Config
+    from benchmate.core.tasks import State
     from benchmate.reading import Found
     from benchmate.web import WebError
 
@@ -76,15 +78,22 @@ def doing(home, patch):
     patch(windows, "can_open", lambda path: True)
 
     def pdf(path):
-        path.with_suffix(".pdf").write_text("pdf")
+        pdf = PdfWriter()
+        pdf.add_blank_page(99, 99)
+        pdf.write(path.with_suffix(".pdf"))
         return path.with_suffix(".pdf")
     patch(office, "pdf", pdf)
     patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
     patch(tools.Toolbox, "_appears", lambda self, name, before: True)
 
+    bin_ = documents.parent / "bin"
+    bin_.mkdir(exist_ok=True)
+    thrown = []
+
     def recycle(path):
         did.append(f"recycle {Path(path).name}")
-        Path(path).unlink()
+        thrown.append((Path(path), bin_ / Path(path).name))
+        Path(path).replace(thrown[-1][1])
     patch(tools, "send2trash", recycle)
 
     def emit(kind, task, value):
@@ -120,7 +129,7 @@ def doing(home, patch):
         raise WebError("Nothing.")
     patch(brain.web, "search", nothing)
     patch(brain, "new_mail", note("mail"))
-    patch(brain, "_think", lambda task, text: did.append("AI") or "Hm.")
+    patch(brain, "_think", lambda task, text: (did.append("AI") or "Hm.", State.COMPLETED))
     patch(brain, "research", lambda *given: did.append(
         " ".join(str(g) for g in ("research", *given) if g)) or "A report")
     patch(brain, "weather", note("weather"))
@@ -133,6 +142,9 @@ def doing(home, patch):
         did.clear()
         brain.links.forget()  # what was done for one request must not change the next
         brain.submit(brain.names.fix(text)).thread.join(20)
+        while thrown:  # the next request finds everything again
+            old, now = thrown.pop()
+            now.replace(old)
         answer = last[0].replace(f"({datetime.now():%-d %b})" if os.name != "nt" else
                                  f"({datetime.now():%#d %b})", "(today)")
         return "; ".join(did) or " ".join(re.sub(r"\S*[\\/]", "", answer).split())[:60]

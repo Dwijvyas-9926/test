@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import sheets, system, wordfile
+from .core import facts
 from .policy import Denied
 from .tools import KINDS, Approval, ToolError
 
@@ -358,8 +359,7 @@ class Filing:
         folder = self.brain.policy.check_change(folder)
         if folder.exists():
             return f"{folder} is already there."
-        folder.mkdir()
-        return f"Made {folder}."
+        return self.brain.tool("make_folder", {"path": str(folder)})
 
     def new_file(self, kind: str, name: str, where: str = "", text: str = "") -> str:
         """An empty (or short) file, opened right away so the user can go on in it."""
@@ -381,6 +381,8 @@ class Filing:
         else:
             path.write_text(text, encoding="utf-8")
         self.brain.index.add(path)
+        self.brain.confirm("write_text_file", {"path": str(path)}, [facts.opens_well(path)]
+                           if path.stat().st_size else [facts.there(path)])
         return f"Made {path.name} in {folder.name}." + self.brain.show_made(path)
 
     def recycle(self, what: str, where: str) -> str:

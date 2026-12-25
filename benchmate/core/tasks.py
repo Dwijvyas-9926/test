@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -12,10 +13,13 @@ from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
 
+import psutil
+
 from ..store import Store
 from .contracts import Contract, Risk, Status
 from .facts import Fact, look
 
+BORN = psutil.Process().create_time()
 KEPT = 90 * 86400  # seconds
 LONG = 400  # characters of one input or result
 
@@ -74,8 +78,8 @@ class Ledger:
 
     def new(self, request: str, kind: str = "request") -> int:
         task = self.store.run(
-            "INSERT INTO task(request, kind, state, created) VALUES (?,?,?,?)",
-            request[:2000], kind, State.CREATED.value, time.time())
+            "INSERT INTO task(request, kind, state, created, process, born) VALUES (?,?,?,?,?,?)",
+            request[:2000], kind, State.CREATED.value, time.time(), os.getpid(), BORN)
         self.note(task, "created", request[:LONG])
         return task
 
@@ -197,6 +201,10 @@ class Ledger:
         found = []
         ends = ",".join(f"'{s.value}'" for s in ENDS)
         for task in self.tasks(50, f"state NOT IN ({ends})"):
+            process, born = self.store.rows("SELECT process, born FROM task WHERE id=?",
+                                            task["id"])[0]
+            if process == os.getpid() or _alive(process, born):
+                continue  # the tool server for other AI programs has tasks of its own
             with self.working_on(task["id"]):
                 for step in self.steps(task["id"]):
                     if step["status"] != "running":
@@ -227,6 +235,14 @@ class Ledger:
             for table in ("step", "event", "artifact"):
                 self.store.run(f"DELETE FROM {table} WHERE task=?", number)
             self.store.run("DELETE FROM task WHERE id=?", number)
+
+
+def _alive(process: int, born: float) -> bool:
+    """Whether the program that started a task still runs. Windows gives numbers out again."""
+    try:
+        return abs(psutil.Process(process).create_time() - (born or 0)) < 1
+    except psutil.Error:
+        return False
 
 
 def _short(value):

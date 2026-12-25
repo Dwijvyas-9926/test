@@ -96,6 +96,11 @@ def ask(brain, ai, said, steps, reply="Done."):
     return brain.run(said)
 
 
+def told(ai):
+    """What came back for the last tool, also if the AI was asked to look at it once more."""
+    return next(m["content"] for m in ai.seen[-1]["messages"][::-1] if m["role"] == "tool")
+
+
 def test_steps_are_done_in_one_go(program, ai):
     ask(program, ai, "in the slicer open the file menu and look for wing",
         ["click File", 'type "wing" in Search and press enter', "scroll down"])
@@ -115,13 +120,13 @@ def test_what_sends_or_buys_is_asked_first(program, ai):
     program.answers.append((False,))
     ask(program, ai, "go on in the slicer please", ["click File", "click Next"])
     assert program.did == ["click File"]
-    assert "NOT DONE" in ai.seen[-1]["messages"][-1]["content"]
+    assert "NOT DONE" in told(ai)
 
 
 def test_the_ai_is_told_where_it_stopped(program, ai):
     ask(program, ai, "in the slicer open the file menu and export",
         ["click File", "click Export"])
-    seen = ai.seen[-1]["messages"][-1]["content"]
+    seen = told(ai)
     assert "Done: click File." in seen and "NOT done: click Export" in seen and "WINDOW" in seen
 
 
