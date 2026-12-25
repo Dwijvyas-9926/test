@@ -332,7 +332,7 @@ def test_search_does_not_wait_for_silent_engines(monkeypatch):
     """One engine after the other, a search took four minutes on a slow connection."""
     def engine(name, query, limit):
         time.sleep(0.05 if name == "brave" else 5)
-        return [{"title": name, "url": "https://a.com", "text": ""}]
+        return [{"title": name, "url": "https://a.com", "text": "All about drone frames"}]
     monkeypatch.setattr(web, "_engine", engine)
     began = time.monotonic()
     assert Web().search("drone frames")[0]["title"] == "brave"

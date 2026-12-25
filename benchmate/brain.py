@@ -927,6 +927,10 @@ class Brain:
             raise ToolError(result.text)
         return result.text
 
+    def record(self) -> int:
+        """The number of the running task on the disk."""
+        return tasks.current()
+
     def confirm(self, tool: str, given: dict, expected: list) -> None:
         """Something was done without a tool. Look whether it is so, and write it down as if it had
         been that tool."""

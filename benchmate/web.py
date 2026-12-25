@@ -76,6 +76,26 @@ MORE_ENGINES = ("google", "yahoo", "startpage", "mojeek")
 SILENT, LONGEST = 2.5, 12  # seconds
 
 
+COMMON = set(
+    "the and for with from that this which what how are was were you your best most more than "
+    "about into can could should would does who where when why will has have had not new find "
+    "show get pdf datasheet compare list free online"
+    .split())
+
+
+def _about(query: str, found: list[dict]) -> bool:
+    """Whether these results have to do with the question. Now and then an engine that does not
+    want to answer gives pages about something else altogether."""
+    words = {w for w in re.findall(r"\w{3,}", query.lower()) if w not in COMMON}
+    texts = [re.sub(r"[^\w ]", "", f"{r['title']} {r['text']} {r['url']}".lower()) for r in found]
+    if exact := [w[:max(5, len(w) - 3)] for w in words if re.search(r"\d", w)
+                 and re.search(r"[^\W\d]", w) and len(w) > 4]:  # a part number is in it or not
+        return any(w in text for text in texts for w in exact)
+    stems = {w[:5] for w in words}
+    return not stems or any(
+        sum(w in text for w in stems) >= min(2, len(stems)) for text in texts)
+
+
 def _engine(name: str, query: str, limit: int) -> list[dict]:
     if name == "feed":
         return _bing_feed(query, limit)
@@ -165,6 +185,7 @@ class Web:
                 threading.Thread(target=ask, args=(name,), daemon=True, name=name).start()
             return len(names)
         out, more, spare, until = ask_all(ENGINES), True, [], LONGEST
+        odd: list[list[dict]] = []
         while (now := time.monotonic() - start) < until:
             if more and (not out or now > SILENT):
                 out, more = out + ask_all(MORE_ENGINES), False
@@ -176,6 +197,12 @@ class Web:
                 stopping.check()
                 continue
             out -= 1
+            if found and not _about(query, found):
+                sites = {urlsplit(r["url"]).hostname for r in found}
+                if any(sites & {urlsplit(r["url"]).hostname for r in o} for o in odd):
+                    return found  # two of them agree, so it is what the words mean
+                odd.append(found)
+                found = []
             if found and name != "feed":
                 return found
             if found:  # good enough, but the others order their results better

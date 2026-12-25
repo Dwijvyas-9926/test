@@ -16,6 +16,10 @@ MANUFACTURERS = re.compile(
     r"|tdk|maximintegrated|renesas|vishay|diodes|nordicsemi|raspberrypi|allegromicro|honeywell"
     r"|melexis|ams|sensirion|adafruit|sparkfun|arduino|mouser|digikey|farnell|alldatasheet"
     r"|datasheetspdf|handsontec|components101|pololu)\.(?:com|cc|org|net)$")
+SHOPS = re.compile(r"adafruit|sparkfun|arduino|mouser|digikey|farnell|alldatasheet|datasheetspdf"
+                   r"|handsontec|components101|pololu")
+DIRECT = ((re.compile(r"stm32[a-z]\w{5}", re.I),  # where a maker keeps them, by the part's name
+           "https://www.st.com/resource/en/datasheet/{}.pdf"),)
 STOP = set("the a an of what is are in for to on how much many does do can its it max maximum min "
            "minimum tell me".split())
 # Words people use, and what datasheets call the same thing
@@ -44,8 +48,37 @@ def on_laptop(part: str, search: Callable[[str], list[dict]]) -> Path | None:
     return None
 
 
-def from_web(part: str, web: Web, folder: Path, step: Callable[[str], None]) -> tuple[Path, str]:
-    """Downloads it. Returns the file and where it came from."""
+def save(part: str, web: Web, path: Path, step: Callable[[str], None],
+         official: bool = False) -> str:
+    """Saves the datasheet of a part under this name. Returns where it came from."""
+    for pattern, address in DIRECT:
+        if not pattern.fullmatch(part):
+            continue
+        url = address.format(part.lower())
+        step(f"getting the datasheet of {part}")
+        try:
+            body, _, final = fetch(url, MOST, timeout=10, most=40)
+            if body[:5] == b"%PDF-" and key(part)[:9] in key(" ".join(pdf_pages(body, 3))):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+                return final
+        except (WebError, Unreadable):
+            pass  # the search may know another place
+    found, final = from_web(part, web, path.parent, step, path.name, official)
+    return final
+
+
+def _host(url: str) -> str:
+    return re.sub(r"^https?://([^/]+).*", r"\1", url).lower()
+
+
+def _official(url: str) -> bool:
+    return bool(MANUFACTURERS.search(_host(url)) and not SHOPS.search(_host(url)))
+
+
+def from_web(part: str, web: Web, folder: Path, step: Callable[[str], None],
+             called: str = "", official: bool = False) -> tuple[Path, str]:
+    """Downloads it. Returns the file and where it came from. official: only from its maker."""
     step(f"looking for the datasheet of {part}")
     results = web.search(f"{part} datasheet pdf", 12)
 
@@ -57,6 +90,8 @@ def from_web(part: str, web: Web, folder: Path, step: Callable[[str], None]) -> 
     tried = 0
     for result in sorted(results, key=lambda r: rank(r["url"])):
         url = result["url"]
+        if official and not _official(url):
+            continue
         if ".pdf" not in url.lower() and not MANUFACTURERS.search(
                 re.sub(r"^https?://([^/]+).*", r"\1", url).lower()):
             continue
@@ -80,7 +115,7 @@ def from_web(part: str, web: Web, folder: Path, step: Callable[[str], None]) -> 
             continue  # the datasheet of something else
         folder.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^\w-]+", "-", part).strip("-") or "part"
-        path = folder / f"{name} datasheet.pdf"
+        path = folder / (called or f"{name} datasheet.pdf")
         path.write_bytes(body)
         return path, final
     raise WebError(f"I found no datasheet for {part} that I could open.")

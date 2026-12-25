@@ -216,7 +216,8 @@ def _find(brain, text: str) -> Callable[[], str] | None:
     whole = re.sub(r"^((?:in|into|on) (?:the |my )?[\w+]+(?: [\w+]+)?), ", r"\1 ", text, flags=re.I)
     whole = re.sub(r" (?:which|that) is (?:already |currently )?open(?:ed)?(?: (?:right )?now)?",
                    "", whole, flags=re.I)  # "the Notepad which is open" is Notepad
-    if job := _research(brain, whole) or _single(brain, whole):
+    if job := (_datasheets(brain, whole) or _research(brain, whole)
+               or _single(brain, whole)):
         return lambda: brain.track(job())
     parts = re.split(r",? (?:and then|then|and also|and) |[,;] ", whole)
     if not 1 < len(parts) <= 6:
@@ -896,6 +897,14 @@ RESEARCHES = [re.compile(p, re.I) for p in (
     r"(?:(?:do|carry out|conduct) (?:an? |some )?)?(?:web |deep |proper )?(?:rese?a?rch|resarch)"
     r"(?: (?:on|about|into|for|regarding))? (?P<topic>(?!papers?\b|and\b).+)",
 )]
+
+
+def _datasheets(brain, text: str) -> Callable[[], str] | None:
+    """Get the datasheets of several parts, compare them and write it up: one job as well."""
+    if not re.search(r"data ?sheets", text, re.I):
+        return None
+    from .workshop import compare
+    return compare.find(brain, text)
 
 
 def _research(brain, text: str) -> Callable[[], str] | None:

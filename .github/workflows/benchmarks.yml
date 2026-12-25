@@ -42,5 +42,10 @@ jobs:
           foreach ($i in 1..60) { if (Test-Path $exe) { break }; Start-Sleep 5 }
           Start-Sleep 30
       - run: python -m benchmate.local_ai --yes
-      - run: python tests/benchmarks/slice.py --url http://localhost:11434/v1 --model benchmate
-        timeout-minutes: 20
+      - name: Three times, one after the other
+        shell: bash
+        run: |
+          for n in 1 2 3; do
+            python tests/benchmarks/slice.py --url http://localhost:11434/v1 --model benchmate --minutes 7
+          done
+        timeout-minutes: 25
