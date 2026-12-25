@@ -781,7 +781,8 @@ def test_what_are_you_doing_and_continue(app, monkeypatch):
 @pytest.mark.parametrize("said, stops", [
     ("Obvious stop.", True), ("Jarvis, stop!", True), ("just stop it now", True),
     ("Stop, stop.", True), ("don't stop", False), ("stop the music", False),
-    ("find the bus stop", False), ("The stop.", True), ("a stop", True),
+    ("find the bus stop", False), ("The stop.", True), ("Stopped.", True),
+    ("the printer stopped", False), ("a stop", True),
     ("the bus stop", False), ("the last stop", False), ("what is a full stop", False)])
 def test_a_stop_that_was_heard_badly_still_stops(said, stops):
     from benchmate.app import SPOKEN_STOP, tidy

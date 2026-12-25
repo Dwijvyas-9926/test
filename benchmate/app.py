@@ -35,8 +35,8 @@ STOP = re.compile(r"(stop|stop it|stop that|cancel|cancel that|never ?mind|be qu
                   r"|enough|that'?s enough|stop talking)", re.I)
 # After the wake phrase one word is easily heard wrong: "Jarvis, stop" came as "Obvious stop"
 SPOKEN_STOP = re.compile(r"(?!.*\b(?:do not|don't|never|bus|full|pit|non|first|last|next)\b)"
-                         r"(?:[\w']+[ ,]+){0,2}stop(?:[ ,]+(?:it|that|now|please|working|stop))*",
-                         re.I)
+                         r"(?:[\w']+[ ,]+){0,2}stop(?:[ ,]+(?:it|that|now|please|working|stop))*"
+                         r"|stopped", re.I)
 DOING = re.compile(r"(?:what are you (?:doing|working on|up to)(?: now| right now)?"
                    r"|what'?s happening|are you (?:done|finished|ready|there)(?: yet)?"
                    r"|is it (?:done|finished)(?: yet)?"

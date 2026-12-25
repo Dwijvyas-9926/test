@@ -94,8 +94,8 @@ picture("first run, private")
 desktop.click(desktop.named("Start"))
 time.sleep(2)
 desktop.read()
-check("a typed command is answered", "120" in desktop.type(
-    desktop.named("type a request"), "what is 15% of 800", True) or "120" in desktop.read())
+desktop.type(desktop.named("type a request"), "what is 15% of 800", True)
+check("a typed command is answered", until(lambda: "120" in desktop.read(), 10))
 desktop.type(desktop.named("type a request"), "add order propellers to my list", True)
 desktop.click(desktop.named("Today"))
 for _ in range(20):  # the page can be drawn a moment before Windows lists what is on it
