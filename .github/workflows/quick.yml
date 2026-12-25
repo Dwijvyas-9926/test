@@ -21,13 +21,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e .
-      - run: python evals/speed.py
-        timeout-minutes: 4
-      - run: python evals/stop.py
-        if: always()
-        timeout-minutes: 4
-      - run: python evals/instant.py
-        if: always()
+      - run: python evals/sheets.py
         timeout-minutes: 5
   jobs:
     if: github.ref_name == 'jobs'
