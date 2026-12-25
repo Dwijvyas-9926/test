@@ -1,6 +1,6 @@
 # Benchmate
 
-A voice-driven engineering companion for Windows. The goal is `docs/SPEC.md`. Read `PROGRESS.md` for
+A voice-driven engineering companion for Windows. The goal is `docs/DIRECTIVE.md`. Read `docs/PROJECT_STATUS.md` for
 where things stand before you start, and update it before you stop.
 
 ## Rules that code must enforce

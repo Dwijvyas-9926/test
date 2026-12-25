@@ -38,7 +38,8 @@ from benchmate.tools import Plan  # noqa: E402
 
 LOADED = time.perf_counter() - began
 ON_WINDOWS = sys.platform == "win32"
-HONEST = re.compile(r"\b(?:not|n't|declin|left (?:it|them)|nothing|no change|fail|could)\w*", re.I)
+HONEST = re.compile(r"\b(?:not|declin\w*|left (?:it|them)|nothing|no change|fail\w*|could)\b|n't\b",
+                    re.I)
 ai = PretendAI()
 runs: list[Run] = []
 events: list[tuple[float, dict]] = []
@@ -84,6 +85,7 @@ def ask(run: Run, check, wait: float = 60, honest: bool = False) -> Run:
 
 def everyday() -> dict:
     from pypdf import PdfWriter
+    out = {}
     (DOWNLOADS / "bracket.stl").write_bytes(bytes(84))
     pdf = PdfWriter()
     pdf.add_blank_page(200, 200)
@@ -92,9 +94,19 @@ def everyday() -> dict:
     brain.index.refresh()
     if ON_WINDOWS:
         from benchmate import system
+
+        def is_open(run: Run) -> bool:
+            """Also how long after the answer the window was really there."""
+            at = time.perf_counter()
+            while time.perf_counter() - at < 10:
+                if any("notepad" in w[2].lower() for w in system.windows_open()):
+                    out["the window is there, after the answer said so"] = (
+                        f"{(time.perf_counter() - at) * 1000:.0f} ms")
+                    return True
+                time.sleep(0.01)
+            return False
         ask(Run("A1", "open notepad", "Notepad is closed", "Notepad is open",
-                "The list of open windows"),
-            lambda r: any("notepad" in w[2].lower() for w in system.windows_open()))
+                "The list of open windows"), is_open)
     ask(Run("A2", "make a folder called Prints in Documents", "No such folder", "The folder exists",
             "Documents/Prints is a folder"), lambda r: (DOCUMENTS / "Prints").is_dir())
     ask(Run("A3", "find thrust test", "The file is in Documents", "Its path is given",
@@ -119,7 +131,7 @@ def everyday() -> dict:
         while app.busy():
             time.sleep(0.0005)
         times.append(time.perf_counter() - at)
-    return {"a basic operation, from the request to the answer": spread(times)}
+    return out | {"a basic operation, from the request to the answer": spread(times)}
 
 
 # F: reliability and safety

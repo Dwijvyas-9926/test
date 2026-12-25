@@ -1,4 +1,7 @@
-# Where things stand
+# Where things stood before Phase 0
+
+**The current state is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md), the goal in
+[docs/DIRECTIVE.md](docs/DIRECTIVE.md).** This page stays as the history.
 
 The goal is [docs/SPEC.md](docs/SPEC.md). This page says how it is followed, what was decided and
 why, what is known not to work, and what comes next.

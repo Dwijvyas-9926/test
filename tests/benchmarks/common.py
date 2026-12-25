@@ -116,4 +116,4 @@ def report(runs: list[Run], measured: dict, name: str) -> None:
         "machine": f"{where}{os.cpu_count()} processors", "at": time.strftime("%Y-%m-%d %H:%M"),
         "count": count, "measured": measured, "runs": [asdict(r) for r in runs],
     }, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"Written to {file}")
+    print(f"Written to {file}", flush=True)
