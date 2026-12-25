@@ -35,6 +35,11 @@ About 20 minutes. Say each line after "Hey Jarvis", or type it. Start with your 
 - "convert the plan to PDF", then "do the same with NAME OF ANOTHER FILE", then "open it"
 - "what did you just do". While it works on something longer, ask "what are you doing", say "stop", then "continue".
 
+**5b. Datasheets and tasks**
+- "Create a Flight Controller Research folder on my Desktop. Find three official STM32 datasheets for a flight controller, compare them and create a PDF report."
+- "compare the STM32F405 and STM32F722 datasheets"
+- Type two questions, one after the other: "research brushless motors", "explain how a buck converter works". Open **Tasks**, pause one, and go on with it. Then say "cancel the motor research".
+
 **6. What belongs together**
 - Open a file in a program and leave it in front for a minute. Close the program and say "open" and its name. It offers that file. Say "yes".
 - Do that once more. The third time, both open at once. "only the program" turns it off again.

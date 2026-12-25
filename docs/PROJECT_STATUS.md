@@ -1,17 +1,24 @@
 # Status
 
-**25 December 2026. Phase 0 is finished. Phase 1 waits for the owner's approval.**
+**25 December 2026. Phase 1 is built and measured, and waits for the owner's word on Phase 2.**
 
 | Phase | State |
 |---|---|
 | 0 Audit, research, architecture, plan | Finished |
-| 1 Core | Not started, waits for approval |
+| 1 Core | Built. Open points below |
 | 2 to 8 | Not started |
 
-- Released: 0.3.2. Nothing newer is recommended for release, see [DECISIONS.md](DECISIONS.md).
-- Parked on the branch `v0.3`: everything planned for 0.4.0, and wiring of parts to boards.
-- Biggest known defect: it can report success for something that did not happen
-  ([audit, C1](audit/EXISTING_SYSTEM_AUDIT.md)).
+- Released: 0.3.2. The new version is on the branch `core`. It is not released, and still says 0.3.2.
+- Results: [BENCHMARK_RESULTS.md](testing/BENCHMARK_RESULTS.md).
+
+## Open in Phase 1
+
+- 20 of 66 tools have no check of their own yet, such as clicking in a program. They say "not checked".
+- The spoken exam is not passed. It needs all 15 safety runs and had 14.
+- Updates are compared with GitHub's checksum. They are not signed.
+- The window answered within 0.25 s while a report was written. The goal is 0.2 s.
+- The first vertical slice was not run with the internet cut in the middle on Windows, only in a test.
+- Nothing of it has been tried on the owner's laptop.
 
 ## Read in this order
 

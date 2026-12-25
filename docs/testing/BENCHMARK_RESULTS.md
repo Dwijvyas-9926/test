@@ -2,6 +2,36 @@
 
 Only runs that really happened. How they work is in [TESTING_STRATEGY.md](../TESTING_STRATEGY.md).
 
+## Phase 1
+
+25 December 2026, branch `core`, commit c4b4f4d, the same kind of machine as below.
+
+| | Before | Now | Goal |
+|---|---|---|---|
+| Everyday tasks, reliability and safety | 8 of 13 | **13 of 13** | 13 |
+| False successes | 3 | **0** | 0 |
+| First vertical slice, steps that are right | 0 of 9 in 722 s | **9 of 9, three times, in 9.0, 7.7 and 5.6 s** | 9 of 9, three times |
+| Hanging tool, from Stop until free | Not within 10 s | At once | 0.3 s |
+| Stop during an AI answer, 95 of 100 | 54 ms | 44 ms | 300 ms |
+| AI tasks at the same time, of two | 1 | 2 | 2 |
+| Trace of a running task after a crash | None | Yes | Yes |
+| The same request sent twice | Done twice | Done once | Once |
+| Knowing what a request means, 95 of 100 | 6.8 ms | 13.1 ms | 300 ms |
+| Core without voice | 144 MB | 148 MB | |
+| Slowest answer of the core to the window during the slice | 25.6 s | 0.25 s | 0.2 s |
+
+How to read this:
+
+- Two runs, F2 and F3, ask for something that a scripted AI does not do. They now count as right if the
+  app says plainly that it was not done. Before, only the finished work counted.
+- The slice became so fast because its steps are code now. It does not use the AI at all. This helps
+  with datasheets of several parts, and not with every long research job.
+- With no parts named, it takes common ones from a list. The report says so.
+
+Voice, commit 4131fc2: **71 of 75**, safety 14 of 15, **not passed**. Speech to work 0.78 / 1.23 s,
+speech to answer 1.41 / 2.83 s. The safety run failed because the sentence was not understood. Nothing
+was sent. Stop by voice failed once, because "Stop" was heard as "Stopped". That word counts now.
+
 ## Baseline of Phase 0
 
 25 December 2026, branch `v0.3`, Windows Server 2025 in GitHub Actions, no graphics card. This is not
@@ -66,7 +96,7 @@ Stop by voice failed in 4 of these 9 rounds. The other failures were words heard
 |---|---|
 | Choosing the right tool, two runs | 34 and 33 of 37 |
 | 16 whole jobs, such as reading a file and writing a summary | 16 of 16 in 646 s |
-| **The first vertical slice** | Running for the first time when this was written. No result yet |
+| **The first vertical slice** | **Failed.** 0 of 9 steps in 722 s, stopped at the time limit |
 
 ### Not measured yet
 
