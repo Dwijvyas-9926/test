@@ -11,7 +11,7 @@
 | 5 | Threads with limits, not a rewrite in asyncio | Automation of Windows, audio and CAD block by nature. Mixing both costs more than it gives | Proposed |
 | 6 | Stay with pywebview, not PySide6 | The window works, tests and installer exist. PySide6 means writing every page again and has the conditions of the [LGPL](https://pypi.org/project/PySide6/). Look again in Phase 8 if a measurement speaks against it | Proposed |
 | 7 | Stay with sherpa-onnx, Parakeet and Supertonic | Measured on Windows, no PyTorch. faster-whisper and openWakeWord get a comparison with the same recordings in Phase 2. [Piper](https://github.com/OHF-Voice/piper1-gpl) is under the GPL | Proposed |
-| 8 | Stay with Ollama and one small local AI, any other AI by choice | Free. 34 of 37 tools chosen right, 16 of 16 whole jobs | Proposed |
+| 8 | Stay with Ollama and one small local AI, any other AI by choice | Free. 33 to 34 of 37 tools chosen right, 16 of 16 whole jobs | Proposed |
 | 9 | Playwright and UI Automation, no pywinauto | Both work today. pywinauto would be a second way to do the same | Proposed |
 | 10 | Standard logging with JSON lines, not structlog | The record of actions is there already | Proposed |
 | 11 | One process first, two later if measured | See ARCHITECTURE.md | Proposed |

@@ -45,20 +45,22 @@ SKETCHES = {
     "misspelt": BLINK.replace("pinMode(ledPin", "pinMode(ledPn"),
     "no_semicolon": BLINK.replace("delay(500);", "delay(500)", 1),
     "no_library": "#include <DHT.h>\n" + BLINK, "no_loop": "void setup() {}\n",
-    "too_big": "const char x[40000] PROGMEM = {1};\nvoid setup() { Serial.begin(9600); for (long "
-               "i = 0; i < 40000; i++) Serial.write(pgm_read_byte(&x[i])); }\nvoid loop() {}\n"}
+    # Two arrays, because none may be longer than 32767 here
+    "too_big": "const char x[20000] PROGMEM = {1}, y[20000] PROGMEM = {1};\nvoid setup() { "
+               "Serial.begin(9600); for (int i = 0; i < 20000; i++) Serial.write(pgm_read_byte("
+               "&x[i]) + pgm_read_byte(&y[i])); }\nvoid loop() {}\n"}
 WANTED = {
-    "blink": ["blink compiles for Arduino Uno", "% of the program memory and"],
+    "blink": ["blink compiles for Arduino UNO", "% of the program memory and"],
     "misspelt": ["Line 3 of misspelt.ino", "Did you mean ledPin?"],
     "no_semicolon": ["a ; is missing"], "no_library": ["search for DHT"], "no_loop": ["no loop()"],
-    "too_big": ["too big for the Arduino Uno"]}
+    "too_big": ["too big for the Arduino UNO"]}
 documents = home / "Documents"
 for name, code in SKETCHES.items():
     (documents / name).mkdir(parents=True)
     (documents / name / f"{name}.ino").write_text(code)
 (documents / "loose.ino").write_text(BLINK)  # not in a folder of its own
-WANTED["loose"] = ["loose compiles for Arduino Uno"]
-WANTED["crasher"] = ["crasher compiles for Arduino Uno"]
+WANTED["loose"] = ["loose compiles for Arduino UNO"]
+WANTED["crasher"] = ["crasher compiles for Arduino UNO"]
 
 said = []
 brain = Brain(Config(folders=[str(documents)]), lambda kind, task, value: said.append(
@@ -124,7 +126,7 @@ def check(name: str, function: str, line: int) -> None:
 
 
 brain.bench.find("compile crasher for the uno")()
-check("crasher", "readSensor", 3)
+check("crasher", "readSensor", 4)  # line 3 makes no code of its own on this processor
 if "--esp32" in sys.argv:  # Arduino's own core for the Nano ESP32, if all of it is on its server
     index = json.loads((Path(os.environ["LOCALAPPDATA"]) / "Arduino15" / "package_index.json"
                         ).read_text(encoding="utf-8"))

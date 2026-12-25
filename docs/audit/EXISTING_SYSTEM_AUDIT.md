@@ -59,7 +59,7 @@ ESP32, compiling and uploading sketches, export from Fusion.
 | Intent | `Brain.quick` → `commands.find` → `Bench.find` → learned ways | Fast. Four recognisers with about 250 patterns overlap |
 | Planning | Inside the AI's own steps | **No plan is ever written down** |
 | Model | `chat.py`: one chosen AI, one reserve | No choice by the kind of task |
-| Tool selection | The AI, from up to 65 descriptions (25,234 characters, 5,541 for the local AI) | Right in 34 of 37 cases with the free local AI |
+| Tool selection | The AI, from up to 65 descriptions (25,234 characters, 5,541 for the local AI) | Right in 33 to 34 of 37 cases with the free local AI |
 | Execution | `Toolbox.run`, one thread per request | No limit on time, no retry by rule |
 | Result | A sentence | **Not a structure** |
 | Verification | Some tools look, most do not. `deeds.reminder` asks the AI once if a step seems to be missing | **No layer for it** |
