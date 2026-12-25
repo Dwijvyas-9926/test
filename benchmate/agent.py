@@ -6,6 +6,8 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 
+from .core.answer import Step, doubts
+from .core.contracts import Status
 from .stopping import Stopped
 from .tools import Approval, Result, Toolbox
 from .workshop.labels import Evidence
@@ -74,6 +76,7 @@ class Agent:
         self.on_text = on_text
         self.stop = threading.Event()
         self.done: list[tuple[str, dict]] = []  # successful tool calls, for saving routines
+        self.steps: list[Step] = []  # every tool call of this request, also those that failed
         self.lasting = True  # doing just the same another day would still be right
         self.declined = False  # the user said no to a step
         folders = "\n".join(f"- {r}" for r in toolbox.policy.roots) or "- none yet"
@@ -106,7 +109,11 @@ class Agent:
         try:
             result = self.toolbox.execute(name, arguments, self.approve)
         except Stopped:  # the conversation still needs a result for this step
+            self.steps.append(Step(name, arguments if isinstance(arguments, dict) else {},
+                                   Status.STOPPED, "stopped in the middle"))
             return Result("The user stopped this step in the middle.", False, "stopped")
+        self.steps.append(Step(name, arguments if isinstance(arguments, dict) else {},
+                               result.status, result.text, result.evidence))
         self.declined = self.declined or result.outcome == "declined"
         self.leaves(_left(name, arguments), len(result.text))
         if result.ok:
@@ -115,6 +122,14 @@ class Agent:
             self.done.append((name, result.again or arguments))
             self.lasting = self.lasting and result.lasting
         return result
+
+
+    def doubt(self, request: str, answer: str) -> str:
+        """What to tell the AI if its answer claims something that no step stands for."""
+        wrong = doubts(request, answer, self.steps)
+        return "" if not wrong or self.declined else (
+            f"You wrote: \"{wrong[0].strip()[:200]}\" But no step of yours did that, or it "
+            "failed. Do it now with a tool, or say plainly that it was not done.")
 
 
 def _left(name: str, arguments) -> str:

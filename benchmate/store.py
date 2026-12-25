@@ -1,4 +1,4 @@
-"""One small SQLite database for memory, routines, the schedule and project history."""
+"""One small SQLite database for memory, tasks, routines, the schedule and project history."""
 
 from __future__ import annotations
 
@@ -32,13 +32,42 @@ CREATE TABLE IF NOT EXISTS links(
 CREATE INDEX IF NOT EXISTS by_other_end ON links(b);
 CREATE INDEX IF NOT EXISTS by_project ON snapshots(project, id);
 """
+# What came after it, in order. The database keeps the number of the last one it has. Steps are
+# added at the end and never changed, because they have run on other laptops already.
+LATER = ("""
+CREATE TABLE task(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT, kind TEXT, state TEXT, created REAL,
+    started REAL, ended REAL, plan TEXT, answer TEXT, priority INTEGER DEFAULT 0);
+CREATE TABLE step(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, tool TEXT, capability TEXT, risk TEXT,
+    input TEXT, expects TEXT, status TEXT, attempts INTEGER DEFAULT 1, started REAL, ended REAL,
+    result TEXT, evidence TEXT, error TEXT);
+CREATE TABLE event(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, step INTEGER, at REAL, kind TEXT,
+    detail TEXT);
+CREATE TABLE artifact(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, step INTEGER, path TEXT, size INTEGER,
+    at REAL);
+CREATE INDEX steps_of ON step(task);
+CREATE INDEX events_of ON event(task);
+CREATE INDEX artifacts_of ON artifact(task);
+""",)
 
 
 class Store:
     def __init__(self, path: Path):
         self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False)
-        self._db.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
+        # With WAL this survives a crash of the program. Waiting for the disk each time would only
+        # help if the power fails, and costs up to 50 ms for every change.
+        self._db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;" + SCHEMA)
+        self._bring_up_to_date()
+
+    def _bring_up_to_date(self) -> None:
+        have = self._db.execute("PRAGMA user_version").fetchone()[0]
+        for number, change in enumerate(LATER[have:], have + 1):
+            # All of it or nothing, also if the laptop is switched off in between
+            self._db.executescript(f"BEGIN; {change} PRAGMA user_version={number}; COMMIT;")
 
     def run(self, sql: str, *values) -> int:
         """Execute one change. Returns the new row's id, or the number of rows changed."""

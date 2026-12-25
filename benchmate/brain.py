@@ -15,6 +15,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from difflib import get_close_matches
@@ -52,6 +53,11 @@ from .choosing import LEFT, MOST, Choice, Option, named
 from .companion import DO, HIDDEN, Companion, said
 from .config import Config, data_dir
 from .context import FAILED, Context
+from .core import answer as answers_of
+from .core import runtime, tasks
+from .core.answer import Step, Telling
+from .core.contracts import Status
+from .core.tasks import Ledger, State
 from .desktop import Desktop
 from .filing import Filing
 from .fusion import Fusion
@@ -127,6 +133,13 @@ class Task:
     steps: list[tuple[str, dict]] = field(default_factory=list)  # can be saved as a routine
     said: list[str] = field(default_factory=list)  # everything the user typed or spoke in it
     answers: dict[str, str] = field(default_factory=dict)  # to what the AI asked this time
+    record: int = 0  # its number on the disk
+    told: Telling | None = None  # the answer as far as it was shown
+
+
+HERE: ContextVar[Task | None] = ContextVar("here", default=None)  # what this code works for
+LOOKING: ContextVar[bool] = ContextVar("looking", default=False)
+AT_MOST = 6 * 3600  # seconds for a whole request. Its steps have limits of their own.
 
 
 def without_looking(steps: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
@@ -204,7 +217,9 @@ class Brain:
                 del self.toolbox.tools[name]
         self.tasks: dict[int, Task] = {}
         self._numbers = itertools.count(1)
-        self._here = threading.local()  # which task the current thread is working for
+        self.toolbox.ledger = self.ledger = Ledger(
+            self.store, lambda number: self.emit("task", 0, number))
+        self.toolbox.waits = self.step
         self._ai = None
         self._ai_lock = threading.Lock()
         self._closing = threading.Event()
@@ -228,7 +243,10 @@ class Brain:
         task.request = text
         task.said.append(text)
         task.busy, task.apart, task.why = True, apart, ""
-        task.stop.clear()
+        task.stop = threading.Event()  # a new one: a step left behind must never wake up again
+        if task.agent:
+            task.agent.stop = task.stop
+        task.record = self.ledger.new(text)
         self.emit("busy", task.id, text)
         task.thread = threading.Thread(target=self._work, args=(task, text), daemon=True)
         task.thread.start()
@@ -244,81 +262,109 @@ class Brain:
         return any(t.busy for t in list(self.tasks.values()))
 
     def _work(self, task: Task, text: str) -> None:
-        with task.lock, stopping.by(task.stop):
-            self._here.task = task
-            task.answers = {}
+        """One request from start to end. It ends when it is done, or a moment after Stop, even if
+        some step of it does not come back."""
+        run, record = self.toolbox.runtime, task.record
+        with task.lock, stopping.by(task.stop), run.working_for(task.id), (
+                self.ledger.working_on(record)):
+            here = HERE.set(task)
+            task.answers, task.told, ends = {}, None, State.FAILED
+            said = kind = ""
             try:
-                if corrected := self.names.correction(text, self.last_request):
-                    text, answer = corrected
-                    if not text:
-                        self.last_reply = answer
-                        self.emit("reply", task.id, answer)
-                        return
-                    self.memory.forget_way(self.last_request)
-                    if answer:
-                        self.step(answer)
-                before = self.request_before = self.last_request
-                if commands.tidy(text).lower() not in commands.AGAIN | commands.SAY_AGAIN:
-                    self.last_request = text
-                if commands.tidy(text).lower() in commands.WRONG:
-                    self.memory.forget_way(before)
-                    self.last_request = before
-                    self.last_reply = "Sorry. I won't do it that way again. What did you want?"
-                    self.emit("reply", task.id, self.last_reply)
-                    return
-                said, text = text, self.who(text)
-                self.web.learn(text)
-                self.desktop.quiet = bool(BACKGROUND.search(text))
-                cut, stuck = False, None
-                try:
-                    reply = self.quick(BACKGROUND.sub("", text).strip() or text)
-                    answers = reply is None or ASKS.match(text)
-                    if reply is None:
-                        reply = self._as_before(text)
-                except onscreen.Unfinished as error:
-                    reply, answers, stuck, self.begun = None, True, error, str(error)
-                if reply is None:
-                    learned = self.companion.learn(text)
-                    if learned:
-                        self.step(f"I'll remember that {learned}")
-                    try:
-                        reply = self._think(task, text)
-                    except AgentError as error:
-                        raise stuck or error from None
-                    cut = task.stop.is_set()
-                if not cut:
-                    reply = self._labelled(task, reply, labels.for_an_expert(text, reply))
-                self.last_reply = reply
-                at, stopped, requests = self.unfinished
-                cut = cut or bool(self.left) or reply.rstrip().endswith("Stopped.")
-                if stopped is task and not cut:
-                    self.unfinished = (at, None, requests[1:])  # it was done in spite of the stop
-                if answers:
-                    self.last_answer = reply
-                # "Do the same with the budget" is kept as what it stood for
-                meant = commands.tidy(said).lower() not in commands.SAY_AGAIN and (
-                    self.last_request != said)
-                self.memory.add_history(self.last_request if meant else text, reply)
-                self.emit("reply", task.id, reply)
+                self.ledger.move(record, State.RUNNING)
+                said, ends = run.run("request", lambda: self._answer(task, text), AT_MOST)
+                kind = "reply"
             except stopping.Stopped as end:
-                self.last_reply, task.why = task.why or str(end), ""
-                self.memory.add_history(text, self.last_reply)
-                self.emit("reply", task.id, self.last_reply)
+                said, task.why, kind = task.why or str(end), "", "reply"
+                self.last_reply, ends = said, State.CANCELLED
+                self.memory.add_history(text, said)
             except (AgentError, ToolError, MailError, Denied, ControlError) as error:
+                said, kind = str(error), "reply" if str(error) == LEFT else "error"
+                ends = State.CANCELLED if str(error) == LEFT else State.FAILED
                 self.memory.add_history(text, f"{FAILED}{error}")
-                self.emit("reply" if str(error) == LEFT else "error", task.id, str(error))
             except Exception as error:
-                self.emit("error", task.id, f"Unexpected problem: {type(error).__name__}: {error}")
+                said, kind = f"Unexpected problem: {type(error).__name__}: {error}", "error"
             finally:
-                self._here.task = None
+                HERE.reset(here)
+                self.ledger.end(record, ends, said)
+                if kind:
+                    self.emit(kind, task.id, said)
                 task.busy = False
                 self.emit("idle", task.id, None)
+
+    def _answer(self, task: Task, text: str) -> tuple[str, State]:
+        """The answer, and how the request ended."""
+        if corrected := self.names.correction(text, self.last_request):
+            text, answer = corrected
+            if not text:
+                self.last_reply = answer
+                return answer, State.COMPLETED
+            self.memory.forget_way(self.last_request)
+            if answer:
+                self.step(answer)
+        before = self.request_before = self.last_request
+        if commands.tidy(text).lower() not in commands.AGAIN | commands.SAY_AGAIN:
+            self.last_request = text
+        if commands.tidy(text).lower() in commands.WRONG:
+            self.memory.forget_way(before)
+            self.last_request = before
+            self.last_reply = "Sorry. I won't do it that way again. What did you want?"
+            return self.last_reply, State.COMPLETED
+        said, text = text, self.who(text)
+        self.web.learn(text)
+        self.desktop.quiet = bool(BACKGROUND.search(text))
+        cut, stuck, ends = False, None, None
+        try:
+            reply = self.quick(BACKGROUND.sub("", text).strip() or text)
+            answers = reply is None or ASKS.match(text)
+            if reply is None:
+                reply = self._as_before(text)
+        except onscreen.Unfinished as error:
+            reply, answers, stuck, self.begun = None, True, error, str(error)
+        if reply is None:
+            learned = self.companion.learn(text)
+            if learned:
+                self.step(f"I'll remember that {learned}")
+            try:
+                reply, ends = self._think(task, text)
+            except AgentError as error:
+                raise stuck or error from None
+            cut = task.stop.is_set()
+        if not cut:
+            reply = self._labelled(task, reply, labels.for_an_expert(text, reply))
+        self.last_reply = reply
+        at, stopped, requests = self.unfinished
+        cut = cut or bool(self.left) or reply.rstrip().endswith("Stopped.")
+        if stopped is task and not cut:
+            self.unfinished = (at, None, requests[1:])  # it was done in spite of the stop
+        if answers:
+            self.last_answer = reply
+        # "Do the same with the budget" is kept as what it stood for
+        meant = commands.tidy(said).lower() not in commands.SAY_AGAIN and (
+            self.last_request != said)
+        self.memory.add_history(self.last_request if meant else text, reply)
+        if ends is None:  # done by code, whose steps say how it went
+            ends = answers_of.outcome(text, reply, self._steps_of(task.record))
+        return reply, State.CANCELLED if cut else ends
+
+    def _steps_of(self, record: int) -> list[Step]:
+        return [Step(s["tool"], s["input"] if isinstance(s["input"], dict) else {},
+                     Status(s["status"]) if s["status"] != "running" else Status.STOPPED,
+                     s["error"] or s["result"] or "", s["evidence"])
+                for s in self.ledger.steps(record)]
+
+    def _done_before(self) -> list[Step]:
+        """What was really done in the last days, for "did you send it?"."""
+        since = time.time() - 7 * 86400
+        return [step for t in self.ledger.tasks(200, f"created > {since:.0f}")
+                for step in self._steps_of(t["id"])]
 
     def _labelled(self, task: Task, reply: str, line: str) -> str:
         """The answer with one more line, which is also spoken if the answer was."""
         if not line:
             return reply
-        self.emit("text", task.id, f"\n{line}")
+        if not task.told or task.told.shown:
+            self.emit("text", task.id, f"\n{line}")
         return f"{reply.rstrip()}\n{line}"
 
     def _as_before(self, text: str) -> str | None:
@@ -415,9 +461,9 @@ class Brain:
                     task.agent, task.agent.stop = old.agent, task.stop
                     request = (f"Go on with what I stopped you at: {request}. Don't repeat what is "
                                "done already.")
-                    out.append(self._think(task, request))
+                    out.append(self._think(task, request)[0])
                 else:
-                    out.append(self.quick(request) or self._think(task, request))
+                    out.append(self.quick(request) or self._think(task, request)[0])
             return "\n".join(out)
         return run
 
@@ -474,7 +520,8 @@ class Brain:
         programs = [p["Name"] for p in (self.toolbox._apps or [])]
         return programs + [p.folder.name for p in self.projects]
 
-    def _think(self, task: Task, text: str) -> str:
+    def _think(self, task: Task, text: str) -> tuple[str, State]:
+        """The answer of the AI, as far as its steps stand for it, and how it ended."""
         if not self.config.is_local and not state.connected():
             raise ToolError(
                 "The laptop is offline, and that one needs the internet. Opening programs, "
@@ -482,7 +529,7 @@ class Brain:
         if task.agent is None:
             options = {
                 "on_step": self.step, "facts": self._facts_for,
-                "on_text": lambda piece: self.emit("text", task.id, piece),
+                "on_text": lambda piece: None if stopping.asked() else task.told.feed(piece),
                 "leaves": self._leaves,
             }
             ai = self._client()
@@ -492,6 +539,10 @@ class Brain:
                 from .claude import ClaudeAgent
                 task.agent = ClaudeAgent(ai, self.toolbox, self.approve, **options)
             task.agent.stop = task.stop
+        agent = task.agent
+        task.told = Telling(
+            lambda piece: self.emit("text", task.id, piece),
+            lambda sentence: answers_of.false_claim(sentence, text, agent.steps, self._done_before))
         begun, self.begun = self.begun, ""
         reply = task.agent.ask(text if not begun else (
             f"{text}\n\n[You began with the steps that worked the last time. What came of it, so "
@@ -505,9 +556,15 @@ class Brain:
         ]
         self._habit(text, task.steps)
         if task.stop.is_set():
-            return reply
-        return self._labelled(task, reply, labels.from_ai(
-            reply, task.agent.evidence, task.agent.done))
+            return reply, State.CANCELLED
+        steps = list(agent.steps)
+        ends = answers_of.outcome(text, reply, steps)
+        true = answers_of.honest(text, reply, steps, self._done_before)
+        if true != reply and ends is State.COMPLETED:
+            ends = State.PARTLY if any(s.acts and s.status.done for s in steps) else State.FAILED
+        task.told.finish(true)
+        return self._labelled(task, true, labels.from_ai(
+            true, agent.evidence, agent.done)), ends
 
     def _client(self):
         with self._ai_lock:
@@ -587,7 +644,7 @@ class Brain:
             self.leaving.note(to, what, letters)
 
     def _current(self) -> Task | None:
-        return getattr(self._here, "task", None)
+        return HERE.get()
 
     def days_meant(self, days: str) -> str:
         """Small models invent days for "every morning". Keep only days the user talked about."""
@@ -597,8 +654,12 @@ class Brain:
 
     def step(self, text: str) -> None:
         task = self._current()
+        if stopping.asked():
+            return  # a step that was left behind has nothing to say any more
         if task:
             task.now = text
+            if task.told:
+                task.told.fresh()
         self.emit("step", task.id if task else 0, text)
 
     def stopped(self) -> bool:
@@ -612,15 +673,27 @@ class Brain:
             return True
         question = Question(request, task.id if task else 0)
         self.emit("approval", question.task_id, question)
-        while not question.answered.wait(stopping.LOOK):
-            if self._closing.is_set() or self.stopped():
-                self.emit("withdraw", question.task_id, question)
-                if self.stopped():
-                    raise stopping.Stopped
-                return False
+        with self._waiting(request.title):
+            while not question.answered.wait(stopping.LOOK):
+                if self._closing.is_set() or self.stopped():
+                    self.emit("withdraw", question.task_id, question)
+                    if self.stopped():
+                        raise stopping.Stopped
+                    return False
         if question.always and request.remember:
             self.memory.allow(request.remember)
         return question.approved
+
+    @contextlib.contextmanager
+    def _waiting(self, why: str):
+        """The user has to say something first. That time counts for no limit."""
+        record = tasks.current()
+        self.ledger.move(record, State.WAITING, why)
+        try:
+            with runtime.waiting():
+                yield
+        finally:
+            self.ledger.move(record, State.RUNNING)
 
     # Asking which one is meant
 
@@ -635,7 +708,7 @@ class Brain:
             for i, option in enumerate(options):
                 if option.label == known:
                     return i
-        if getattr(self._here, "looking", False):
+        if LOOKING.get():
             raise Unclear(title, [o.label for o in options])
         choice = self._wait_for(Choice(title, options, 0, bool(key)))
         if choice.nobody:
@@ -692,20 +765,21 @@ class Brain:
         task = self._current()
         choice.task_id = task.id if task else 0
         self.emit("choice", choice.task_id, choice)
-        while not choice.answered.wait(stopping.LOOK):
-            if self._closing.is_set() or self.stopped():
-                self.emit("withdraw", choice.task_id, choice)
-                raise stopping.Stopped
+        with self._waiting(choice.title):
+            while not choice.answered.wait(stopping.LOOK):
+                if self._closing.is_set() or self.stopped():
+                    self.emit("withdraw", choice.task_id, choice)
+                    raise stopping.Stopped
         return choice
 
     @contextlib.contextmanager
     def only_looking(self):
         """Working out what a sentence means. Nothing is asked yet: Unclear is raised instead."""
-        before, self._here.looking = getattr(self._here, "looking", False), True
+        before = LOOKING.set(True)
         try:
             yield
         finally:
-            self._here.looking = before
+            LOOKING.reset(before)
 
     def pick_path(self, found: list) -> Path:
         """One of several files or folders that fit equally well."""

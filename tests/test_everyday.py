@@ -80,7 +80,12 @@ def doing(home, patch):
         return path.with_suffix(".pdf")
     patch(office, "pdf", pdf)
     patch(windows, "start_with_file", lambda app, file: did.append(f"load {Path(file).name}"))
-    patch(tools, "send2trash", lambda path: did.append(f"recycle {Path(path).name}"))
+    patch(tools.Toolbox, "_appears", lambda self, name, before: True)
+
+    def recycle(path):
+        did.append(f"recycle {Path(path).name}")
+        Path(path).unlink()
+    patch(tools, "send2trash", recycle)
 
     def emit(kind, task, value):
         if kind == "approval":

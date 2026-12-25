@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -23,11 +24,17 @@ from send2trash import send2trash
 
 from . import documents, rules, stopping, system, windows
 from .actionlog import ActionLog
+from .core import facts
+from .core.contracts import Risk, Status, contract
+from .core.facts import Fact
+from .core.runtime import Runtime, TimedOut
+from .core.tasks import Ledger
 from .index import Index
 from .memory import Memory
 from .policy import VIEW_ONLY, Denied, Policy
 
 MAX_LISTED = 150
+APPEARS = 2.0  # seconds a program gets to show its window before the answer says it is starting
 
 
 KINDS = {
@@ -68,6 +75,10 @@ class Plan:
     approval: Approval | None = None
     again: dict | None = None  # how to ask for the same thing another day, if not the same way
     lasting: Callable[[], bool] = lambda: True  # after it ran: would that still be right then?
+    # What must be true afterwards. A function gets what the tool said, for names it chose itself.
+    expect: list[Fact] | Callable[[str], list[Fact]] = field(default_factory=list)
+    # The same for what is not on the disk: what is right and what is wrong, in words.
+    check: Callable[[str], tuple[list[str], list[str]]] | None = None
 
 
 @dataclass
@@ -100,6 +111,22 @@ class Result:
     outcome: str
     again: dict | None = None  # as in Plan
     lasting: bool = True
+    status: Status = Status.FAILED
+    evidence: list[str] = field(default_factory=list)  # what was looked up to be sure
+
+
+# "Saved C:\\Reports\\Motors.pdf", which is how every tool that writes a document names it
+SAVED = re.compile(r"^(?:Saved |Made |(?=[A-Z]:\\\S|/\w))(.+?)\.?$", re.M)
+
+
+def documents_in(said: str) -> list[Fact]:
+    """The files that a tool says it saved can be opened."""
+    paths = [Path(p) for p in SAVED.findall(said)]
+    return [facts.opens_well(p) for p in paths if p.is_absolute()]
+
+
+# An AI can put it right by itself, or a second try can: the connection, a file in use
+PASSING = (TimeoutError, ConnectionError)
 
 
 def validate(value, schema: dict, where: str = "input") -> None:
@@ -246,6 +273,9 @@ class Toolbox:
         self.met: Callable | None = None  # told about people the user wrote to
         self.done: Callable | None = None  # told about every tool that worked
         self.choose: Callable | None = None  # asks the user which one is meant
+        self.runtime = Runtime()
+        self.ledger: Ledger | None = None  # where every step is written down
+        self.waits: Callable[[str], None] = lambda text: None  # told what a step waits for
         path = {"type": "string", "description": "Full path."}
         self.tools = {t.name: t for t in (
             Tool(
@@ -326,6 +356,8 @@ class Toolbox:
         )}
 
     def add(self, tools: list[Tool]) -> None:
+        for tool in tools:
+            contract(tool.name)  # how risky it is and who checks it has to be known first
         self.tools |= {t.name: t for t in tools}
 
     def definitions(self, groups: set[str] | None = None) -> list[dict]:
@@ -337,11 +369,13 @@ class Toolbox:
     def execute(
         self, name: str, arguments, approve: Callable[[Approval], bool], trusted: bool = False,
     ) -> Result:
-        """Plan, ask if needed, act and log. Never raises for a tool that fails.
+        """Plan, ask if needed, act, look whether it worked, and write all of it down. Never
+        raises for a tool that fails.
 
         trusted: the user already approved this exact step, or typed the command themselves.
         """
         text, ok, outcome, plan = "", False, "failed", None
+        status, evidence, step = Status.FAILED, [], 0
         try:
             if rules.off(name):
                 raise ToolError(rules.SAID)
@@ -354,8 +388,15 @@ class Toolbox:
                 raise ToolError(f"{name} did not ask for a click, so it was not done.")
             if not allowed and not approve(request):
                 outcome, text = "declined", "The user declined this."
+                status = Status.DECLINED
+                step = self._begin(name, arguments, plan)
             else:
-                text, ok, outcome = plan.run(), True, "done"
+                step = self._begin(name, arguments, plan)
+                text = self._carry_out(name, plan, step)
+                status, evidence, wrong = self._look(name, plan, text)
+                if wrong:
+                    raise ToolError(f"{text} But that is not so: {'; '.join(wrong[:5])}.")
+                ok, outcome = True, "done"
                 if self.done:
                     with contextlib.suppress(Exception):  # only notes: the job itself is done
                         self.done(name, arguments, text)
@@ -363,15 +404,68 @@ class Toolbox:
                     self.met(str(arguments.get("person", "")))
         except ToolError as error:
             outcome, text = "refused or failed", str(error) + self._hint(arguments)
+            if step and isinstance(plan.expect, list) and plan.expect:
+                evidence, wrong = facts.look(plan.expect)
+                status = Status.PARTLY if evidence and wrong else Status.FAILED
         except stopping.Stopped:
             self.log.write(name, "stopped", arguments if isinstance(arguments, dict) else {})
+            if self.ledger:
+                self.ledger.finish(step, Status.STOPPED, "", [], "stopped in the middle")
             raise
+        except TimedOut as error:
+            text = f"{name.replace('_', ' ')} {error}. It is not known whether it was done."
         except Exception as error:  # one broken tool must not lose the conversation
             text = f"{type(error).__name__}: {error}"
         details = arguments if isinstance(arguments, dict) else {"input": str(arguments)}
         self.log.write(name, outcome, details | ({} if ok else {"error": text}))
+        if self.ledger:
+            if not step and name in self.tools:
+                step = self._begin(name, arguments, plan)  # refused before it could start
+            self.ledger.finish(step, status, text if ok else "", evidence, "" if ok else text)
+            if ok and contract(name).risk is not Risk.LOOKS:
+                for path in SAVED.findall(text):
+                    self.ledger.made(Path(path), step)
         return Result(text, ok, outcome, plan.again if plan else None,
-                      bool(ok and plan and plan.lasting()))
+                      bool(ok and plan and plan.lasting()), status, evidence)
+
+    def _begin(self, name: str, arguments, plan: Plan | None) -> int:
+        expects = plan.expect if plan and isinstance(plan.expect, list) else []
+        return self.ledger.begin(name, contract(name), arguments, expects) if self.ledger else 0
+
+    def _carry_out(self, name: str, plan: Plan, step: int) -> str:
+        """Within the limits of its contract, and once more if that does no harm."""
+        about = contract(name)
+        needs = [*about.needs, *(
+            f"file {f.path.lower()}" for f in (plan.expect if isinstance(plan.expect, list) else ())
+            if about.risk is not Risk.LOOKS)]
+        for left in reversed(range(about.attempts)):
+            try:
+                return self.runtime.run(name, plan.run, about.seconds, needs, lambda what: (
+                    self.waits(f"waiting until {what} is free")))
+            except (*PASSING, TimedOut) as error:
+                if not left:
+                    raise
+                if self.ledger:
+                    self.ledger.again(step, str(error))
+        raise AssertionError("unreachable")
+
+    @staticmethod
+    def _look(name: str, plan: Plan, said: str) -> tuple[Status, list[str], list[str]]:
+        """Whether it is true, what shows that, and what shows the opposite."""
+        about = contract(name)
+        if about.risk is Risk.LOOKS:
+            return Status.VERIFIED, [], []  # what it found is the result
+        expected = plan.expect(said) if callable(plan.expect) else plan.expect
+        if expected or plan.check:
+            right, wrong = facts.look(expected)
+            if plan.check:
+                more, not_so = plan.check(said)
+                right, wrong = right + more, wrong + not_so
+            return (Status.FAILED if wrong else Status.VERIFIED if right else Status.UNVERIFIED,
+                    right, wrong)
+        if about.check == "itself":
+            return Status.VERIFIED, [about.how], []
+        return Status.UNVERIFIED, [], []
 
     def tidied(self, name: str, arguments):
         tool = self.tools.get(name)
@@ -519,19 +613,35 @@ class Toolbox:
                 system.bring_forward(there[0][0])
                 shown = name[:1].upper() + name[1:]
                 return f"{shown} is open already, so I brought it to the front."
-            return Plan(show)
+            return Plan(show, check=lambda said: (["its window is there"], []))
         app = self._which(name, self.apps())
+        before = {w[0] for w in system.windows_open()}
 
         def run():
             if not another and (there := system.windows_of(app["Name"])):
                 system.bring_forward(there[0][0])
                 return f"{app['Name']} is open already, so I brought it to the front."
             windows.start_app(app["AppID"])
+            if not self._appears(app["Name"], before):
+                return f"{app['Name']} is starting. Its window is not there yet."
             return f"Started {app['Name']}."
         return Plan(run, Approval(
             "Start this program?", f"{app['Name']}\n{app['AppID']}", f"app:{app['AppID']}",
             named=app["Name"], spoken=f"Start {app['Name']}?",
-        ))
+        ), check=lambda said: ([] if "not there yet" in said else ["its window is there"], []))
+
+    @staticmethod
+    def _appears(name: str, before: set[int]) -> bool:
+        """Whether a new window comes up, or one with this name."""
+        if not windows.IS_WINDOWS:
+            return True
+        end = time.monotonic() + APPEARS
+        while True:
+            if any(w[0] not in before for w in system.windows_open()) or system.windows_of(name):
+                return True
+            if time.monotonic() > end:
+                return False
+            stopping.sleep(0.03)
 
     def _which(self, name: str, choices: list[dict]) -> dict:
         """The one program that is meant. Asks the user if the name fits several."""
@@ -617,7 +727,11 @@ class Toolbox:
                 self.moved = []
             return self._each("Copied" if copy else "Moved", pairs, move, lambda p: str(p[0]))
         listed = "\n\n".join(f"{s}\n  -> {d}" for s, d in pairs)
-        return Plan(run, Approval(f"{'Copy' if copy else 'Move'} {len(pairs)} item(s)?", listed))
+        expect = [facts.as_large_as(d, s) for s, d in pairs]
+        if not copy:
+            expect += [facts.gone(s) for s, _ in pairs]
+        return Plan(run, Approval(f"{'Copy' if copy else 'Move'} {len(pairs)} item(s)?", listed),
+                    expect=expect)
 
     def _sort(self, path: str, older_than_days: int = 0) -> Plan:
         folder = self.policy.check(path)
@@ -660,7 +774,8 @@ class Toolbox:
             file.write_text(content, encoding="utf-8")
             return f"Wrote {file}.{note}"
         title = "Replace this file? A backup is kept." if replacing else "Create this file?"
-        return Plan(run, Approval(title, f"{file}\n\n{content}", careful=replacing))
+        return Plan(run, Approval(title, f"{file}\n\n{content}", careful=replacing), expect=[
+            facts.holds(file, content.replace("\n", os.linesep).encode("utf-8"))])
 
     def keep(self, file: Path) -> Path:
         """Put a copy aside before a file is changed."""
@@ -681,6 +796,7 @@ class Toolbox:
                 f"Send {len(targets)} item(s) to the Recycle Bin?",
                 "\n".join(map(str, targets)), careful=True,
             ),
+            expect=[facts.gone(t) for t in targets],
         )
 
     @staticmethod

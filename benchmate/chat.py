@@ -104,8 +104,15 @@ OTHER_TOOL = {"type": "function", "function": {
     }, "required": ["tool", "input"]}}}
 
 
+END = {"end": True}  # the service says itself that the answer is complete
+
+
 class Unavailable(AgentError):
     """Offline, overloaded or over the free limit: another AI could still answer."""
+
+
+class Broken(Unavailable):
+    """The line ended in the middle of an answer. Half an answer is none."""
 
 
 class Line:
@@ -194,7 +201,13 @@ class ChatClient:
         try:
             if self.config.is_local and not tools:
                 self.warm_for = None  # this pushes the instructions out of its memory
-            return self._answer(body, on_text, stop)
+            try:
+                return self._answer(body, on_text, stop)
+            except Broken:
+                if stop and stop.is_set():
+                    return "", [], "stopped"
+                # Once more, and quietly: the start of the answer was shown already
+                return self._answer(body, lambda piece: None, stop)
         except Unavailable as error:
             if self.backup is None or (stop and stop.is_set()):
                 raise
@@ -320,6 +333,7 @@ class ChatClient:
                 events.put(error)
         threading.Thread(target=read, daemon=True, name="ai").start()
         text, calls, reason, quiet, came = "", {}, "", time.monotonic() + QUIET, False
+        ended = False
         while True:
             try:
                 event = events.get(timeout=stopping.LOOK)
@@ -335,12 +349,17 @@ class ChatClient:
             if event is None:
                 if not came:  # a login page of the Wi-Fi, for example, or a service that is closed
                     raise Unavailable(f"{self.config.provider.capitalize()} sent no answer.")
+                if not reason and not ended:
+                    raise Broken("The connection to the AI broke off in the middle of an answer.")
                 return _without_thoughts(text), list(calls.values()), reason
             if isinstance(event, str):
                 self.on_wait(event)
                 continue
             if isinstance(event, BaseException):
                 raise event
+            if event == END:
+                ended = True
+                continue
             if event.get("error"):
                 raise AgentError(f"The AI stopped with an error: {event['error']}")
             came = came or "choices" in event
@@ -359,10 +378,12 @@ class ChatClient:
                 if line.startswith(b"data:"):
                     data = line[5:].strip()
                     if data == b"[DONE]":
+                        yield END
                         return
                     yield json.loads(data)
         except (OSError, http.client.HTTPException, ValueError) as error:
-            raise AgentError("The connection to the AI broke off. Try again.") from error
+            raise Broken("The connection to the AI broke off in the middle of an answer. Try "
+                         "again.") from error
 
 
 class ChatAgent(Agent):
@@ -377,8 +398,8 @@ class ChatAgent(Agent):
         self.few: list[str] = []  # the tools it is shown, where the free limit is small
 
     def ask(self, text: str) -> str:
-        self.stop.clear()
         self.done.clear()
+        self.steps.clear()
         self.lasting, self.declined = True, False
         start = len(self.messages)
         self.messages.append({"role": "user", "content": self.stamped(text)})
@@ -434,7 +455,8 @@ class ChatAgent(Agent):
                                      "again, or choose another AI in Settings.")
                 self.messages.append({"role": "assistant", "content": text})
                 if not asked and not self.declined and (
-                        left := deeds.reminder(request, [*self.done, *before], text)):
+                        left := deeds.reminder(request, [*self.done, *before], text)
+                        or self.doubt(request, text)):
                     asked = True
                     self.messages.append({"role": "user", "content": left})
                     continue

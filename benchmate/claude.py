@@ -57,21 +57,22 @@ class ClaudeAgent(Agent):
         self._unfinished = False
 
     def ask(self, text: str) -> str:
-        self.stop.clear()
         self.done.clear()
-        self.lasting = True
+        self.steps.clear()
+        self.lasting, self.declined = True, False
         start = len(self.messages)
         self._unfinished = False
         self.messages.append({"role": "user", "content": self.stamped(text)})
         try:
-            return self._loop()
+            return self._loop(text)
         finally:
             # Left on a half-finished turn, the API would reject every later request in this chat,
             # so forget this request instead.
             if self._unfinished:
                 del self.messages[start:]
 
-    def _loop(self) -> str:
+    def _loop(self, request: str) -> str:
+        asked = False
         for _ in range(self.max_steps):
             response = self.client.create(
                 system=self.system, tools=self.tools, messages=self.messages,
@@ -81,6 +82,10 @@ class ClaudeAgent(Agent):
             self._unfinished = reason != "end_turn"
             if reason == "end_turn":
                 self.messages.append({"role": "assistant", "content": response.content})
+                if not asked and (left := self.doubt(request, reply_text(response))):
+                    asked, self._unfinished = True, True
+                    self.messages.append({"role": "user", "content": left})
+                    continue
                 return reply_text(response)
             if reason == "tool_use":
                 self.messages.append({"role": "assistant", "content": response.content})

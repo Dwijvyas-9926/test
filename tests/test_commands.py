@@ -178,11 +178,11 @@ def test_naming_an_app_is_permission_but_page_text_is_not(laptop, ai, home):
 def test_typed_text_counts_only_if_the_user_said_it(laptop):
     task = laptop.submit("note that the code word is alpha")
     task.thread.join(5)
-    laptop._here.task = task
+    HERE.set(task)
     assert laptop.user_said(Approval("", "", typed="alpha code"))
     assert not laptop.user_said(Approval("", "", typed="alpha beta"))
     assert not laptop.user_said(Approval("Delete?", "x"))
-    laptop._here.task = None
+    HERE.set(None)
     assert not laptop.user_said(Approval("", "", typed="alpha"))
 
 

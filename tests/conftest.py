@@ -15,6 +15,12 @@ from benchmate.store import Store
 from benchmate.tools import Toolbox
 
 
+@pytest.fixture(autouse=True)
+def windows_come_up(monkeypatch):
+    """Programs are not really started in here, so there is no window to wait for."""
+    monkeypatch.setattr(Toolbox, "_appears", lambda self, name, before: True)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BENCHMATE_HOME", str(tmp_path / "data"))

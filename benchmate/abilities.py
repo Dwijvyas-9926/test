@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 from . import clips, shell, sites, system, windows
 from .browser import BrowserError
 from .companion import parse_when
+from .core import facts
+from .core.contracts import contract
 from .desktop import IMPORT_KEYS, SAFE_FIELD, looks_risky, needs_care, needs_yes
 from .fusion import FORMATS
 from .links import app_name
@@ -20,7 +22,7 @@ from .mail import MailError
 from .schedule import ScheduleError
 from .steps import GRAMMAR, Step, do, parse_all
 from .system import ControlError, NeedsYou, Several
-from .tools import Approval, Plan, Tool, ToolError, site_name
+from .tools import Approval, Plan, Tool, ToolError, documents_in, site_name
 from .web import MAX_DOWNLOAD, WebError, fetch, save_table
 
 if TYPE_CHECKING:
@@ -54,7 +56,8 @@ def build(brain: Brain) -> list[Tool]:
         """A tool that only looks, or only changes Benchmate's own data: no approval."""
         return Tool(
             name, description, properties, required,
-            lambda **given: Plan(_guard(lambda: action(**given))), group, repeatable,
+            lambda **given: Plan(_guard(lambda: action(**given)), expect=(
+                documents_in if contract(name).check == "facts" else [])), group, repeatable,
         )
 
     def find_tool(need):
@@ -103,7 +106,8 @@ def build(brain: Brain) -> list[Tool]:
             return "Saved " + ", ".join(f"{f} ({len(t)} rows)" for t, f in zip(tables, files))
         detail = "\n".join(f"{f}  ({len(t)} rows)" for t, f in zip(tables, files))
         return Plan(
-            _guard(run), Approval("Save these tables as spreadsheets?", f"{url}\n\n{detail}")
+            _guard(run), Approval("Save these tables as spreadsheets?", f"{url}\n\n{detail}"),
+            expect=[facts.there(f) for f in files],
         )
 
     def plan_download(url, path):
@@ -121,7 +125,9 @@ def build(brain: Brain) -> list[Tool]:
             with target.open("xb") as f:
                 f.write(body)
             return f"Downloaded {target} ({len(body) // 1024} KB, {kind})."
-        return Plan(_guard(run), Approval("Download this file?", f"{url}\n  -> {target}"))
+        # A web page that says "not found" is a file too, so it has to open as what it is named
+        return Plan(_guard(run), Approval("Download this file?", f"{url}\n  -> {target}"),
+                    expect=[facts.opens_well(target)])
 
     # Working in pages and programs. The user agrees to each site or program once. After that,
     # ordinary clicks just happen, and anything that sends, buys, deletes or confirms still asks.
@@ -410,11 +416,13 @@ def build(brain: Brain) -> list[Tool]:
         words = {"replace": f"\"{find}\" becomes \"{text}\"", "remove": f"Without \"{find}\"",
                  "add": text + (f"\n\nunder \"{find}\"" if find else "")}[action]
         return Plan(_guard(lambda: brain.edit_file(file, action, find, text)), Approval(
-            f"Change {file.name}? A backup is kept.", f"{file}\n\n{words}", named=file.stem))
+            f"Change {file.name}? A backup is kept.", f"{file}\n\n{words}", named=file.stem),
+            expect=[facts.other_than_now(file), facts.opens_well(file)])
 
     def plan_pdf(action, paths, pages="", name=""):
         files = [policy.check_change(policy.check(p)) for p in paths]
-        return Plan(_guard(lambda: brain.edit_pdf(action, files, pages, name)))
+        return Plan(_guard(lambda: brain.edit_pdf(action, files, pages, name)),
+                    expect=documents_in)
 
     def plan_document(title, text, format="word"):
         from . import office, wordfile
@@ -433,7 +441,7 @@ def build(brain: Brain) -> list[Tool]:
                 return made(target)
             wordfile.write(path, title, text)
             return f"Saved {path}"
-        return Plan(_guard(run))
+        return Plan(_guard(run), expect=documents_in)
 
     def place_for(name, ending):
         from . import office
